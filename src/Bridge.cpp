@@ -263,11 +263,11 @@ void Bridge::consume(const Message& msg) {
             assert(msg.size() == sizeof(payload));
             memcpy(&payload, msg.body(), sizeof(payload));
 
-            _log.info("Call %u:%u started node %s CODEC %08X, jb bypass %d, echo %d, echo gain %f (dB), IP validated %d", 
+            _log.info("Call %u:%u started node %s CODEC %016llX, jb bypass %d, echo %d, echo gain %f (dB), IP validated %d", 
                 msg.getSourceBusId(),
                 msg.getSourceCallId(), 
                 payload.remoteNumber, 
-                payload.codec, 
+                (unsigned long long)payload.codec, 
                 payload.bypassJitterBuffer,
                 payload.echo, 
                 payload.echoGainDb,

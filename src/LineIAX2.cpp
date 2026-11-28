@@ -841,7 +841,7 @@ void LineIAX2::_processFullFrame(const uint8_t* potentiallyDangerousBuf,
                 callingName = temp;
 
             // What CODECs are supported by the caller?
-            uint32_t capableCodecs = 0;
+            uint64_t capableCodecs = 0;
             // Pre-2026-11 Ampersand peers are detected here since they use 
             // a different CODEC_PREFS mapping
             bool legacyAmpersandPeer = false;
@@ -855,7 +855,8 @@ void LineIAX2::_processFullFrame(const uint8_t* potentiallyDangerousBuf,
             // If we're in a situation where the caller isn't capable of any of the 
             // codecs that we're capable of then reject the call.
             if ((capableCodecs & getSupportedCodecs()) == 0) {
-                _log.error("No supported CODECs provided %08X", capableCodecs);
+                _log.error("No supported CODECs provided %016llX", 
+                    (unsigned long long)capableCodecs);
                 _sendREJECT(destCallId, peerAddr, "No supported CODECs");
                 return;
             }
@@ -870,7 +871,7 @@ void LineIAX2::_processFullFrame(const uint8_t* potentiallyDangerousBuf,
             // When sent with an ACCEPT message, it indicates the actual CODEC that
             // has been selected for the call.  Its data is represented in a 4-octet
             // bitmask according to Section 8.7.  
-            uint32_t desiredCodec = 0;
+            uint64_t desiredCodec = 0;
             _getCodecIE(frame, IEType::IAX2_IE_FORMAT_WIDE, 
                 IEType::IAX2_IE_FORMAT, &desiredCodec);
 
@@ -883,7 +884,7 @@ void LineIAX2::_processFullFrame(const uint8_t* potentiallyDangerousBuf,
             //_log.info("Caller CODEC preferences [%s]", codecPrefs);
 
             const unsigned preferredCodecsCapacity = 64;
-            uint32_t preferredCodecs[preferredCodecsCapacity];
+            uint64_t preferredCodecs[preferredCodecsCapacity];
             const unsigned preferredCodecCount = parseCodecPref(codecPrefs, 
                 preferredCodecs, preferredCodecsCapacity, legacyAmpersandPeer);
             if (legacyAmpersandPeer)
@@ -919,17 +920,18 @@ void LineIAX2::_processFullFrame(const uint8_t* potentiallyDangerousBuf,
             // has been selected for the call.  Its data is represented in a 4-octet
             // bitmask according to Section 8.7.  Only one 
             const unsigned ourPreferredCodecsCapacity = 8;
-            uint32_t ourPreferredCodecs[ourPreferredCodecsCapacity];
+            uint64_t ourPreferredCodecs[ourPreferredCodecsCapacity];
             const unsigned ourPreferredCodecCount = getCodecPrefs(ourPreferredCodecs,
                 ourPreferredCodecsCapacity);
-            const uint32_t assignedCodec = assignCodec(capableCodecs, desiredCodec,
+            const uint64_t assignedCodec = assignCodec(capableCodecs, desiredCodec,
                 preferredCodecs, preferredCodecCount, 
                 getSupportedCodecs(),
                 ourPreferredCodecs, ourPreferredCodecCount);
 
-            _log.info("Call target %s capable/desired/assigned CODEC %08X/%08X/%08X", 
+            _log.info("Call target %s capable/desired/assigned CODEC %016llX/%016llX/%016llX", 
                 targetNumber.c_str(),
-                capableCodecs, desiredCodec, assignedCodec);
+                (unsigned long long)capableCodecs, (unsigned long long)desiredCodec, 
+                (unsigned long long)assignedCodec);
 
             // At this point we allocate a call. But keep in mind that the caller hasn't
             // necessarily been fully authenticated yet!
@@ -1622,7 +1624,7 @@ void LineIAX2::_processFullFrameInCall(const IAX2FrameFull& frame, Call& call,
         call.setNetworkDelayEstimate(call.localElapsedMs(_clock) / 2, true);
 
         // Pull out the CODEC assignment
-        uint32_t codec;
+        uint64_t codec;
         if (!_getCodecIE(frame, IEType::IAX2_IE_FORMAT_WIDE, 
                 IEType::IAX2_IE_FORMAT, &codec)) {
             _log.error("Unable to get assigned CODEC");
@@ -1632,7 +1634,7 @@ void LineIAX2::_processFullFrameInCall(const IAX2FrameFull& frame, Call& call,
         else {
             if (isCodecSupported((CODECType)codec)) {
                 call.codec = (CODECType)codec;
-                _log.info("CODEC assigned %08X", call.codec);
+                _log.info("CODEC assigned %016llX", (unsigned long long)call.codec);
             } else {
                 _log.error("Unsupported CODEC assigned");
                 _hangupCall(call);
@@ -2408,13 +2410,14 @@ void LineIAX2::_progressCaller(Call& call) {
         frame.addIE_str(IEType::IAX2_IE_USERNAME, call.callUser);
 
         // Desired CODEC
-        frame.addIE_uint32(IEType::IAX2_IE_FORMAT, call.desiredCodec);
+        // The 32-bit IEs carry the lower half of the bitfield (same as Asterisk)
+        frame.addIE_uint32(IEType::IAX2_IE_FORMAT, (uint32_t)(call.desiredCodec & 0xffffffffULL));
         char desiredCodecWide[9];
         fillCodecWide(call.desiredCodec, desiredCodecWide);
         frame.addIE_str(IEType::IAX2_IE_FORMAT_WIDE, desiredCodecWide, 9);        
 
         // CODEC capabilities
-        frame.addIE_uint32(IEType::IAX2_IE_CAPABILITY, getSupportedCodecs());
+        frame.addIE_uint32(IEType::IAX2_IE_CAPABILITY, (uint32_t)(getSupportedCodecs() & 0xffffffffULL));
         char capabilityCodecWide[9];
         fillCodecWide(getSupportedCodecs(), capabilityCodecWide);
         frame.addIE_str(IEType::IAX2_IE_CAPABILITY_WIDE, capabilityCodecWide, 9);
@@ -2553,15 +2556,16 @@ void LineIAX2::_progressCallee(Call& call) {
             call.dispenseElapsedMs(_clock), 
             call.outSeqNo, call.expectedInSeqNo, 
             FrameType::IAX2_TYPE_IAX, IAXSubclass::IAX2_SUBCLASS_IAX_ACCEPT);
-        acceptFrame.addIE_uint32(IEType::IAX2_IE_FORMAT, call.codec);
+        acceptFrame.addIE_uint32(IEType::IAX2_IE_FORMAT, (uint32_t)(call.codec & 0xffffffffULL));
         char codecWide[9];
         fillCodecWide(call.codec, codecWide);
         acceptFrame.addIE_str(IEType::IAX2_IE_FORMAT_WIDE, codecWide, 9);
         _sendFrameToPeer(acceptFrame, call);
 
-        _log.info("Call %u accepted from %s %s using CODEC %08X",
+        _log.info("Call %u accepted from %s %s using CODEC %016llX",
             call.localCallId,
-            call.remoteNumber.c_str(), call.callUser.c_str(), call.codec);
+            call.remoteNumber.c_str(), call.callUser.c_str(), 
+            (unsigned long long)call.codec);
 
         call.trusted = true;
         call.setState(Call::State::STATE_LINKED);
@@ -2893,23 +2897,15 @@ void LineIAX2::_sendMD5AuthReq(Call& call) {
 }
 
 bool LineIAX2::_getCodecIE(const IAX2FrameFull& frame, uint8_t wideId, 
-    uint8_t narrowId, uint32_t* codecs, bool* legacyAmpersand) {
-    if (legacyAmpersand)
-        *legacyAmpersand = false;
-    uint32_t wideCodecs = 0;
+    uint8_t narrowId, uint64_t* codecs, bool* legacyAmpersand) {
+    uint64_t wideCodecs = 0;
     uint8_t wide[9];
     int wideLen = frame.getIE_raw(wideId, wide, sizeof(wide));
     bool haveWide = wideLen > 0 && parseCodecWide(wide, (unsigned)wideLen, &wideCodecs);
-    if (frame.getIE_uint32(narrowId, codecs)) {
-        if (haveWide && legacyAmpersand)
-            *legacyAmpersand = isLegacyAmpersandWideCodec(*codecs, wideCodecs);
-        return true;
-    }
-    if (haveWide) {
-        *codecs = wideCodecs;
-        return true;
-    }
-    return false;
+    uint32_t narrowCodecs = 0;
+    bool haveNarrow = frame.getIE_uint32(narrowId, &narrowCodecs);
+    return resolveCodecIEs(haveNarrow, narrowCodecs, haveWide, wideCodecs, 
+        codecs, legacyAmpersand);
 }
 
 void LineIAX2::_sendREJECT(uint16_t destCall, const sockaddr& peerAddr, const char* cause) {

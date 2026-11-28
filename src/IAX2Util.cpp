@@ -133,20 +133,20 @@ int compareSeqWrap(uint8_t a, uint8_t b) {
 /**
  * The CODECs that are always available.
  */
-static const uint32_t BASE_CODECS = CODECType::IAX2_CODEC_G711_ULAW | 
+static const uint64_t BASE_CODECS = CODECType::IAX2_CODEC_G711_ULAW | 
     CODECType::IAX2_CODEC_SLIN_8K | CODECType::IAX2_CODEC_SLIN_16K | 
     CODECType::IAX2_CODEC_G726_AAL2;
 /**
  * The CODECs that can be turned on/off via setCodecEnabled().
  */
-static const uint32_t OPTIONAL_CODECS = CODECType::IAX2_CODEC_G722;
+static const uint64_t OPTIONAL_CODECS = CODECType::IAX2_CODEC_G722;
 
-static uint32_t enabledCodecs = BASE_CODECS;
+static uint64_t enabledCodecs = BASE_CODECS;
 
 /**
  * @returns The bitmask of all of the CODECs supported.
  */
-uint32_t getSupportedCodecs() { 
+uint64_t getSupportedCodecs() { 
     return enabledCodecs;
 }
 
@@ -156,7 +156,7 @@ void setCodecEnabled(CODECType type, bool enabled) {
     if (enabled)
         enabledCodecs |= type;
     else 
-        enabledCodecs &= ~(uint32_t)type;
+        enabledCodecs &= ~(uint64_t)type;
 }
 
 bool isCodecSupported(CODECType type) {
@@ -202,9 +202,9 @@ unsigned codecSampleRate(CODECType type) {
  * Fills in the array with the CODECs that are supported in preference order.
  * @returns The number of CODECs currently supported.
  */
-unsigned getCodecPrefs(uint32_t* codecs, unsigned codecsCapacity) {
+unsigned getCodecPrefs(uint64_t* codecs, unsigned codecsCapacity) {
     // Wideband first, lossless before lossy
-    static const uint32_t order[] = {
+    static const uint64_t order[] = {
         CODECType::IAX2_CODEC_SLIN_16K,
         CODECType::IAX2_CODEC_G722,
         CODECType::IAX2_CODEC_SLIN_8K,
@@ -223,15 +223,15 @@ unsigned codecBlockSize(CODECType type) {
 }
 
 /**
- * This is the 32-bit portion of Asterisk's iax2_supported_formats[] table
- * (channels/iax2/codec_pref.c). The CODEC_PREFS letter is 'A' + the 1-based
- * index in this table. Asterisk comment: "Due to a misunderstanding in how 
- * codec preferences are stored, this list starts at 'B', not 'A'".
+ * This is Asterisk's iax2_supported_formats[] table (channels/iax2/codec_pref.c),
+ * through OPUS. The CODEC_PREFS letter is 'A' + the 1-based index in this 
+ * table. Asterisk comment: "Due to a misunderstanding in how codec 
+ * preferences are stored, this list starts at 'B', not 'A'".
  *
- * Entries that are 0 are either reserved or CODECs that live above bit 31
- * (SPEEX16, G719, OPUS, ...) which we don't support.
+ * Entries that are 0 are reserved, placeholders, or non-audio formats 
+ * (video/text) that we never negotiate.
  */
-static const uint32_t prefOrder[] = {
+static const uint64_t prefOrder[] = {
     0x00000001, // 'B' G723
     0x00000002, // 'C' GSM
     0x00000004, // 'D' ULAW
@@ -242,16 +242,38 @@ static const uint32_t prefOrder[] = {
     0x00000080, // 'I' LPC10
     0x00000100, // 'J' G729
     0x00000200, // 'K' SPEEX
-    0,          // 'L' SPEEX16 (bit 33)
+    0x0000000200000000ULL, // 'L' SPEEX16
     0x00000400, // 'M' ILBC
     0x00000010, // 'N' G726_AAL2
     0x00001000, // 'O' G722
     0x00008000, // 'P' SLIN16
-    // Everything after this is video/text/etc.
+    0,          // 'Q' JPEG
+    0,          // 'R' PNG
+    0,          // 'S' H261
+    0,          // 'T' H263
+    0,          // 'U' H263P
+    0,          // 'V' H264
+    0,          // 'W' MP4
+    0,          // 'X' T140_RED
+    0,          // 'Y' T140
+    0x00002000, // 'Z' SIREN7
+    0x00004000, // '[' SIREN14
+    0,          // (backslash) reserved, was TESTLAW
+    0x0000000100000000ULL, // ']' G719
+    0,          // '^' placeholder
+    0,          // '_' placeholder
+    0,          // '`' placeholder
+    0,          // 'a' placeholder
+    0,          // 'b' placeholder
+    0,          // 'c' placeholder
+    0,          // 'd' placeholder
+    0,          // 'e' placeholder
+    0x0000000400000000ULL, // 'f' OPUS
+    // Everything after this (VP8, ...) is video/etc.
 };
 static const unsigned prefOrderLen = sizeof(prefOrder) / sizeof(prefOrder[0]);
 
-char codecMaskToLetter(uint32_t mask) {
+char codecMaskToLetter(uint64_t mask) {
     if (mask == 0)
         return 0;
     for (unsigned i = 0; i < prefOrderLen; i++)
@@ -260,7 +282,7 @@ char codecMaskToLetter(uint32_t mask) {
     return 0;
 }
 
-uint32_t codecLetterToMask(char letter) {
+uint64_t codecLetterToMask(char letter) {
     if (letter < 'B')
         return 0;
     unsigned ix = (unsigned)letter - (unsigned)'B';
@@ -272,7 +294,7 @@ uint32_t codecLetterToMask(char letter) {
 unsigned makeCodecPrefString(char* buf, unsigned bufCapacity) {
     if (bufCapacity == 0)
         return 0;
-    uint32_t prefs[16];
+    uint64_t prefs[16];
     const unsigned prefCount = getCodecPrefs(prefs, 16);
     unsigned len = 0;
     for (unsigned i = 0; i < prefCount && len + 1 < bufCapacity; i++) {
@@ -284,39 +306,67 @@ unsigned makeCodecPrefString(char* buf, unsigned bufCapacity) {
     return len;
 }
 
-uint8_t compressCodecSubclass(uint32_t codec) {
+uint8_t compressCodecSubclass(uint64_t codec) {
     if (codec < 0x80)
         return (uint8_t)codec;
     // Find the highest bit that is set 
-    for (unsigned i = 31; i >= 7; i--)
-        if (codec & (1UL << i))
+    for (unsigned i = 63; i >= 7; i--)
+        if (codec & (1ULL << i))
             return 0x80 | (uint8_t)i;
     return 0;
 }
 
-uint32_t uncompressCodecSubclass(uint8_t subclass) {
+uint64_t uncompressCodecSubclass(uint8_t subclass) {
     if (subclass & 0x80) {
-        unsigned shift = subclass & 0x7f;
-        if (shift > 31)
+        // Asterisk's "compressed -1"
+        if (subclass == 0xff)
             return 0;
-        return 1UL << shift;
+        // Same mask as Asterisk's IAX_MAX_SHIFT
+        return 1ULL << (subclass & 0x3f);
     }
     return subclass;
 }
 
-bool isLegacyAmpersandWideCodec(uint32_t narrow, uint32_t wideLow32) {
-    return narrow != wideLow32;
+bool isLegacyAmpersandWideCodec(uint32_t narrow, uint64_t wide) {
+    return narrow != (uint32_t)(wide & 0xffffffffULL);
 }
 
-unsigned parseCodecPref(const char* prefList, uint32_t* codecs, unsigned codecsCapacity,
+bool resolveCodecIEs(bool haveNarrow, uint32_t narrow, bool haveWide, uint64_t wide,
+    uint64_t* codecs, bool* legacyAmpersand) {
+    if (legacyAmpersand)
+        *legacyAmpersand = false;
+    if (haveNarrow && haveWide) {
+        if (isLegacyAmpersandWideCodec(narrow, wide)) {
+            // The 64-bit version is bad, use the 32-bit version
+            if (legacyAmpersand)
+                *legacyAmpersand = true;
+            *codecs = narrow;
+        } else {
+            // They agree, so the 64-bit version adds any CODECs above bit 31
+            *codecs = wide;
+        }
+        return true;
+    }
+    if (haveNarrow) {
+        *codecs = narrow;
+        return true;
+    }
+    if (haveWide) {
+        *codecs = wide;
+        return true;
+    }
+    return false;
+}
+
+unsigned parseCodecPref(const char* prefList, uint64_t* codecs, unsigned codecsCapacity,
     bool legacyAmpersand) {
     unsigned count = 0;
     while (*prefList != 0 && count < codecsCapacity) {
-        uint32_t codec;
+        uint64_t codec;
         if (legacyAmpersand) {
-            // Old Ampersand mapping: 'B' + bit position
+            // Old Ampersand mapping: 'B' + bit position (32-bit only)
             unsigned bit = (unsigned char)*prefList - (unsigned)'B';
-            codec = (*prefList >= 'B' && bit < 32) ? (1UL << bit) : 0;
+            codec = (*prefList >= 'B' && bit < 32) ? (1ULL << bit) : 0;
         } else {
             codec = codecLetterToMask(*prefList);
         }
@@ -327,11 +377,11 @@ unsigned parseCodecPref(const char* prefList, uint32_t* codecs, unsigned codecsC
     return count;
 }
 
-uint32_t assignCodec(uint32_t callerCapability, 
-    uint32_t callerDesire,
-    const uint32_t* callerPrefs, unsigned callerPrefsLen,
-    uint32_t calleeCapability,
-    const uint32_t* calleePrefs, unsigned calleePrefsLen) {
+uint64_t assignCodec(uint64_t callerCapability, 
+    uint64_t callerDesire,
+    const uint64_t* callerPrefs, unsigned callerPrefsLen,
+    uint64_t calleeCapability,
+    const uint64_t* calleePrefs, unsigned calleePrefsLen) {
     // First try to match the caller's desire
     if (callerDesire & calleeCapability)
         return callerDesire;
@@ -346,22 +396,21 @@ uint32_t assignCodec(uint32_t callerCapability,
     return 0;
 }
 
-void fillCodecWide(uint32_t types, char* buf) {
+void fillCodecWide(uint64_t types, char* buf) {
     // Version
     buf[0] = 0;
-    // 64-bit bitfield, network byte order. We have nothing above bit 31.
-    buf[1] = buf[2] = buf[3] = buf[4] = 0;
-    buf[5] = (char)((types >> 24) & 0xff);
-    buf[6] = (char)((types >> 16) & 0xff);
-    buf[7] = (char)((types >> 8) & 0xff);
-    buf[8] = (char)(types & 0xff);
+    // 64-bit bitfield, network byte order
+    for (unsigned i = 0; i < 8; i++)
+        buf[1 + i] = (char)((types >> (56 - 8 * i)) & 0xff);
 }
 
-bool parseCodecWide(const uint8_t* buf, unsigned len, uint32_t* codecs) {
+bool parseCodecWide(const uint8_t* buf, unsigned len, uint64_t* codecs) {
     if (len != 9 || buf[0] != 0)
         return false;
-    *codecs = ((uint32_t)buf[5] << 24) | ((uint32_t)buf[6] << 16) |
-        ((uint32_t)buf[7] << 8) | (uint32_t)buf[8];
+    uint64_t v = 0;
+    for (unsigned i = 0; i < 8; i++)
+        v = (v << 8) | (uint64_t)buf[1 + i];
+    *codecs = v;
     return true;
 }
 

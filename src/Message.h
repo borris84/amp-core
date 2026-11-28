@@ -100,7 +100,7 @@ public:
     Type getType() const { return _type; }
     bool isVoice() const { return _type == Type::AUDIO; }
     bool isSignal(SignalType st) const { return _type == Type::SIGNAL && _format == st; }
-    unsigned getFormat() const { return _format; }
+    uint64_t getFormat() const { return _format; }
 
     unsigned size() const { return _size; }
     virtual const uint8_t* body() const = 0;
@@ -118,12 +118,14 @@ protected:
 
     // Not allowed to instantiate
     Message();
-    Message(Type type, unsigned format, unsigned size, uint32_t origMs, uint32_t rxMs);
+    Message(Type type, uint64_t format, unsigned size, uint32_t origMs, uint32_t rxMs);
     Message(const Message& other);
     Message& operator=(const Message& other);
 
     Type _type;
-    unsigned _format;
+    // A CODECType for AUDIO, a SignalType for SIGNAL. 64 bits since
+    // some CODECs (ex: OPUS) live above bit 31.
+    uint64_t _format;
     unsigned _size;
     uint32_t _origMs;
     uint32_t _rxMs;
@@ -140,7 +142,7 @@ public:
 
     // NOTE: Pay close attention to the C++ "rule of 3/5/0"
     MessageCarrier();
-    MessageCarrier(Type type, unsigned format, unsigned size, const uint8_t* body,
+    MessageCarrier(Type type, uint64_t format, unsigned size, const uint8_t* body,
         uint32_t origMs, uint32_t rxMs);
     MessageCarrier(const MessageCarrier& other);
     virtual ~MessageCarrier();
@@ -171,7 +173,7 @@ class MessageWrapper : public Message {
 public:
 
     // NOTE: Pay close attention to the C++ "rule of 3/5/0"
-    MessageWrapper(Type type, unsigned format, unsigned size, const uint8_t* body,
+    MessageWrapper(Type type, uint64_t format, unsigned size, const uint8_t* body,
         uint32_t origMs, uint32_t rxMs);
 
     virtual const uint8_t* body() const { return _body; }
@@ -189,7 +191,7 @@ public:
 
     // NOTE: Pay close attention to the C++ "rule of 3/5/0"
     MessageEmpty();
-    MessageEmpty(Type type, unsigned format, uint32_t origMs, uint32_t rxMs);
+    MessageEmpty(Type type, uint64_t format, uint32_t origMs, uint32_t rxMs);
     MessageEmpty(const MessageEmpty& other);
     MessageEmpty& operator=(const MessageEmpty&);
 

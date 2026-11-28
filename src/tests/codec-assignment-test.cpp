@@ -21,8 +21,16 @@ static void testPrefLetters() {
     assert(codecLetterToMask('N') == CODECType::IAX2_CODEC_G726_AAL2);
     assert(codecLetterToMask('O') == CODECType::IAX2_CODEC_G722);
     assert(codecLetterToMask('P') == CODECType::IAX2_CODEC_SLIN_16K);
-    // SPEEX16 lives above bit 31
-    assert(codecLetterToMask('L') == 0);
+    // CODECs above bit 31
+    assert(codecLetterToMask('L') == 0x0000000200000000ULL); // SPEEX16
+    assert(codecLetterToMask(']') == 0x0000000100000000ULL); // G719
+    assert(codecLetterToMask('f') == CODECType::IAX2_CODEC_OPUS);
+    // Video/text/reserved/placeholder slots are not CODECs
+    assert(codecLetterToMask('Q') == 0); // JPEG
+    assert(codecLetterToMask('Y') == 0); // T140
+    assert(codecLetterToMask('\\') == 0); // reserved
+    assert(codecLetterToMask('e') == 0); // placeholder
+    assert(codecLetterToMask('g') == 0); // VP8
     assert(codecLetterToMask('A') == 0);
     assert(codecLetterToMask('z') == 0);
 
@@ -31,17 +39,19 @@ static void testPrefLetters() {
     assert(codecMaskToLetter(CODECType::IAX2_CODEC_SLIN_16K) == 'P');
     assert(codecMaskToLetter(CODECType::IAX2_CODEC_G726_AAL2) == 'N');
     assert(codecMaskToLetter(CODECType::IAX2_CODEC_G722) == 'O');
+    assert(codecMaskToLetter(CODECType::IAX2_CODEC_OPUS) == 'f');
     // Not representable
     assert(codecMaskToLetter(CODECType::IAX2_CODEC_SLIN_48K) == 0);
+    assert(codecMaskToLetter(0) == 0);
 
-    uint32_t result[3];
+    uint64_t result[3];
     assert(parseCodecPref("EDH", result, 3) == 3);
     assert(result[0] == CODECType::IAX2_CODEC_G711_ALAW);
     assert(result[1] == CODECType::IAX2_CODEC_G711_ULAW);
     assert(result[2] == CODECType::IAX2_CODEC_SLIN_8K);
 
     // Pre-2026-11 Ampersand nodes sent "QDF" meaning SLIN16, ULAW, G726_AAL2
-    uint32_t legacy[3];
+    uint64_t legacy[3];
     assert(parseCodecPref("QDF", legacy, 3, true) == 3);
     assert(legacy[0] == CODECType::IAX2_CODEC_SLIN_16K);
     assert(legacy[1] == CODECType::IAX2_CODEC_G711_ULAW);
@@ -55,10 +65,21 @@ static void testPrefLetters() {
     assert(isLegacyAmpersandWideCodec(legacyNarrow, legacyWide));
     assert(!isLegacyAmpersandWideCodec(legacyNarrow, legacyNarrow));
 
-        // A typical ASL3 preference list: ulaw, adpcm, gsm, slin16
-    uint32_t r2[8];
+    // A typical ASL3 preference list: ulaw, adpcm, gsm, slin16
+    uint64_t r2[8];
     assert(parseCodecPref("DGCP", r2, 8) == 4);
     assert(r2[3] == CODECType::IAX2_CODEC_SLIN_16K);
+
+    // A list with OPUS first and a video format that gets dropped
+    uint64_t r3[8];
+    assert(parseCodecPref("fQDP", r3, 8) == 3);
+    assert(r3[0] == CODECType::IAX2_CODEC_OPUS);
+    assert(r3[1] == CODECType::IAX2_CODEC_G711_ULAW);
+    assert(r3[2] == CODECType::IAX2_CODEC_SLIN_16K);
+
+    // The legacy mapping is 32-bit only, so 'f' means nothing there
+    // ('B' + 36 is past bit 31)
+    assert(parseCodecPref("f", r3, 8, true) == 0);
 }
 
 static void testWide() {
@@ -76,13 +97,28 @@ static void testWide() {
     const uint8_t expG722[9] = { 0, 0, 0, 0, 0, 0, 0, 0x10, 0x00 };
     assert(memcmp(buf, expG722, 9) == 0);
 
-    const uint32_t all = CODECType::IAX2_CODEC_G711_ULAW | CODECType::IAX2_CODEC_SLIN_8K |
+    // OPUS is bit 34, which lands in the 4th byte of the bitfield
+    fillCodecWide(CODECType::IAX2_CODEC_OPUS, buf);
+    const uint8_t expOpus[9] = { 0, 0, 0, 0, 0x04, 0, 0, 0, 0 };
+    assert(memcmp(buf, expOpus, 9) == 0);
+
+    // Top and bottom bits make it through
+    fillCodecWide(0x8000000000000001ULL, buf);
+    const uint8_t expEnds[9] = { 0, 0x80, 0, 0, 0, 0, 0, 0, 0x01 };
+    assert(memcmp(buf, expEnds, 9) == 0);
+
+    const uint64_t all = CODECType::IAX2_CODEC_G711_ULAW | CODECType::IAX2_CODEC_SLIN_8K |
         CODECType::IAX2_CODEC_SLIN_16K | CODECType::IAX2_CODEC_G726_AAL2 |
-        CODECType::IAX2_CODEC_G722;
+        CODECType::IAX2_CODEC_G722 | CODECType::IAX2_CODEC_OPUS;
     fillCodecWide(all, buf);
-    uint32_t back = 0;
+    uint64_t back = 0;
     assert(parseCodecWide((const uint8_t*)buf, 9, &back));
     assert(back == all);
+
+    // What Asterisk sends for an OPUS + ULAW capability
+    const uint8_t asteriskOpusUlaw[9] = { 0, 0, 0, 0, 0x04, 0, 0, 0, 0x04 };
+    assert(parseCodecWide(asteriskOpusUlaw, 9, &back));
+    assert(back == (CODECType::IAX2_CODEC_OPUS | CODECType::IAX2_CODEC_G711_ULAW));
 
     // Wrong version/length
     uint8_t bad[9] = { 1, 0, 0, 0, 0, 0, 0, 0, 4 };
@@ -98,6 +134,58 @@ static void testSubclass() {
     assert(uncompressCodecSubclass(0x8f) == CODECType::IAX2_CODEC_SLIN_16K);
     assert(uncompressCodecSubclass(0x8c) == CODECType::IAX2_CODEC_G722);
     assert(uncompressCodecSubclass(0x04) == CODECType::IAX2_CODEC_G711_ULAW);
+    // OPUS is bit 34: 0x80 | 34
+    assert(compressCodecSubclass(CODECType::IAX2_CODEC_OPUS) == 0xa2);
+    assert(uncompressCodecSubclass(0xa2) == CODECType::IAX2_CODEC_OPUS);
+    // Highest representable bit
+    assert(compressCodecSubclass(0x8000000000000000ULL) == 0xbf);
+    assert(uncompressCodecSubclass(0xbf) == 0x8000000000000000ULL);
+    // Asterisk's "compressed -1"
+    assert(uncompressCodecSubclass(0xff) == 0);
+}
+
+static void testResolveIEs() {
+    uint64_t c = 0;
+    bool legacy = true;
+
+    // Asterisk/ASL3: both present and agree (no bits above 31)
+    assert(resolveCodecIEs(true, 0x8004, true, 0x8004, &c, &legacy));
+    assert(c == 0x8004 && !legacy);
+
+    // Asterisk/rpt_advanced offering OPUS + ULAW: the 32-bit IE only has 
+    // ULAW, the 64-bit IE adds OPUS. The 64-bit version must win.
+    const uint64_t opusUlaw = CODECType::IAX2_CODEC_OPUS | CODECType::IAX2_CODEC_G711_ULAW;
+    assert(resolveCodecIEs(true, 0x4, true, opusUlaw, &c, &legacy));
+    assert(c == opusUlaw && !legacy);
+
+    // FORMAT for an OPUS-only call: 32-bit IE is 0 (truncated)
+    assert(resolveCodecIEs(true, 0, true, CODECType::IAX2_CODEC_OPUS, &c, &legacy));
+    assert(c == CODECType::IAX2_CODEC_OPUS && !legacy);
+
+    // Pre-2026-11 Ampersand: the 64-bit IE disagrees, use the 32-bit IE.
+    // (This is the legacy encoding of ULAW|SLIN8|SLIN16|G726_AAL2.)
+    const uint32_t legacyNarrow = 0x804c;
+    const uint64_t legacyWide = 0x08000000 | 0x400 | 0x100 | 0x4;
+    assert(resolveCodecIEs(true, legacyNarrow, true, legacyWide, &c, &legacy));
+    assert(c == legacyNarrow && legacy);
+
+    // Pre-2026-11 Ampersand ulaw-only happens to encode identically. That 
+    // encoding never sets the upper 32 bits so the result is still right.
+    assert(resolveCodecIEs(true, 0x4, true, 0x4, &c, &legacy));
+    assert(c == 0x4 && !legacy);
+
+    // Only one present
+    assert(resolveCodecIEs(true, 0x40, false, 0, &c, &legacy));
+    assert(c == 0x40 && !legacy);
+    assert(resolveCodecIEs(false, 0, true, opusUlaw, &c, &legacy));
+    assert(c == opusUlaw && !legacy);
+
+    // Neither
+    assert(!resolveCodecIEs(false, 0, false, 0, &c, &legacy));
+
+    // legacyAmpersand is optional
+    assert(resolveCodecIEs(true, legacyNarrow, true, legacyWide, &c));
+    assert(c == legacyNarrow);
 }
 
 static void testPrefsAndOptional() {
@@ -113,7 +201,7 @@ static void testPrefsAndOptional() {
     assert(strcmp(p, "POHDN") == 0);
 
     // A caller that only does G.722 + ulaw and asks for G.722
-    uint32_t ours[8];
+    uint64_t ours[8];
     unsigned oursLen = getCodecPrefs(ours, 8);
     assert(assignCodec(CODECType::IAX2_CODEC_G722 | CODECType::IAX2_CODEC_G711_ULAW,
         CODECType::IAX2_CODEC_G722, 0, 0, getSupportedCodecs(), ours, oursLen) ==
@@ -125,6 +213,14 @@ static void testPrefsAndOptional() {
 
     setCodecEnabled(CODECType::IAX2_CODEC_G722, false);
     assert(!isCodecSupported(CODECType::IAX2_CODEC_G722));
+
+    // OPUS is defined but not supported yet, and can't be turned on
+    assert(!isCodecSupported(CODECType::IAX2_CODEC_OPUS));
+    setCodecEnabled(CODECType::IAX2_CODEC_OPUS, true);
+    assert(!isCodecSupported(CODECType::IAX2_CODEC_OPUS));
+    assert((getSupportedCodecs() >> 32) == 0);
+    makeCodecPrefString(p, sizeof(p));
+    assert(strcmp(p, "PHDN") == 0);
     assert(maxVoiceFrameSize(CODECType::IAX2_CODEC_G722) == 160);
     assert(codecBlockSize(CODECType::IAX2_CODEC_G722) == 320);
 }
@@ -133,18 +229,28 @@ static void testAssignment() {
     // Preference tests.
     // In this test the only place the caller and the callee share a capability
     // is with the G711_ULAW CODEC.
-    uint32_t callerPrefs[2];
+    uint64_t callerPrefs[2];
     callerPrefs[0] = CODECType::IAX2_CODEC_SLIN_8K;
     callerPrefs[1] = CODECType::IAX2_CODEC_G711_ULAW;
-    uint32_t callerCapability = CODECType::IAX2_CODEC_SLIN_8K |
+    uint64_t callerCapability = CODECType::IAX2_CODEC_SLIN_8K |
         CODECType::IAX2_CODEC_G711_ULAW;
 
-    uint32_t calleePrefs[1];
+    uint64_t calleePrefs[1];
     calleePrefs[0] = CODECType::IAX2_CODEC_SLIN_16K;
-    uint32_t calleeCapability = CODECType::IAX2_CODEC_G711_ULAW |
+    uint64_t calleeCapability = CODECType::IAX2_CODEC_G711_ULAW |
         CODECType::IAX2_CODEC_SLIN_16K;
 
     assert(assignCodec(callerCapability, 0, callerPrefs, 2,
+        calleeCapability, calleePrefs, 1) == CODECType::IAX2_CODEC_G711_ULAW);
+
+    // 64-bit: a caller that wants OPUS gets it if the callee can do it ...
+    const uint64_t opusUlaw = CODECType::IAX2_CODEC_OPUS | CODECType::IAX2_CODEC_G711_ULAW;
+    uint64_t opusPrefs[2] = { CODECType::IAX2_CODEC_OPUS, CODECType::IAX2_CODEC_G711_ULAW };
+    assert(assignCodec(opusUlaw, CODECType::IAX2_CODEC_OPUS, opusPrefs, 2,
+        opusUlaw | CODECType::IAX2_CODEC_SLIN_16K, calleePrefs, 1) == 
+        CODECType::IAX2_CODEC_OPUS);
+    // ... and falls back to ULAW if it can't
+    assert(assignCodec(opusUlaw, CODECType::IAX2_CODEC_OPUS, opusPrefs, 2,
         calleeCapability, calleePrefs, 1) == CODECType::IAX2_CODEC_G711_ULAW);
 }
 
@@ -231,6 +337,7 @@ int main(int,const char**) {
     testPrefLetters();
     testWide();
     testSubclass();
+    testResolveIEs();
     testPrefsAndOptional();
     testAssignment();
     testAppAuth();

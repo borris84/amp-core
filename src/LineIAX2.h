@@ -401,7 +401,7 @@ public:
         // This is the ED5519 public key in binary format
         unsigned char publicKeyBin[32] = {};
         sockaddr_storage peerAddr;
-        uint32_t desiredCodecs = 0;
+        uint64_t desiredCodecs = 0;
 
         // Relevant when we are initiating the call
         CODECType desiredCodec = CODECType::IAX2_CODEC_SLIN_16K;
@@ -617,16 +617,14 @@ private:
     void _sendMD5AuthReq(Call& call);
 
     /**
-     * Reads a CODEC IE. The 32-bit version is preferred since it is 
-     * correct for all peers (pre-2026-11 Ampersand nodes send a bad 64-bit
-     * version), and all of our CODECs fit in 32 bits. The 64-bit version 
-     * is only used if the 32-bit version is missing.
-     * @param legacyAmpersand Optional, set to true if the 64-bit version 
+     * Reads a CODEC IE pair (32-bit and 64-bit versions). See
+     * resolveCodecIEs() for the rules about which version is used.
+     * @param legacyAmpersand Optional, set to true if the 64-bit version
      *   was present and disagreed with the 32-bit version.
      * @returns true if either was found
      */
-    static bool _getCodecIE(const IAX2FrameFull& frame, uint8_t wideId, 
-        uint8_t narrowId, uint32_t* codecs, bool* legacyAmpersand = 0);
+    static bool _getCodecIE(const IAX2FrameFull& frame, uint8_t wideId,
+        uint8_t narrowId, uint64_t* codecs, bool* legacyAmpersand = 0);
 
     /**
      * Sends a TEXT !!DISCONNECT!! to the peer. If nothing happens after a few seconds

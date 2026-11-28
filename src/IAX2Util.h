@@ -75,7 +75,11 @@ enum ControlSubclass {
 // See: https://datatracker.ietf.org/doc/html/rfc5457#page-19
 // These bit positions match Asterisk's AST_FORMAT_xxx bitfield
 // (include/asterisk/format_compatibility.h).
-enum CODECType {
+//
+// The bitfield is 64 bits wide. Some CODECs (G.719, SPEEX16, OPUS) live
+// above bit 31, so they can only be carried in the 64-bit
+// CAPABILITY2/FORMAT2 IEs; the 32-bit IEs get the lower half.
+enum CODECType : uint64_t {
     IAX2_CODEC_UNKNOWN    = 0,
     IAX2_CODEC_GSM_FULL   = 0x00000002,
     IAX2_CODEC_G711_ULAW  = 0x00000004,
@@ -93,7 +97,10 @@ enum CODECType {
     IAX2_CODEC_SLIN_48K   = 0x20000000,
     // 16-bit PCM audio in native format
     // NOT OFFICIAL!
-    IAX2_CODEC_PCM_48K    = 0x40000000
+    IAX2_CODEC_PCM_48K    = 0x40000000,
+    // 48k Opus, one raw Opus packet per voice frame (Asterisk AST_FORMAT_OPUS).
+    // Defined for negotiation only; not supported yet.
+    IAX2_CODEC_OPUS       = 0x0000000400000000ULL
 };
 
 /**
@@ -104,7 +111,7 @@ bool isCodecSupported(CODECType type);
 /**
  * @returns The bitmask of all of the CODECs supported.
  */
-uint32_t getSupportedCodecs();
+uint64_t getSupportedCodecs();
 
 /**
  * Enables/disables an optional CODEC process-wide. At the moment the
@@ -116,7 +123,7 @@ void setCodecEnabled(CODECType type, bool enabled);
  * Fills in the array with the CODECs that are supported in preference order.
  * @returns The number of CODECs currently supported.
  */
-unsigned getCodecPrefs(uint32_t* codecs, unsigned codecsCapacity);
+unsigned getCodecPrefs(uint64_t* codecs, unsigned codecsCapacity);
 
 /**
  * @returns Frame size in bytes
@@ -167,23 +174,23 @@ enum IEType {
 int compareSeqWrap(uint8_t a, uint8_t b);
 
 /**
- * Converts the CODEC letter used in the CODEC_PREFS IE to a 32-bit CODEC mask.
+ * Converts the CODEC letter used in the CODEC_PREFS IE to a 64-bit CODEC mask.
  *
  * IMPORTANT: The letter is NOT the bit position of the CODEC. It is a 1-based
  * index (offset from 'A') into Asterisk's iax2_supported_formats[] table
  * (channels/iax2/codec_pref.c), whose order differs from the bitfield
  * order (ex: SLIN16 is 'P', ILBC is 'M').
  *
- * @returns The CODEC mask, or zero on fail (or if the CODEC can't be
- * represented in 32 bits).
+ * @returns The CODEC mask, or zero on fail (or if the letter is reserved
+ * or names a non-audio format).
  */
-uint32_t codecLetterToMask(char letter);
+uint64_t codecLetterToMask(char letter);
 
 /**
  * The inverse of codecLetterToMask().
  * @returns The letter, or 0 if the CODEC has no letter.
  */
-char codecMaskToLetter(uint32_t mask);
+char codecMaskToLetter(uint64_t mask);
 
 /**
  * Builds a CODEC_PREFS string for the supported CODECs in our
@@ -195,18 +202,20 @@ unsigned makeCodecPrefString(char* buf, unsigned bufCapacity);
 /**
  * Converts a single CODEC to the value that goes in the one-byte
  * subclass of a full VOICE frame. Per Asterisk/RFC 5456 Section 8.1.1,
- * values >= 0x80 are sent as 0x80 | log2(codec).
+ * values >= 0x80 are sent as 0x80 | log2(codec), so any of the 64 bits
+ * can be represented (ex: OPUS, bit 34, is 0xa2).
  */
-uint8_t compressCodecSubclass(uint32_t codec);
+uint8_t compressCodecSubclass(uint64_t codec);
 
 /**
- * The inverse of compressCodecSubclass().
+ * The inverse of compressCodecSubclass(). The 0xff value (Asterisk's
+ * "compressed -1") is returned as 0.
  */
-uint32_t uncompressCodecSubclass(uint8_t subclass);
+uint64_t uncompressCodecSubclass(uint8_t subclass);
 
 /**
  * Takes the string that is returned in the CODEC_PREF information element (0x2b)
- * and parses it into a list of 32-bit CODEC masks in order of the expressed
+ * and parses it into a list of 64-bit CODEC masks in order of the expressed
  * preference.
  * @param prefList A null-terminated string of characters that represent the 
  * CODECs ("A offset").
@@ -216,16 +225,30 @@ uint32_t uncompressCodecSubclass(uint8_t subclass);
  *   node, which used 'B' + bit position instead of the Asterisk table.
  * @returns The number of CODECs in the resulting list.
  */
-unsigned parseCodecPref(const char* prefList, uint32_t* codecs, unsigned codecsCapacity,
+unsigned parseCodecPref(const char* prefList, uint64_t* codecs, unsigned codecsCapacity,
     bool legacyAmpersand = false);
 
 /**
  * Detects a pre-2026-11 Ampersand peer. Those nodes put an incorrect 
  * encoding in the 64-bit CAPABILITY2/FORMAT2 IEs. Asterisk (and fixed 
  * Ampersand nodes) always send a 64-bit value whose lower 32 bits match
- * the 32-bit IE, so a mismatch identifies the legacy encoding.
+ * the 32-bit IE, so a mismatch identifies the legacy encoding. (Legacy
+ * nodes never set the upper 32 bits, so only the lower half is compared.)
  */
-bool isLegacyAmpersandWideCodec(uint32_t narrow, uint32_t wideLow32);
+bool isLegacyAmpersandWideCodec(uint32_t narrow, uint64_t wide);
+
+/**
+ * Decides which version of a CODEC IE pair (ex: FORMAT and FORMAT2) to 
+ * believe. The 64-bit version is used when it is present and its lower 
+ * 32 bits agree with the 32-bit version, since only it can carry CODECs 
+ * above bit 31 (ex: OPUS). If they disagree the peer is a pre-2026-11 
+ * Ampersand node with a bad 64-bit encoding, so the 32-bit version is 
+ * used. If only one version is present it is used.
+ * @param legacyAmpersand Optional, set to true if the two versions disagreed.
+ * @returns true if either version was present.
+ */
+bool resolveCodecIEs(bool haveNarrow, uint32_t narrow, bool haveWide, uint64_t wide,
+    uint64_t* codecs, bool* legacyAmpersand = 0);
 
 /**
  * Makes a decision about the CODEC that should be used for the call based 
@@ -238,25 +261,25 @@ bool isLegacyAmpersandWideCodec(uint32_t narrow, uint32_t wideLow32);
  * @returns The CODEC that should be assigned, or zero if there was no assignment
  * possible.
  */
-uint32_t assignCodec(uint32_t callerCapability, 
-    uint32_t callerDesire,
-    const uint32_t* callerPrefs, unsigned callerPrefsLen,
-    uint32_t calleeCapability,
-    const uint32_t* calleePrefs, unsigned calleePrefsLen);
+uint64_t assignCodec(uint64_t callerCapability, 
+    uint64_t callerDesire,
+    const uint64_t* callerPrefs, unsigned callerPrefsLen,
+    uint64_t calleeCapability,
+    const uint64_t* calleePrefs, unsigned calleePrefsLen);
 
 /**
  * Provides the "wide" representation of the CODEC (version byte 0
  * followed by the 64-bit bitfield in network byte order).
  * @param buf Must be a 9-byte buffer.
  */
-void fillCodecWide(uint32_t codecs, char* buf);
+void fillCodecWide(uint64_t codecs, char* buf);
 
 /**
  * Parses the "wide" CODEC representation (CAPABILITY2/FORMAT2 IEs).
- * Bits above 31 are dropped since we don't support any of those CODECs.
+ * All 64 bits are returned.
  * @returns true if the buffer was a valid version 0 representation.
  */
-bool parseCodecWide(const uint8_t* buf, unsigned len, uint32_t* codecs);
+bool parseCodecWide(const uint8_t* buf, unsigned len, uint64_t* codecs);
 
 /**
  * Parses the CALLING_NAME sent by an app using AllStarLink App Authentication

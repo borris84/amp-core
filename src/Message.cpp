@@ -69,7 +69,7 @@ void Message::clear() {
     _destCallId = 0;
 }
 
-Message::Message(Type type, unsigned format, unsigned size, uint32_t origMs, uint32_t rxMs) 
+Message::Message(Type type, uint64_t format, unsigned size, uint32_t origMs, uint32_t rxMs) 
 :   _type(type),
     _format(format),
     _size(size),
@@ -85,7 +85,7 @@ MessageCarrier::MessageCarrier()
 :   Message() {
 }
 
-MessageCarrier::MessageCarrier(Type type, unsigned format, unsigned size, const uint8_t* body,
+MessageCarrier::MessageCarrier(Type type, uint64_t format, unsigned size, const uint8_t* body,
     uint32_t origMs, uint32_t rxMs) 
 :   Message(type, format, size, origMs, rxMs) {
     if (size) {
@@ -143,7 +143,7 @@ void MessageCarrier::clear() {
     Message::clear();
 }
 
-MessageWrapper::MessageWrapper(Type type, unsigned format, unsigned size, const uint8_t* body,
+MessageWrapper::MessageWrapper(Type type, uint64_t format, unsigned size, const uint8_t* body,
     uint32_t origMs, uint32_t rxMs) 
 :   Message(type, format, size, origMs, rxMs),
     _body(body) { 
@@ -153,7 +153,7 @@ MessageEmpty::MessageEmpty()
 :   Message() {
 }
 
-MessageEmpty::MessageEmpty(Type type, unsigned format, uint32_t origMs, uint32_t rxMs) 
+MessageEmpty::MessageEmpty(Type type, uint64_t format, uint32_t origMs, uint32_t rxMs) 
 :   Message(type, format, 0, origMs, rxMs) {
 }
 
