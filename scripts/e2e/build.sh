@@ -64,19 +64,21 @@ cc_test stream-callers-test $C/tests/stream-callers-test.cpp $C/SubAudibleDetect
 cc_test stream-test $C/tests/stream-test.cpp $C/StreamMixer.cpp $C/StreamConfig.cpp $C/Mp3Encoder.cpp \
     $C/Resampler.cpp $CMSIS -lmp3lame
 cc_test stats-counters-test $C/tests/stats-counters-test.cpp $C/StatsTask.cpp $TOOLS
-cc_test node-commands-test $C/tests/node-commands-test.cpp $C/SquelchTrim.cpp $C/NodeCommands.cpp $C/ControlServer.cpp $C/NodeControl.cpp $TOOLS
+cc_test node-commands-test $C/tests/node-commands-test.cpp $C/SquelchTrim.cpp $C/PlaybackQueue.cpp $C/AudioFile.cpp itu-g711-codec/src/codec.cpp $C/NodeCommands.cpp $C/ControlServer.cpp $C/NodeControl.cpp $TOOLS
 c++ -std=c++23 -O2 -Wall -Wpedantic -o $W/bin/amp-rx $C/tools/amp-rx.cpp || { echo "amp-rx build failed"; exit 1; }
 cc_test tone-detect-test $C/tests/tone-detect-test.cpp $C/SubAudibleDetector.cpp
 cc_test parrot-summary-test $C/tests/parrot-summary-test.cpp $C/ParrotSummary.cpp
 cc_test wav-archive-test $C/tests/wav-archive-test.cpp $C/WavArchive.cpp $TOOLS
-cc_test squelch-trim-test $C/tests/squelch-trim-test.cpp $C/SquelchTrim.cpp $C/NodeCommands.cpp $TOOLS
+cc_test squelch-trim-test $C/tests/squelch-trim-test.cpp $C/SquelchTrim.cpp $C/PlaybackQueue.cpp $C/AudioFile.cpp itu-g711-codec/src/codec.cpp $C/NodeCommands.cpp $TOOLS
 cc_test call-test $C/tests/call-test.cpp $IAX $TRANS $TOOLS itu-g711-codec/src/codec.cpp $CMSIS
 cc_test parrot-listen-test $C/tests/parrot-listen-test.cpp $IAX $TRANS $TOOLS itu-g711-codec/src/codec.cpp $CMSIS
 cc_test codec-assignment-test $C/tests/codec-assignment-test.cpp $C/IAX2Util.cpp \
     $C/Transcoder_G722.cpp $C/Transcoder_Opus.cpp $K/Common.cpp $K/NetUtils.cpp $K/StdPollTimer.cpp \
     $K/linux/StdClock.cpp
-cc_test audio-file-test $C/tests/audio-file-test.cpp $C/AudioFile.cpp $C/Resampler.cpp \
+cc_test audio-file-test $C/tests/audio-file-test.cpp $C/AudioFile.cpp \
     itu-g711-codec/src/codec.cpp $CMSIS
+cc_test playback-test $C/tests/playback-test.cpp $C/PlaybackQueue.cpp $C/AudioFile.cpp $C/NodeCommands.cpp $C/SquelchTrim.cpp \
+    itu-g711-codec/src/codec.cpp $TOOLS
 cc_test plc-tests itu-g711-codec/src/tests/plc-tests.cpp itu-g711-codec/src/Plc.cpp
 cc_test net-test kc1fsz-tools-cpp/tests/net-test-1.cpp kc1fsz-tools-cpp/src/NetUtils.cpp \
     kc1fsz-tools-cpp/src/Common.cpp

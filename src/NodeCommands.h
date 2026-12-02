@@ -21,6 +21,7 @@
 #include <vector>
 
 #include "SquelchTrim.h"
+#include "PlaybackQueue.h"
 #include "StatsCounters.h"
 
 namespace kc1fsz {
@@ -41,6 +42,12 @@ namespace kc1fsz {
  *   squelch trim <node>         The trim of a node
  *   squelch trim <node> <ms>    Sets the trim of a node (off, or 0, takes it away)
  *   squelch trim reload         Reads the file of trims again
+ *   rpt playback <node> [-h] <file> [[-h] <file> ...]
+ *                               Plays sound files to the conference (the
+ *                               files after -h wait until nobody is 
+ *                               transmitting). "playback" works too.
+ *   playback                    What is playing and waiting
+ *   playback stop               Stops it and empties the queue
  *   help                        The commands
  *
  * RPT_RXKEYED is 1 while any connection is transmitting to us, RPT_TXKEYED 
@@ -76,6 +83,15 @@ public:
         _allowTrimChanges = allowChanges; 
     }
 
+    /**
+     * Turns on the playback commands.
+     * @param allowChanges If false only the status can be looked at.
+     */
+    void setPlayback(PlaybackQueue* playback, bool allowChanges) {
+        _playback = playback;
+        _allowPlayback = allowChanges;
+    }
+
     static std::string formatVariables(const std::string& node, 
         const StatsCounters::NodeStatus& status);
 
@@ -88,7 +104,11 @@ private:
     std::string _node() const;
     std::string _squelchTrim(const std::vector<std::string>& w) const;
 
+    std::string _playbackCommand(const std::vector<std::string>& args) const;
+
     SquelchTrim* _trims = nullptr;
+    PlaybackQueue* _playback = nullptr;
+    bool _allowPlayback = false;
     bool _allowTrimChanges = false;
 
     const std::string _nodeConfigured;

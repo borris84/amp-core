@@ -118,6 +118,90 @@ int main(int, const char**) {
     // A partial last frame is padded: 1.01s = 51 frames
     check("partial.wav", makeWav(8000, 1, false, 1.01), 51);
 
+    // WAV at other rates is resampled
+    check("d.wav", makeWav(22050, 1, false, 1.0), 50);
+    check("e.wav", makeWav(44100, 2, false, 1.0), 50);
+    check("f.wav", makeWav(11025, 1, false, 1.0), 50);
+    check("g.wav", makeWav(32000, 1, false, 1.0), 50);
+    check("h.wav", makeWav(96000, 1, false, 1.0), 50);
+    check("i.wav", makeWav(12345, 1, false, 1.0), 50);
+
+    // Other WAV encodings: 8-bit, 24-bit, 32-bit float, A-law
+    {
+        auto other = [](unsigned format, unsigned bits, unsigned rate) {
+            vector<uint8_t> body;
+            for (size_t i = 0; i < rate; i++) {
+                double x = 0.25 * sin(2.0 * M_PI * 1000 * i / rate);
+                if (format == 1 && bits == 8) body.push_back((uint8_t)lrint(128 + 127 * x));
+                else if (format == 1 && bits == 24) {
+                    int32_t v = (int32_t)lrint(x * 8388607);
+                    body.push_back(v & 0xff); body.push_back((v >> 8) & 0xff); body.push_back((v >> 16) & 0xff);
+                }
+                else if (format == 3) { float f = (float)x; uint32_t u; memcpy(&u, &f, 4); put32(body, u); }
+                else if (format == 6) {
+                    // A-law by search (there's no encoder here)
+                    int16_t want = (int16_t)lrint(x * 32767); int best = 0, bestErr = 1 << 30;
+                    for (int c = 0; c < 256; c++) {
+                        uint8_t a = c ^ 0x55; int t = (a & 0x0f) << 4; int seg = (a & 0x70) >> 4;
+                        if (seg == 0) t += 8; else if (seg == 1) t += 0x108; else { t += 0x108; t <<= seg - 1; }
+                        int v = (a & 0x80) ? t : -t;
+                        if (abs(v - want) < bestErr) { bestErr = abs(v - want); best = c; }
+                    }
+                    body.push_back((uint8_t)best);
+                }
+            }
+            vector<uint8_t> w;
+            putTag(w, "RIFF"); put32(w, 0); putTag(w, "WAVE");
+            putTag(w, "fmt "); put32(w, 16);
+            put16(w, format); put16(w, 1); put32(w, rate);
+            put32(w, rate * bits / 8); put16(w, bits / 8); put16(w, bits);
+            putTag(w, "data"); put32(w, body.size());
+            w.insert(w.end(), body.begin(), body.end());
+            return w;
+        };
+        check("u8.wav", other(1, 8, 8000), 50);
+        check("s24.wav", other(1, 24, 48000), 50);
+        check("f32.wav", other(3, 32, 44100), 50);
+        check("alaw.wav", other(6, 8, 8000), 50);
+    }
+
+    // Nothing folds back from above 24 kHz: a 30 kHz tone at 96K would 
+    // land at 18 kHz
+    {
+        vector<uint8_t> body;
+        for (size_t i = 0; i < 96000; i++) put16(body, (uint16_t)tone(30000, 96000, i));
+        vector<PCM16Frame> frames;
+        string err;
+        assert(amp::decodeAudioFile48K("hi.sln96", body.data(), body.size(), frames, err));
+        double db = levelDb(frames, 25, 18000);
+        cout << "30 kHz at 96K, at 18 kHz after: " << db << " dBFS" << endl;
+        assert(db < -80);
+    }
+    // No images going up: 1 kHz at 8K would have an image at 7 kHz
+    {
+        vector<uint8_t> body;
+        for (size_t i = 0; i < 8000; i++) put16(body, (uint16_t)tone(1000, 8000, i));
+        vector<PCM16Frame> frames;
+        string err;
+        assert(amp::decodeAudioFile48K("lo.sln", body.data(), body.size(), frames, err));
+        double db7 = levelDb(frames, 25, 7000), db9 = levelDb(frames, 25, 9000);
+        cout << "1 kHz at 8K, images at 7 and 9 kHz: " << db7 << ", " << db9 << " dBFS" << endl;
+        assert(db7 < -70 && db9 < -70);
+    }
+    // Flat to near the top: 3.5 kHz at 8K and 19.5 kHz at 44.1K
+    {
+        vector<uint8_t> a, b;
+        for (size_t i = 0; i < 8000; i++) put16(a, (uint16_t)tone(3500, 8000, i));
+        for (size_t i = 0; i < 44100; i++) put16(b, (uint16_t)tone(19500, 44100, i));
+        vector<PCM16Frame> fa, fb;
+        string err;
+        assert(amp::decodeAudioFile48K("a.sln", a.data(), a.size(), fa, err));
+        assert(amp::decodeAudioFile48K("b.sln44", b.data(), b.size(), fb, err));
+        double da = levelDb(fa, 25, 3500), dbb = levelDb(fb, 25, 19500);
+        cout << "3.5 kHz at 8K: " << da << " dBFS, 19.5 kHz at 44.1K: " << dbb << " dBFS" << endl;
+        assert(fabs(da + 12) < 0.5 && fabs(dbb + 12) < 0.5);
+    }
+
     // Asterisk raw formats
     {
         vector<uint8_t> ul, sln, sln16, sln48;
@@ -133,6 +217,8 @@ int main(int, const char**) {
         check("node.raw", sln, 50);
         check("node.sln16", sln16, 50);
         check("node.sln48", sln48, 50);
+        check("node.slin16", sln16, 50);
+        check("node.pcm", ul, 50);
     }
 
     // Truncation is a warning, not a failure
@@ -148,13 +234,13 @@ int main(int, const char**) {
     // Problems
     expectFail("x.gsm", vector<uint8_t>(100, 0), "type");
     expectFail("x.wav", vector<uint8_t>(100, 0), "not RIFF");
-    expectFail("x.wav", makeWav(22050, 1, false, 0.5), "rate");
+    expectFail("x.wav", makeWav(500, 1, false, 0.5), "rate");
     expectFail("x.ulaw", vector<uint8_t>(), "empty");
     {
         vector<uint8_t> w = makeWav(8000, 1, false, 0.5);
-        // 8-bit PCM is not supported
-        w[34] = 8;
-        expectFail("x.wav", w, "8-bit PCM");
+        // ADPCM is not supported
+        w[20] = 2;
+        expectFail("x.wav", w, "ADPCM");
     }
     {
         // Data chunk length beyond the end of the file is tolerated

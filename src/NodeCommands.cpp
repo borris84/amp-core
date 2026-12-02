@@ -59,11 +59,21 @@ string NodeCommands::execute(const string& line) const {
             h += "squelch trim [<node> [<ms>|off]]  Show, or set, how much of the end of a node's\n"
                  "                                transmissions is cut off\n"
                  "squelch trim reload             Read the file of trims again\n";
+        if (_playback)
+            h += "rpt playback <node> [-h] <file> ...  Play sound files to the conference. The\n"
+                 "                                files after -h wait until nobody is transmitting.\n"
+                 "                                No extension: .sln48, .wav, .sln16, .sln, .ulaw...\n"
+                 "playback [stop]                 What is playing, or stop it all\n";
         return h + "help                            This list\n";
     }
 
     if (w.size() >= 2 && w[0] == "squelch" && w[1] == "trim")
         return _squelchTrim(w);
+
+    if (w[0] == "playback")
+        return _playbackCommand(vector<string>(w.begin() + 1, w.end()));
+    if (w.size() >= 2 && w[0] == "rpt" && w[1] == "playback")
+        return _playbackCommand(vector<string>(w.begin() + 2, w.end()));
 
     if (w.size() >= 3 && w[0] == "rpt" && w[1] == "show" && w[2] == "variables") {
         if (w.size() != 4)
@@ -84,6 +94,53 @@ string NodeCommands::execute(const string& line) const {
     }
 
     return "No such command '" + line + "' (type 'help' for the commands available).\n";
+}
+
+string NodeCommands::_playbackCommand(const vector<string>& args) const {
+    if (!_playback)
+        return "Playback isn't available.\n";
+    const char* USAGE = "Usage: rpt playback <node> [-h] <file> [[-h] <file> ...]\n"
+        "\tPlays the files to the conference, one after another. The files after\n"
+        "\t-h wait until nobody is transmitting. A file without an extension is\n"
+        "\tlooked for as .sln48, .wav, .sln16, .sln, .ulaw and the other types.\n";
+    if (args.empty() || (args.size() == 1 && args[0] == "status"))
+        return _playback->status();
+    if (!_allowPlayback)
+        return "Playback can't be used through a socket that anyone can write to "
+            "(see AMP_CONTROL_SOCKET_MODE).\n";
+    if (args.size() == 1 && args[0] == "stop") {
+        const unsigned n = _playback->clear();
+        return n ? "Stopped (" + to_string(n) + " file" + (n == 1 ? "" : "s") + " taken away).\n" :
+            string("Nothing was playing.\n");
+    }
+    string node;
+    bool held = false;
+    vector<PlaybackQueue::Request> files;
+    for (const auto& a : args) {
+        if (a == "-h") {
+            held = true;
+            continue;
+        }
+        if (!a.empty() && a[0] == '-')
+            return "Unknown option " + a + ".\n" + USAGE;
+        if (node.empty()) {
+            node = a;
+            continue;
+        }
+        PlaybackQueue::Request r;
+        r.name = a;
+        r.held = held;
+        files.push_back(r);
+    }
+    if (files.empty())
+        return USAGE;
+    if (node != _node())
+        return "Unknown node number " + node + ".\n";
+    string reply;
+    _playback->add(files, reply);
+    if (reply.empty() || reply.back() != '\n')
+        reply += "\n";
+    return reply;
 }
 
 string NodeCommands::_squelchTrim(const vector<string>& w) const {

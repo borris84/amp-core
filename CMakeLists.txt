@@ -594,6 +594,8 @@ add_executable(unit-test
   src/ParrotSummary.cpp
   src/WavArchive.cpp
   src/SquelchTrim.cpp
+  src/PlaybackQueue.cpp
+  src/AudioFile.cpp
   src/LineRadio.cpp
   src/IAX2FrameFull.cpp
   src/IAX2Util.cpp

@@ -63,6 +63,9 @@ public:
      */
     void setSquelchTrim(SquelchTrim* trims) { _trims = trims; }
 
+    /** Turns on the playback commands. Call before start(). */
+    void setPlayback(PlaybackQueue* playback) { _playback = playback; }
+
     void stop();
 
 private:
@@ -70,6 +73,7 @@ private:
     Log& _log;
     NodeCommands _commands;
     SquelchTrim* _trims = nullptr;
+    PlaybackQueue* _playback = nullptr;
     std::unique_ptr<ControlServer> _server;
 };
 

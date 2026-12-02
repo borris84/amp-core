@@ -37,6 +37,7 @@
 #include "ParrotSummary.h"
 #include "WavArchive.h"
 #include "SquelchTrim.h"
+#include "PlaybackQueue.h"
 
 using json = nlohmann::json;
 
@@ -182,6 +183,14 @@ public:
     void setSquelchTrim(SquelchTrim* trims) { _squelchTrim = trims; }
 
     /**
+     * Sound files played to the calls in the main channel (see PlaybackQueue).
+     * Held files wait until no call in the main channel is transmitting. The 
+     * queue must stay valid while the Bridge is running. Null (the default) 
+     * means none.
+     */
+    void setPlayback(PlaybackQueue* playback) { _playback = playback; }
+
+    /**
      * Gives the tap a copy of the audio of every call, every tick (see 
      * BridgeTap). Parrot sessions contribute what the parrot sends the caller 
      * plus the caller's live audio, other calls contribute what they say.
@@ -259,6 +268,12 @@ private:
     bool _parrotToneDetect = true;
     unsigned _parrotSpeakDelayMs = 500;
     SquelchTrim* _squelchTrim = nullptr;
+    PlaybackQueue* _playback = nullptr;
+    // This tick's playback audio
+    int16_t _playbackFrame[BLOCK_SIZE_48K];
+    bool _playbackSet = false;
+    // The tap's id for the playback (call slots are below this)
+    static constexpr unsigned PLAYBACK_TAP_ID = 100000;
     ParrotSummary _parrotSummary;
     std::unique_ptr<WavArchive> _archive;
     void _reloadParrotSummary();

@@ -474,6 +474,16 @@ void Bridge::audioRateTick(uint32_t tickMs) {
         _publishStatus();
     }
 
+    // Sound files being played to the main channel. Held files wait while
+    // anyone in the main channel is transmitting.
+    _playbackSet = false;
+    if (_playback) {
+        bool busy = false;
+        for (unsigned i = 0; i < _calls.size() && !busy; i++)
+            busy = _calls[i].isActive() && _calls[i].hasInputAudio() && _calls[i].getChannel() == 0;
+        _playbackSet = _playback->tick(busy, _playbackFrame);
+    }
+
     // Perform mixing and create a mixed output for each active call
     for (unsigned i = 0; i < _calls.size(); i++) {
        
@@ -501,9 +511,20 @@ void Bridge::audioRateTick(uint32_t tickMs) {
                 continue;
             mixCount++;
         }
+        // The playback is one more voice in the main channel
+        const bool hearsPlayback = _playbackSet && _calls[i].isNormal() && 
+            _calls[i].getChannel() == 0;
+        if (hearsPlayback)
+            mixCount++;
 
         // This is the target for the mixing of the conference audio
         int16_t mixedFrame[BLOCK_SIZE_48K] = { 0 };
+
+        if (hearsPlayback) {
+            const int32_t scale = 0x7fff / mixCount;
+            for (unsigned k = 0; k < BLOCK_SIZE_48K; k++)
+                mixedFrame[k] += (int16_t)(((int32_t)_playbackFrame[k] * scale) >> 15);
+        }
 
         // Now do the actual mixing
         if (mixCount > 0) {
@@ -709,6 +730,12 @@ void Bridge::_runTap() {
             s.a = c._lastOutputSet ? c._lastOutput : nullptr;
             s.b = c._parrotLiveInSet ? c._parrotLiveIn : nullptr;
         }
+    }
+    if (_playbackSet && n < 64) {
+        BridgeTapSource& s = sources[n++];
+        s.id = PLAYBACK_TAP_ID;
+        s.a = _playbackFrame;
+        s.b = nullptr;
     }
     _tap->tapAudio(sources, n);
 }

@@ -60,6 +60,7 @@ bool NodeControl::start(const string& path, unsigned mode) {
     stop();
     // (a socket that other users can write to doesn't change anything)
     _commands.setSquelchTrim(_trims, (mode & 0002) == 0);
+    _commands.setPlayback(_playback, (mode & 0002) == 0);
     _server = make_unique<ControlServer>(_log, path, mode, 
         [this](const string& line) { return _commands.execute(line); });
     string err;

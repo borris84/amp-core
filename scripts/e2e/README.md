@@ -34,7 +34,7 @@ On an Apple Silicon Mac Docker runs arm64 Linux natively. Set `E2E_PLATFORM`
 
 | Suite | What it checks |
 |---|---|
-| `unit` | PLC (8/16/48 kHz), CODEC negotiation/frame sizes/Opus/FEC, sound file loader, IP address comparison. |
+| `unit` | PLC (8/16/48 kHz), CODEC negotiation/frame sizes/Opus/FEC, sound file reader (every format and rate, resampling flat to near the top with nothing folded back or imaged), the playback queue (immediate and held files, lead-in, back to back, long files), IP address comparison. |
 | `codecs` | Two calls into the hub per CODEC (ULAW, slin16, G.722, Opus, slin48): negotiated CODEC, level, 15 kHz on 48K CODECs, and lost frames. |
 | `auth` | Hub and parrot, `AMP_IAX_AUTHMODE=OPEN`: unregistered nodes are answered; app callers with a valid token are, with a bad token or with app authentication off they are rejected. |
 | `app-greeting` | The sound file played to app callers after `AMP_APP_GREETING_DELAY_MS`: when it starts, how long, level. |
@@ -48,6 +48,7 @@ On an Apple Silicon Mac Docker runs arm64 Linux natively. Set `E2E_PLATFORM`
 | `archive` | The optional archive of what callers send to the parrot: nothing is made unless it is on, a WAV file for each transmission named with the time and the caller's node, at the rate of each CODEC (ULAW and 8K linear 8 kHz, 16K linear and G.722 16 kHz, 48K linear and Opus 48 kHz), the content is only the caller's tone (not the parrot's speech), and a folder that can't be used is reported. |
 | `channels` | Hub channels: three callers each send their own tone and what each one hears is measured through a scripted sequence (all in the main channel, two move to channel 1 with `*01`, one comes back with `*00`, a channel that doesn't exist, the idle time sends the last one back). Checks who hears whom, what the hub says to each, and that the linked nodes (`rpt show variables`) and what is reported to the stats server are always all three nodes. |
 | `trim` | The squelch trim (hub): a caller sends 3.5 s of one tone and then 0.5 s of another (a squelch tail) and a listener's audio is measured: with no trim, 300 ms and 500 ms (set from the control socket while the hub runs) the audio starts later by the trim, ends when the sender stopped and the tail is cut by the trim. Also: the trim is kept in the file and is there after a restart, taking it away, bad values, a file written by hand with several nodes (at startup, and edited while the hub runs, a mistake in it, `squelch trim reload`, and the hub's own changes not being read back), and trims that can be seen but not changed on a socket that anyone can write to. |
+| `playback` | Sound files played to the conference (hub) with `rpt playback`: a 1 s countdown (.sln16) and a 1.5 s announcement (44.1 kHz stereo .wav) held with `-h`. While a caller talks the countdown plays at once and the announcement waits for the caller to stop, then 0.5 s of quiet, then a 0.5 s lead-in. With nobody talking: lead-in, countdown, announcement straight after it, keyed the whole time. Two held files back to back (44.1 and 22.05 kHz) with no gap, a long file stopped with `playback stop`, a missing file, the wrong node and a socket that anyone can write to. |
 | `opus-fec` | Opus with lost frames through a hub with and without FEC (`-DAMP_DISABLE_OPUS_FEC`). |
 
 ## Known results
