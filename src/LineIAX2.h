@@ -493,6 +493,12 @@ public:
          * this call.
          */
         bool isPeerAddr(const sockaddr& addr) const;
+        /**
+         * Like isPeerAddr(), but the port must match as well. Needed when the
+         * call is identified by the peer's call number (mini frames), since two
+         * peers behind the same IP address can use the same call number.
+         */
+        bool isPeerAddrAndPort(const sockaddr& addr) const;
 
         void resetStats();
 

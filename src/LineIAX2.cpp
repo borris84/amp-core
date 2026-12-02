@@ -2097,7 +2097,7 @@ void LineIAX2::_processMiniFrame(const uint8_t* buf, unsigned bufLen,
         },
         // Predicate
         [sourceCallId, &unverifiedPeerAddr](const Call& call) {
-            return call.remoteCallId == sourceCallId && call.isPeerAddr(unverifiedPeerAddr);
+            return call.remoteCallId == sourceCallId && call.isPeerAddrAndPort(unverifiedPeerAddr);
         }
     );
 }
@@ -3434,6 +3434,16 @@ uint32_t LineIAX2::Call::dispenseElapsedMsForVoice(const Message& msg) {
     // start of the tick, but never go backwards.
     lastElapsedMsDispensed = max(lastElapsedMsDispensed + 1, voiceElapsedMs);
     return lastElapsedMsDispensed;
+}
+
+bool LineIAX2::Call::isPeerAddrAndPort(const sockaddr& addr) const {
+    if (!isPeerAddr(addr))
+        return false;
+    if (addr.sa_family == AF_INET)
+        return ((const sockaddr_in&)addr).sin_port == ((const sockaddr_in&)peerAddr).sin_port;
+    if (addr.sa_family == AF_INET6)
+        return ((const sockaddr_in6&)addr).sin6_port == ((const sockaddr_in6&)peerAddr).sin6_port;
+    return false;
 }
 
 bool LineIAX2::Call::isPeerAddr(const sockaddr& addr) const {
