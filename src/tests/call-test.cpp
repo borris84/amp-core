@@ -37,7 +37,15 @@
  * starting after delayMs, lasting about greetingMs, and a 1 kHz tone at
  * -12 dBFS (see --write-tone-wav).
  *
- * Usage: call-test <target> <codec> [dropEvery] [toneSec]
+ * Voice mode (5th argument "voice"): the signal is a voice-like harmonic 
+ * series (180 Hz with vibrato, loudness rising and falling 3 times a second 
+ * like syllables) instead of the two tones. (Opus only adds forward error 
+ * correction data to speech-like packets.) For 48K CODECs the output is 
+ * compared with the original waveform, which shows how well lost frames are 
+ * concealed: the SNR over the whole signal, and the frames that are the 
+ * worst matches. This is informational (the checks are for gaps and level).
+ *
+ * Usage: call-test <target> <codec> [dropEvery] [toneSec] [tones|voice]
  *        call-test <target> app-greeting <delayMs> <greetingMs>
  *        call-test <target> answer      (one call; passes if it is answered)
  *        call-test --write-tone-wav <path> <seconds>   (8 kHz, 1 kHz, -12 dBFS)
@@ -55,6 +63,7 @@
 #include <iostream>
 #include <vector>
 #include <algorithm>
+#include <functional>
 #include <memory>
 
 #include "kc1fsz-tools/linux/StdClock.h"
@@ -136,6 +145,7 @@ public:
     void setLine(LineIAX2* line) { _line = line; }
     void setDropEvery(unsigned n) { _dropEvery = n; }
     void setToneMs(unsigned ms) { _toneMs = ms; }
+    void setVoice(bool v) { _voice = v; }
     void setAppMode(unsigned delayMs, unsigned lenMs) { 
         _appMode = true; _appDelayMs = delayMs; _appLenMs = lenMs; 
     }
@@ -158,7 +168,14 @@ public:
             else if (s == &_a) {
                 _a.out.init(&_log, &_clock);
                 _a.out.setCodec(p.codec);
-                _a.out.setSink([this](const Message& m) { _line->consume(m); });
+                _a.out.setSink([this](const Message& m) { 
+                    if (_dropNext) {
+                        _dropNext = false;
+                        _framesDroppedA++;
+                        return;
+                    }
+                    _line->consume(m); 
+                });
             }
             else
                 _dec = _makeDecoder(p.codec);
@@ -201,15 +218,33 @@ public:
         int16_t pcm[BLOCK_SIZE_48K];
         for (unsigned i = 0; i < BLOCK_SIZE_48K; i++, _sampleIx++) {
             double t = (double)_sampleIx / 48000.0;
-            double v = TONE_AMP * sin(2.0 * M_PI * TONE_LOW_HZ * t) +
-                       TONE_AMP * sin(2.0 * M_PI * TONE_HIGH_HZ * t);
+            double v;
+            if (_voice) {
+                // Harmonics of a gliding pitch with formant-ish rolloff
+                const double f = 180.0 * (1 + 0.03 * sin(2 * M_PI * 5 * t) + 
+                    0.05 * sin(2 * M_PI * 0.7 * t));
+                _voicePhase += 2 * M_PI * f / 48000.0;
+                v = 0;
+                for (int h = 1; h * f < 7000; h++) {
+                    const double fc = h * f;
+                    v += (1.0 / h) * (1 + 2.0 * exp(-pow((fc - 700) / 300, 2)) + 
+                        1.5 * exp(-pow((fc - 1800) / 400, 2))) * sin(h * _voicePhase);
+                }
+                v *= 0.12 * (0.5 + 0.5 * sin(2 * M_PI * 3 * t));
+            } else {
+                v = TONE_AMP * sin(2.0 * M_PI * TONE_LOW_HZ * t) +
+                    TONE_AMP * sin(2.0 * M_PI * TONE_HIGH_HZ * t);
+            }
             pcm[i] = (int16_t)(v * 32767.0);
         }
+        if (_voice)
+            _src.insert(_src.end(), pcm, pcm + BLOCK_SIZE_48K);
         _framesSentA++;
-        if (_dropEvery && (_framesSentA % _dropEvery) == _dropEvery / 2) {
-            _framesDroppedA++;
-            return;
-        }
+        // The frame is encoded either way, and dropped on its way out (see the
+        // sink), like a packet lost on the network. (Skipping the encode would
+        // hide the loss from a stateful encoder like Opus, whose next packet
+        // carries a copy of the frame before it.)
+        _dropNext = _dropEvery && (_framesSentA % _dropEvery) == _dropEvery / 2;
         // Into the bus format and through the same encoder a Bridge uses
         uint8_t slin[BLOCK_SIZE_48K * 2];
         Transcoder_SLIN_48K t;
@@ -302,9 +337,16 @@ public:
             if (lastTs >= 0 && (int64_t)f.ts - lastTs > 20)
                 gaps += (unsigned)(((int64_t)f.ts - lastTs) / 20 - 1);
             lastTs = f.ts;
-            low.push_back(goertzelDb(f.pcm.data(), f.pcm.size(), TONE_LOW_HZ, rate));
-            if (hasHigh)
-                high.push_back(goertzelDb(f.pcm.data(), f.pcm.size(), TONE_HIGH_HZ, rate));
+            if (_voice) {
+                double e = 0;
+                for (int16_t x : f.pcm)
+                    e += (double)x * x;
+                low.push_back(10.0 * log10(e / f.pcm.size() + 1e-3) - 20.0 * log10(32767.0));
+            } else {
+                low.push_back(goertzelDb(f.pcm.data(), f.pcm.size(), TONE_LOW_HZ, rate));
+                if (hasHigh)
+                    high.push_back(goertzelDb(f.pcm.data(), f.pcm.size(), TONE_HIGH_HZ, rate));
+            }
         }
         const unsigned expected = (unsigned)((winEnd - winStart) / 20);
         cout << "B frames in window " << frames << " of " << expected
@@ -327,15 +369,36 @@ public:
             }
         if (weak)
             cout << "Weakest frame " << weakest << " dB relative to the median" << endl;
-        cout << "1 kHz median " << lowMed << " dBFS (sent -12), frames >6 dB down "
-             << weak << endl;
+        if (_voice) {
+            // Finer than the 6 dB check: how many frames are noticeably 
+            // quieter, and the quietest 5%.
+            unsigned down2 = 0;
+            vector<double> rel;
+            for (double d : low) {
+                rel.push_back(d - lowMed);
+                if (d < lowMed - 2.0)
+                    down2++;
+            }
+            sort(rel.begin(), rel.end());
+            cout << "Voice RMS median " << lowMed << " dBFS, frames >6 dB down " << weak 
+                 << ", >2 dB down " << down2 << " of " << frames << ", 5th percentile " 
+                 << rel[rel.size() / 20] << " dB" << endl;
+        }
+        else
+            cout << "1 kHz median " << lowMed << " dBFS (sent -12), frames >6 dB down "
+                 << weak << endl;
         double highMed = -200;
-        if (hasHigh) {
+        if (_voice) {
+            // No tones to measure
+        } else if (hasHigh) {
             highMed = median(high);
             cout << "15 kHz median " << highMed << " dBFS (sent -12)" << endl;
         } else {
             cout << "15 kHz not measurable at " << rate << " Hz" << endl;
         }
+
+        if (_voice && rate >= 48000)
+            _reportWaveform(winStart, winEnd);
 
         // Checks:
         bool ok = true;
@@ -350,12 +413,12 @@ public:
             ok = false;
         }
         // The 1 kHz tone is there and steady
-        if (lowMed < -20.0 || weak > expected / 50) {
+        if (lowMed < (_voice ? -45.0 : -20.0) || (!_voice && weak > expected / 50)) {
             cout << "FAIL: 1 kHz level" << endl;
             ok = false;
         }
         // 48K CODECs carry 15 kHz within 3 dB of 1 kHz
-        if (hasHigh && fabs(highMed - lowMed) > 3.0) {
+        if (hasHigh && !_voice && fabs(highMed - lowMed) > 3.0) {
             cout << "FAIL: 15 kHz level" << endl;
             ok = false;
         }
@@ -410,7 +473,76 @@ private:
     LineIAX2* _line = nullptr;
     Side _a, _b;
     unsigned _dropEvery = 0;
+    bool _dropNext = false;
     unsigned _toneMs = 6000;
+    bool _voice = false;
+    double _voicePhase = 0;
+    // What A sent (48K), for comparison with what arrives
+    vector<int16_t> _src;
+
+    /**
+     * Compares what B received in the window with the original (48K only).
+     */
+    void _reportWaveform(uint64_t winStart, uint64_t winEnd) {
+        vector<int16_t> bs;
+        for (const auto& f : _framesB)
+            if (f.rxMs >= winStart && f.rxMs < winEnd)
+                bs.insert(bs.end(), f.pcm.begin(), f.pcm.end());
+        const size_t probeLen = 48000;
+        if (bs.size() < probeLen * 2 || _src.size() < bs.size())
+            return;
+        // Find where the received stream lines up with the source: a coarse
+        // search on a decimated copy, then a fine search.
+        const size_t D = 8;
+        auto dec = [D](const vector<int16_t>& v) {
+            vector<float> r(v.size() / D);
+            for (size_t i = 0; i < r.size(); i++) {
+                float a = 0;
+                for (size_t k = 0; k < D; k++) a += v[i * D + k];
+                r[i] = a / D;
+            }
+            return r;
+        };
+        const vector<float> bd = dec(bs), sd = dec(_src);
+        const size_t pStart = bd.size() / 2 - probeLen / D / 2, pLen = probeLen / D;
+        double best = -1e30; size_t bestOff = 0;
+        // bs[i] is about _src[i + off]
+        for (size_t off = 0; off + bd.size() <= sd.size() + 20000 / D && off + pStart + pLen <= sd.size(); off++) {
+            double c = 0, e = 1e-9;
+            for (size_t i = 0; i < pLen; i++) { c += bd[pStart + i] * sd[off + pStart + i]; e += sd[off + pStart + i] * sd[off + pStart + i]; }
+            c = c / sqrt(e);
+            if (c > best) { best = c; bestOff = off; }
+        }
+        size_t off = bestOff * D, bestFine = off; double bestF = -1e30;
+        for (size_t o = (off > D ? off - D : 0); o <= off + D; o++) {
+            double c = 0, e = 1e-9;
+            for (size_t i = probeLen; i < probeLen * 2; i++) { c += (double)bs[i] * _src[o + i]; e += (double)_src[o + i] * _src[o + i]; }
+            c = c / sqrt(e);
+            if (c > bestF) { bestF = c; bestFine = o; }
+        }
+        off = bestFine;
+        // SNR overall, and per 20ms frame
+        double sig = 0, err = 0;
+        vector<double> frameSnr;
+        const size_t n = std::min(bs.size(), _src.size() - off);
+        for (size_t f = 0; f + BLOCK_SIZE_48K <= n; f += BLOCK_SIZE_48K) {
+            double fs = 0, fe = 0;
+            for (size_t i = f; i < f + BLOCK_SIZE_48K; i++) {
+                const double r = _src[off + i], v = bs[i];
+                fs += r * r; fe += (v - r) * (v - r);
+            }
+            sig += fs; err += fe;
+            if (fs > 1e6) frameSnr.push_back(10 * log10(fs / (fe + 1)));
+        }
+        sort(frameSnr.begin(), frameSnr.end());
+        cout << "Waveform vs original (offset " << off << " samples): SNR " 
+             << 10 * log10((sig + 1) / (err + 1)) << " dB over " << n / BLOCK_SIZE_48K 
+             << " frames; frame SNR median " << frameSnr[frameSnr.size() / 2] 
+             << ", 10th percentile " << frameSnr[frameSnr.size() / 10] 
+             << ", frames under 3 dB: " 
+             << std::count_if(frameSnr.begin(), frameSnr.end(), [](double d) { return d < 3.0; })
+             << " of " << frameSnr.size() << endl;
+    }
     uint64_t _upMs = 0, _toneStartMs = 0, _toneEndMs = 0;
     uint64_t _sampleIx = 0;
     unsigned _framesSentA = 0, _framesDroppedA = 0, _rxCountA = 0;
@@ -443,7 +575,7 @@ int main(int argc, const char** argv) {
     if (argc >= 4 && strcmp(argv[1], "--write-tone-wav") == 0)
         return writeToneWav(argv[2], atof(argv[3]));
     if (argc < 3) {
-        cerr << "Usage: call-test <target IAX URI> <codec> [dropEvery] [toneSec]" << endl;
+        cerr << "Usage: call-test <target IAX URI> <codec> [dropEvery] [toneSec] [tones|voice]" << endl;
         cerr << "       call-test <target IAX URI> app-greeting <delayMs> <greetingMs>" << endl;
         cerr << "       call-test --write-tone-wav <path> <seconds>" << endl;
         return 2;
@@ -459,6 +591,7 @@ int main(int argc, const char** argv) {
     }
     const unsigned dropEvery = argc > 3 ? atoi(argv[3]) : 0;
     const unsigned toneSec = argc > 4 ? atoi(argv[4]) : 6;
+    const bool voice = argc > 5 && strcmp(argv[5], "voice") == 0;
 
     MTLog log;
     NullLog traceLog;
@@ -472,6 +605,7 @@ int main(int argc, const char** argv) {
     TestEndpoint ep(log, clock);
     ep.setDropEvery(dropEvery);
     ep.setToneMs(toneSec * 1000);
+    ep.setVoice(voice);
     if (answerOnly)
         ep.setAnswerOnly();
     else if (appMode)
