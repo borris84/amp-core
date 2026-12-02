@@ -1078,10 +1078,17 @@ void BridgeCall::_loadSweep(std::queue<PCM16Frame>& queue) {
         _loadCw(0.5, 400, 2, queue);
         _loadCw(0.5, 800, 2, queue);
     }
+    // Up to the CODEC's Nyquist limit. 48K CODECs (ex: Opus) stop at 20 kHz,
+    // the top of the audio band (and Opus fullband).
+    const unsigned rate = codecSampleRate(_bridgeIn.getCodec());
     unsigned upperHz = 4000;
-    if (codecSampleRate(_bridgeIn.getCodec()) >= 16000) 
+    if (rate >= 48000)
+        upperHz = 20000;
+    else if (rate >= 16000)
         upperHz = 8000;
-    // Sweep
+    // Sweep, 100 Hz steps of 100ms each. The step stays the same for all
+    // CODECs so that test equipment can follow it; wider CODECs just run
+    // longer (20 seconds at 48K).
     for (unsigned f = 0; f < upperHz; f += 100)
         _loadCw(0.5, f, 5, queue);
 }
