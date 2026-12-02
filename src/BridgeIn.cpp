@@ -37,7 +37,7 @@ namespace kc1fsz {
 BridgeIn::BridgeIn() {
     // Kerchunk filter just passes through
     _kerchunkFilter.setSink(
-        [this](const Message& frame) { _sink(frame); }
+        [this](const Message& frame) { _trimPass(frame); }
     );
 }
 
@@ -133,11 +133,45 @@ void BridgeIn::audioRateTick(uint32_t tickMs) {
     // Let the kerchunk filter contribute output if necessary
     _kerchunkFilter.audioRateTick(tickMs);
 
+    _trimTick();
+
     // Look for trailing edge of active status
     if (_activeStatus && 
         _clock->isPastWindow(_lastAudioMs, ACTIVE_TIMEOUT_MS)) {
         _activeStatus = false;
         _lastActiveStatusChangedMs = _clock->timeMs();
+    }
+}
+
+// The squelch trim. A frame goes in the line and the oldest one comes out when it
+// has the number of frames that the trim is. The frames that are left in the line when 
+// the far end stops sending are the end of the transmission (the squelch tail) and 
+// are never played.
+void BridgeIn::_trimPass(const Message& frame) {
+    _trimLastFrameMs = _clock->timeMs();
+    if (!_trimInTransmission) {
+        // The start of a transmission: this is when a new trim is picked up
+        _trimInTransmission = true;
+        _trimFrames = _trimFramesWanted;
+    }
+    if (_trimFrames == 0) {
+        _sink(frame);
+        return;
+    }
+    _trimQueue.push_back(MessageCarrier(frame));
+    if (_trimQueue.size() > _trimFrames) {
+        _sink(_trimQueue.front());
+        _trimQueue.pop_front();
+    }
+}
+
+// No frames for this long is the end of a transmission
+#define TRIM_END_MS (100)
+
+void BridgeIn::_trimTick() {
+    if (_trimInTransmission && _clock->timeMs() > _trimLastFrameMs + TRIM_END_MS) {
+        _trimQueue.clear();
+        _trimInTransmission = false;
     }
 }
 

@@ -3,7 +3,7 @@
 
   channels-check.py <callers.log>
 
-The callers print "RX <second> <call> <dB at 500 Hz> <dB at 700 Hz> <dB at 900 Hz>" 
+The callers print "RX <ms> <call> <dB at 500 Hz> <dB at 700 Hz> <dB at 900 Hz>" 
 for what each of them hears, a second at a time. Call 1 sends 500 Hz, call 2 700 Hz and
 call 3 900 Hz, all of the time, so a tone that is heard means that call is in the same 
 channel as the one that hears it. The windows are well after each of the moves (the 
@@ -16,7 +16,7 @@ rx = {}
 for line in open(sys.argv[1]):
     p = line.split()
     if p and p[0] == "RX":
-        rx[(int(p[1]), int(p[2]))] = [float(x) for x in p[3:]]
+        rx[(int(p[1]) // 1000, int(p[2]))] = [float(x) for x in p[3:]]
 failed = False
 
 def level(call, other, t0, t1):

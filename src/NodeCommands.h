@@ -18,7 +18,9 @@
 
 #include <ctime>
 #include <string>
+#include <vector>
 
+#include "SquelchTrim.h"
 #include "StatsCounters.h"
 
 namespace kc1fsz {
@@ -34,6 +36,10 @@ namespace kc1fsz {
  *                               RPT_NUMLINKS, RPT_ALINKS, RPT_NUMALINKS)
  *   rpt stats <node>            Statistics: keyups, TX time, kerchunks, 
  *                               time outs, commands, connected nodes
+ *   squelch trim                The squelch trim (milliseconds cut off the end of 
+ *                               the transmissions) of every node that has one
+ *   squelch trim <node>         The trim of a node
+ *   squelch trim <node> <ms>    Sets the trim of a node (off, or 0, takes it away)
  *   help                        The commands
  *
  * RPT_RXKEYED is 1 while any connection is transmitting to us, RPT_TXKEYED 
@@ -59,6 +65,16 @@ public:
      */
     std::string execute(const std::string& line) const;
 
+    /**
+     * Turns on the squelch trim commands.
+     * @param allowChanges If false the trims can be looked at but not changed
+     * (this is so when anybody on the machine can write to the socket).
+     */
+    void setSquelchTrim(SquelchTrim* trims, bool allowChanges) { 
+        _trims = trims; 
+        _allowTrimChanges = allowChanges; 
+    }
+
     static std::string formatVariables(const std::string& node, 
         const StatsCounters::NodeStatus& status);
 
@@ -69,6 +85,10 @@ public:
 private:
 
     std::string _node() const;
+    std::string _squelchTrim(const std::vector<std::string>& w) const;
+
+    SquelchTrim* _trims = nullptr;
+    bool _allowTrimChanges = false;
 
     const std::string _nodeConfigured;
     const StatsCounters& _counters;

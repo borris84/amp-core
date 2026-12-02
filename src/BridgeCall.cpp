@@ -325,6 +325,9 @@ void BridgeCall::setup(unsigned lineId, unsigned callId, uint32_t startMs, CODEC
     _lineId = lineId;  
     _callId = callId; 
     _remoteNodeNumber = remoteNodeNumber;
+    _bridgeIn.setTrimMs(0);
+    // (a node with a squelch trim has it from its first transmission)
+    _applySquelchTrim();
     _callStartMs = _clock->timeMs();
     _callMaxDurationMs = 0;
     _lastAudioRxMs = 0;
@@ -572,7 +575,15 @@ void BridgeCall::audioRateTick(uint32_t tickMs) {
     }
 }
 
+void BridgeCall::_applySquelchTrim() {
+    if (_bridge && _bridge->_squelchTrim)
+        _bridgeIn.setTrimMs(_bridge->_squelchTrim->get(_remoteNodeNumber));
+}
+
 void BridgeCall::oneSecTick() {
+
+    // (a trim that is changed is used from the next transmission)
+    _applySquelchTrim();
 
     // Has a full DMTF sequence been collected?
     if (!_dtmfAccumulator.empty() && 

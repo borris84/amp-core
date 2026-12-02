@@ -1,0 +1,178 @@
+/**
+ * Copyright (C) 2026, Ampersand project contributors
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ *
+ * Tests for the squelch trim table (what is kept in the file) and the commands that
+ * show and change it through the control socket.
+ */
+#include <sys/stat.h>
+#include <unistd.h>
+#include <cstdio>
+#include <fstream>
+#include <iostream>
+#include <string>
+
+#include "SquelchTrim.h"
+#include "StatsCounters.h"
+#include "NodeCommands.h"
+
+using namespace std;
+using namespace kc1fsz::amp;
+
+#define CHECK(cond) do { if (!(cond)) { \
+    cout << "FAILED line " << __LINE__ << ": " #cond << endl; exit(1); } } while (0)
+
+static string slurp(const string& path) {
+    ifstream f(path);
+    return string((istreambuf_iterator<char>(f)), istreambuf_iterator<char>());
+}
+
+int main(int, const char**) {
+
+    CHECK(SquelchTrim::validNode("1999"));
+    CHECK(SquelchTrim::validNode("W1AW"));
+    CHECK(SquelchTrim::validNode("K1-ABC_2"));
+    CHECK(!SquelchTrim::validNode(""));
+    CHECK(!SquelchTrim::validNode("a b"));
+    CHECK(!SquelchTrim::validNode("../etc"));
+    CHECK(!SquelchTrim::validNode("1234567890123456"));
+
+    const string dir = "/tmp/amp-squelch-trim-test";
+    if (system(("rm -rf " + dir + " && mkdir -p " + dir).c_str()) != 0) { }
+    const string path = dir + "/trim.json";
+
+    // A file that isn't there yet is the same as an empty one
+    {
+        SquelchTrim t;
+        string err;
+        CHECK(t.load(path, err) && err.empty());
+        CHECK(t.all().empty() && t.get("1999") == 0);
+        // Setting and removing, and what isn't allowed
+        CHECK(t.set("1999", 300, err) && err.empty());
+        CHECK(t.get("1999") == 300);
+        CHECK(t.set("W1AW", 150, err));
+        CHECK(t.all().size() == 2);
+        CHECK(t.set("1999", 0, err));
+        CHECK(t.get("1999") == 0 && t.all().size() == 1);
+        CHECK(!t.set("1999", 2001, err) && !err.empty());
+        cout << "refused: " << err << endl;
+        CHECK(t.set("1999", 2000, err));
+        err.clear();
+        CHECK(!t.set("bad node", 100, err) && !err.empty());
+        CHECK(t.get("bad node") == 0);
+        CHECK(t.set("1999", 300, err));
+    }
+
+    // It is in the file, and a new one has it
+    {
+        cout << slurp(path);
+        struct stat st;
+        CHECK(stat((path + ".tmp").c_str(), &st) != 0);   // (the new file replaced the old one)
+        SquelchTrim t;
+        string err;
+        CHECK(t.load(path, err));
+        CHECK(t.get("1999") == 300 && t.get("W1AW") == 150 && t.all().size() == 2);
+        // Removing one is in the file too
+        CHECK(t.set("W1AW", 0, err));
+        SquelchTrim u;
+        CHECK(u.load(path, err) && u.get("W1AW") == 0 && u.get("1999") == 300);
+    }
+
+    // Files that are wrong are reported, and nothing is used from them
+    {
+        string err;
+        for (const char* bad : { "not json", "[1]", "{}", R"({"trims": []})", R"({"trims": {"1999": "long"}})", 
+            R"({"trims": {"1999": 5000}})", R"({"trims": {"1999": -5}})", R"({"trims": {"a b": 5}})" }) {
+            { ofstream f(path); f << bad; }
+            SquelchTrim t;
+            err.clear();
+            CHECK(!t.load(path, err) && !err.empty());
+            CHECK(t.all().empty());
+        }
+        cout << "error: " << err << endl;
+        // A node with 0 in the file just doesn't have one
+        { ofstream f(path); f << R"({"trims": {"1999": 0, "2000": 120}})"; }
+        SquelchTrim t;
+        CHECK(t.load(path, err) && t.all().size() == 1 && t.get("2000") == 120);
+    }
+
+    // A trim that can be changed but not saved is still in effect, and says so
+    {
+        SquelchTrim t;
+        string err;
+        CHECK(t.load(dir + "/no/such/folder/trim.json", err));
+        CHECK(t.set("1999", 200, err));
+        cout << "warning: " << err << endl;
+        CHECK(err.find("changed, but not saved") == 0);
+        CHECK(t.get("1999") == 200);
+    }
+
+    // The commands
+    {
+        SquelchTrim t;
+        string err;
+        CHECK(t.load(path, err));
+        StatsCounters counters;
+        NodeCommands cmds("61057", counters, time(nullptr));
+
+        // Not turned on
+        CHECK(cmds.execute("squelch trim") == "The squelch trim isn't available.\n");
+        CHECK(cmds.execute("help").find("squelch") == string::npos);
+
+        cmds.setSquelchTrim(&t, true);
+        CHECK(cmds.execute("help").find("squelch trim [<node> [<ms>|off]]") != string::npos);
+        CHECK(cmds.execute("squelch trim") == "No node has a squelch trim.\n" || t.all().size() == 1);
+        // Clear what the last test left, so that this one starts empty
+        CHECK(t.set("2000", 0, err));
+        CHECK(cmds.execute("squelch trim") == "No node has a squelch trim.\n");
+        CHECK(cmds.execute("squelch trim 1999") == "Node 1999: no trim\n");
+        CHECK(cmds.execute("squelch trim 1999 300") == "Node 1999: 300 ms (from their next transmission)\n");
+        CHECK(t.get("1999") == 300);
+        CHECK(cmds.execute("squelch trim 1999") == "Node 1999: 300 ms\n");
+        CHECK(cmds.execute("squelch   trim  W1AW   150").find("Node W1AW: 150 ms") == 0);
+        const string list = cmds.execute("squelch trim");
+        cout << list;
+        CHECK(list == "Squelch trim (the end of each transmission that is cut off):\n"
+            "   1999            300 ms\n"
+            "   W1AW            150 ms\n"
+            "    -- 2 nodes\n");
+        CHECK(cmds.execute("squelch trim 1999 off").find("Node 1999: no trim") == 0);
+        CHECK(t.get("1999") == 0);
+        CHECK(cmds.execute("squelch trim W1AW 0").find("Node W1AW: no trim") == 0);
+        CHECK(cmds.execute("squelch trim 1999 300").find("300 ms") != string::npos);
+        CHECK(cmds.execute("squelch trim").find("    -- 1 node\n") != string::npos);
+
+        // Mistakes
+        CHECK(cmds.execute("squelch trim 1999 lots").find("The trim is a number of milliseconds from 0 to 2000, or off.") == 0);
+        CHECK(cmds.execute("squelch trim 1999 -5").find("The trim is a number") == 0);
+        CHECK(cmds.execute("squelch trim 1999 2001").find("up to 2000 ms") != string::npos);
+        CHECK(t.get("1999") == 300);
+        CHECK(cmds.execute("squelch trim a/b 100").find("isn't a node number or call sign") != string::npos);
+        CHECK(cmds.execute("squelch trim 1999 100 extra").find("Usage: squelch trim") == 0);
+
+        // On a socket that anybody can write to it can be looked at but not changed
+        cmds.setSquelchTrim(&t, false);
+        CHECK(cmds.execute("squelch trim 1999").find("300 ms") != string::npos);
+        CHECK(cmds.execute("squelch trim").find("1999") != string::npos);
+        const string refused = cmds.execute("squelch trim 1999 100");
+        cout << refused;
+        CHECK(refused.find("can't be changed through a socket that anyone can write to") != string::npos);
+        CHECK(t.get("1999") == 300);
+    }
+
+    if (system(("rm -rf " + dir).c_str()) != 0) { }
+    cout << "All squelch trim tests passed" << endl;
+    return 0;
+}

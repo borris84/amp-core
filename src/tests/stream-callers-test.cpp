@@ -55,7 +55,8 @@
  *                               and dtmf=<keys>. All calls talk (their own tone) from the 
  *                               start, unless a talk=off is at 0. Prints "RX <sec> <call>
  *                               <dB of each call's tone>..." lines for what each call 
- *                               hears, for each second, when it's done.
+ *                               hears, for each second (STREAM_CALLERS_RX_BUCKET_MS), when it's
+ *                               done. Also freq=<hz> changes the tone that a call sends.
  *   STREAM_CALLERS_USER/_SECRET  Call as this user with this password (default: the
  *                               public user "radio").
  *   STREAM_CALLERS_SILENT=1     The calls never talk.
@@ -110,6 +111,10 @@ public:
             _repeat = max(1, atoi(getenv("STREAM_CALLERS_TALK_REPEAT")));
         _waitGreeting = getenv("STREAM_CALLERS_WAIT_GREETING") != nullptr;
         _timeline = getenv("STREAM_CALLERS_RX_TIMELINE") != nullptr;
+        for (unsigned i = 0; i < hz.size() && i < MAX_SIDES; i++)
+            _toneHz[i] = hz[i];
+        if (getenv("STREAM_CALLERS_RX_BUCKET_MS"))
+            _rxBucketMs = max(20, atoi(getenv("STREAM_CALLERS_RX_BUCKET_MS")));
         if (getenv("STREAM_CALLERS_SCRIPT")) {
             _scriptMode = true;
             stringstream ss(getenv("STREAM_CALLERS_SCRIPT"));
@@ -196,7 +201,17 @@ public:
                     continue;
                 e.done = true;
                 if (e.action == "talk=on") _talkOn[e.call] = true;
-                else if (e.action == "talk=off") _talkOn[e.call] = false;
+                else if (e.action == "talk=off") {
+                    // A node tells the far end when it unkeys, as well as stopping
+                    if (_talkOn[e.call] && _s[e.call].up) {
+                        MessageEmpty u = MessageEmpty::signal(Message::SignalType::RADIO_UNKEY_GEN);
+                        u.setSource(LINE_ID_TEST, 0);
+                        u.setDest(LINE_ID_BASE + e.call, _s[e.call].callId);
+                        _s[e.call].line->consume(u);
+                    }
+                    _talkOn[e.call] = false;
+                }
+                else if (e.action.rfind("freq=", 0) == 0) _toneHz[e.call] = atof(e.action.c_str() + 5);
                 else if (e.action.rfind("dtmf=", 0) == 0)
                     for (char c : e.action.substr(5))
                         _pendingKeys[e.call].push_back(c);
@@ -274,7 +289,8 @@ public:
         if (!_scriptMode)
             return;
         for (const auto& b : _rxPower) {
-            cout << "RX " << b.first.first << " " << b.first.second + 1;
+            // (the time that the bucket starts at, in ms after all the calls were up)
+            cout << "RX " << b.first.first * _rxBucketMs << " " << b.first.second + 1;
             for (unsigned f = 0; f < _hz.size(); f++) {
                 const double p = b.second[f] / max(1u, _rxCount.at(b.first));
                 cout << " " << (p > 1e-12 ? 10 * log10(p) : -120.0);
@@ -302,6 +318,7 @@ private:
         BridgeOut out;
         uint64_t sampleIx = 0;
         double dcsLp = 0;
+        double phase = 0;
     };
 
     // How much of each of the calls' tones this call is hearing, by the second
@@ -311,7 +328,7 @@ private:
         int16_t pcm[320];
         Transcoder_SLIN_16K dec;
         dec.decode(msg.body(), msg.size(), pcm, 320);
-        const unsigned sec = (unsigned)((_clock.timeMs() - _allUpMs) / 1000);
+        const unsigned sec = (unsigned)((_clock.timeMs() - _allUpMs) / _rxBucketMs);
         auto key = make_pair(sec, side);
         auto& powers = _rxPower[key];
         if (powers.empty())
@@ -371,7 +388,9 @@ private:
         // The DCS data: 134.4 bit/s through a low-pass, like a transmitter makes it
         const uint32_t dcsWord = _dcsCode ? amp::SubAudibleDetector::dcsWord(_dcsCode) : 0;
         for (unsigned i = 0; i < BLOCK_SIZE_48K; i++, s.sampleIx++) {
-            double v = _amp * sin(2.0 * M_PI * _hz[side] * s.sampleIx / 48000.0);
+            // (phase that follows on when the frequency changes)
+            s.phase += 2.0 * M_PI * _toneHz[side] / 48000.0;
+            double v = _amp * sin(s.phase);
             if (_plHz > 0)
                 v += subAmp * sin(2.0 * M_PI * _plHz * s.sampleIx / 48000.0);
             if (_dcsCode) {
@@ -408,6 +427,9 @@ private:
     bool _scriptMode = false;
     vector<ScriptEvent> _script;
     bool _talkOn[MAX_SIDES] = { true, true, true, true, true, true, true, true };
+    // The tone that each call is sending now (it can be changed by the script)
+    double _toneHz[MAX_SIDES] = { 0 };
+    unsigned _rxBucketMs = 1000;
     deque<char> _pendingKeys[MAX_SIDES];
     uint64_t _nextKeyMs[MAX_SIDES] = { 0 };
     map<pair<unsigned, unsigned>, vector<double>> _rxPower;

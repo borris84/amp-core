@@ -438,6 +438,7 @@ private:
     unsigned _summaryFramesTotal = 0;
     void _assembleSummary();
     void _loadSilenceMs(unsigned ms, std::queue<PCM16Frame>& queue) const;
+    void _applySquelchTrim();
 
     // The archive of what this caller sends to the parrot (see Bridge::setParrotArchive)
     void _archiveFrame(const int16_t* pcm, unsigned samples, unsigned sampleRate, bool silent);

@@ -57,12 +57,19 @@ public:
 
     bool start(const std::string& path, unsigned mode);
 
+    /**
+     * Makes the squelch trim commands available (before start()). The trims
+     * can only be changed if the socket isn't one that anybody can write to.
+     */
+    void setSquelchTrim(SquelchTrim* trims) { _trims = trims; }
+
     void stop();
 
 private:
 
     Log& _log;
     NodeCommands _commands;
+    SquelchTrim* _trims = nullptr;
     std::unique_ptr<ControlServer> _server;
 };
 

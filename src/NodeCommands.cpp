@@ -53,10 +53,16 @@ string NodeCommands::execute(const string& line) const {
     const string node = _node();
 
     if (w[0] == "help" || (w.size() == 2 && w[0] == "rpt" && w[1] == "help")) {
-        return "rpt show variables <nodename>   Display the RPT_* variables for a node\n"
-               "rpt stats <nodename>            Display statistics for a node\n"
-               "help                            This list\n";
+        string h = "rpt show variables <nodename>   Display the RPT_* variables for a node\n"
+                   "rpt stats <nodename>            Display statistics for a node\n";
+        if (_trims)
+            h += "squelch trim [<node> [<ms>|off]]  Show, or set, how much of the end of a node's\n"
+                 "                                transmissions is cut off\n";
+        return h + "help                            This list\n";
     }
+
+    if (w.size() >= 2 && w[0] == "squelch" && w[1] == "trim")
+        return _squelchTrim(w);
 
     if (w.size() >= 3 && w[0] == "rpt" && w[1] == "show" && w[2] == "variables") {
         if (w.size() != 4)
@@ -77,6 +83,51 @@ string NodeCommands::execute(const string& line) const {
     }
 
     return "No such command '" + line + "' (type 'help' for the commands available).\n";
+}
+
+string NodeCommands::_squelchTrim(const vector<string>& w) const {
+    if (!_trims)
+        return "The squelch trim isn't available.\n";
+    const char* USAGE = "Usage: squelch trim [<node> [<milliseconds>|off]]\n";
+    if (w.size() == 2) {
+        const auto all = _trims->all();
+        if (all.empty())
+            return "No node has a squelch trim.\n";
+        string r = "Squelch trim (the end of each transmission that is cut off):\n";
+        for (const auto& t : all) {
+            char b[64];
+            snprintf(b, sizeof(b), "   %-15s %u ms\n", t.first.c_str(), t.second);
+            r += b;
+        }
+        return r + "    -- " + to_string(all.size()) + " node" + (all.size() == 1 ? "" : "s") + "\n";
+    }
+    if (w.size() > 4)
+        return USAGE;
+    const string& node = w[2];
+    if (!SquelchTrim::validNode(node))
+        return "\"" + node + "\" isn't a node number or call sign.\n";
+    if (w.size() == 3) {
+        const unsigned ms = _trims->get(node);
+        return "Node " + node + ": " + (ms ? to_string(ms) + " ms" : string("no trim")) + "\n";
+    }
+    if (!_allowTrimChanges)
+        return "The squelch trim can't be changed through a socket that anyone can write to "
+            "(see AMP_CONTROL_SOCKET_MODE).\n";
+    unsigned ms = 0;
+    if (w[3] != "off" && w[3] != "none") {
+        if (w[3].find_first_not_of("0123456789") != string::npos || w[3].size() > 6)
+            return "The trim is a number of milliseconds from 0 to " + to_string(SquelchTrim::MAX_MS) + 
+                ", or off.\n";
+        ms = (unsigned)atoi(w[3].c_str());
+    }
+    string err;
+    if (!_trims->set(node, ms, err) && !err.empty())
+        return err + ".\n";
+    string r = "Node " + node + ": " + (ms ? to_string(ms) + " ms" : string("no trim")) + 
+        " (from their next transmission)\n";
+    if (!err.empty())
+        r += "Warning: " + err + ".\n";
+    return r;
 }
 
 string NodeCommands::formatVariables(const string& node, 

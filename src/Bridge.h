@@ -36,6 +36,7 @@
 #include "StatsCounters.h"
 #include "ParrotSummary.h"
 #include "WavArchive.h"
+#include "SquelchTrim.h"
 
 using json = nlohmann::json;
 
@@ -173,6 +174,14 @@ public:
     bool setParrotArchive(const char* dir);
 
     /**
+     * The squelch trim of each caller (see BridgeIn::setTrimMs()), by node number or
+     * call sign. It is looked at when a call starts and every second after that, so a
+     * change is picked up at the node's next transmission. The table must stay valid
+     * while the Bridge is running. Null (the default) means no trims.
+     */
+    void setSquelchTrim(SquelchTrim* trims) { _squelchTrim = trims; }
+
+    /**
      * Gives the tap a copy of the audio of every call, every tick (see 
      * BridgeTap). Parrot sessions contribute what the parrot sends the caller 
      * plus the caller's live audio, other calls contribute what they say.
@@ -249,6 +258,7 @@ private:
     unsigned _parrotSessionLimitMs = 120 * 1000;
     bool _parrotToneDetect = true;
     unsigned _parrotSpeakDelayMs = 500;
+    SquelchTrim* _squelchTrim = nullptr;
     ParrotSummary _parrotSummary;
     std::unique_ptr<WavArchive> _archive;
     void _reloadParrotSummary();

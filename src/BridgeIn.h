@@ -16,6 +16,7 @@
  */
 #pragma once
 
+#include <deque>
 #include <functional>
 #include <queue>
 
@@ -67,6 +68,16 @@ public:
     void setSink(std::function<void(const Message& msg)> sink) { _sink = sink; }
 
     /**
+     * The squelch trim of this caller: the audio is delayed by this much (rounded to
+     * 20 ms), and when the far end stops sending the audio that is still being held is 
+     * thrown away. So the audio starts this much later and ends when it was going to,
+     * minus its last trimMs: for a squelch tail that can't be shortened at the source.
+     * Takes effect at the start of the next transmission. 0 is no trim.
+     */
+    void setTrimMs(unsigned ms) { _trimFramesWanted = (ms + BLOCK_PERIOD_MS / 2) / BLOCK_PERIOD_MS; }
+    unsigned getTrimMs() const { return _trimFramesWanted * BLOCK_PERIOD_MS; }
+
+    /**
      * Called with every block of audio that this call sends us, as the CODEC delivers it: 
      * at the CODEC's own sampling rate (8000, 16000 or 48000), after the 
      * decoding and the loss concealment and before it is resampled to the 48K
@@ -105,6 +116,8 @@ public:
         _transcoder1.reset(); 
         _resampler.reset(); 
         _kerchunkFilter.reset();
+        _trimQueue.clear();
+        _trimInTransmission = false;
     }
 
     // Statistics
@@ -213,6 +226,18 @@ private:
     Transcoder_SLIN_48K _transcoder1;
 
     KerchunkFilter _kerchunkFilter;
+
+    // The squelch trim: a delay line that is emptied (not played) when the 
+    // transmission ends
+    void _trimPass(const Message& frame);
+    void _trimTick();
+    unsigned _trimFramesWanted = 0;
+    // What is used for the transmission that is going on (it doesn't change in the
+    // middle of one)
+    unsigned _trimFrames = 0;
+    bool _trimInTransmission = false;
+    uint64_t _trimLastFrameMs = 0;
+    std::deque<MessageCarrier> _trimQueue;
 };
 
     }
