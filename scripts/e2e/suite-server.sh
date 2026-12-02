@@ -75,4 +75,51 @@ done
 python3 /e2e/stats-check.py report $SLOG totalkeyups=2:2 totaltxtime=19:21 totalkerchunks=0:0 \
     keyed=0:0 nodes=has:T1001 nodes=has:T1002 || fail
 python3 /e2e/stats-check.py keyposts $SLOG 120 || fail
+
+echo "==== Icecast: two streams from the configuration file (48 kHz stereo and 8 kHz/16 kbps)"
+stop_node
+# A real Icecast server
+ICE=/tmp/e2e/ice
+mkdir -p $ICE && chmod 777 $ICE /tmp/e2e
+cat > $ICE/icecast.xml <<XML
+<icecast>
+  <limits><clients>50</clients><sources>10</sources><burst-size>0</burst-size></limits>
+  <authentication><source-password>srcpw</source-password><relay-password>r</relay-password>
+    <admin-user>admin</admin-user><admin-password>adminpw</admin-password></authentication>
+  <hostname>localhost</hostname>
+  <listen-socket><port>8000</port><bind-address>127.0.0.1</bind-address></listen-socket>
+  <paths><basedir>/usr/share/icecast2</basedir><logdir>$ICE</logdir>
+    <webroot>/usr/share/icecast2/web</webroot><adminroot>/usr/share/icecast2/admin</adminroot></paths>
+  <logging><accesslog>access.log</accesslog><errorlog>error.log</errorlog><loglevel>3</loglevel></logging>
+  <security><chroot>0</chroot><changeowner><user>nobody</user><group>nogroup</group></changeowner></security>
+</icecast>
+XML
+icecast2 -c $ICE/icecast.xml > $ICE/stdout.log 2>&1 &
+ICE_PID=$!
+for i in $(seq 1 20); do curl -s -o /dev/null http://127.0.0.1:8000/status-json.xsl && break; sleep 0.5; done
+cat > /tmp/e2e/server.json <<JSON
+{ "node": "999999", "password": "xxx", "iaxPort": "4570", "authFile": "/tmp/e2e/auth.txt",
+  "aslRegUrl": "http://127.0.0.1:9/", "aslStatUrl": "http://127.0.0.1:8098/uhandler.php",
+  "icecast1Host": "127.0.0.1", "icecast1Mount": "/srv-hi.mp3", "icecast1Password": "srcpw",
+  "icecast1Channels": "2", "icecast1Bitrate": "128", "icecast1Name": "From the config file",
+  "icecast2Host": "127.0.0.1", "icecast2Mount": "/srv-bc.mp3", "icecast2Password": "srcpw",
+  "icecast2Rate": "8000", "icecast2Bitrate": "16" }
+JSON
+start_node /tmp/e2e/run-server.sh
+for i in $(seq 1 40); do
+    [ "$(curl -s http://127.0.0.1:8000/status-json.xsl | grep -o '"listenurl"' | wc -l)" -ge 2 ] && break
+    sleep 0.5
+done
+grep "Icecast" $LOG/node.log | head -5
+[ "$(curl -s http://127.0.0.1:8000/status-json.xsl | grep -o '"listenurl"' | wc -l)" -ge 2 ] && echo "  ok   both streams are up" || { echo "  FAIL streams didn't come up"; fail; }
+rm -f $LOG/srv-hi.mp3 $LOG/srv-bc.mp3
+curl -s --max-time 40 http://127.0.0.1:8000/srv-hi.mp3 -o $LOG/srv-hi.mp3 &
+curl -s --max-time 40 http://127.0.0.1:8000/srv-bc.mp3 -o $LOG/srv-bc.mp3 &
+$CALLERS 127.0.0.1:4570/999999 8 500,700,900 0.3 > $LOG/callers.log 2>&1 || { tail -3 $LOG/callers.log; fail; }
+sleep 1; pkill -f "curl -s --max-time 40" 2>/dev/null; sleep 1
+python3 /e2e/stream-check.py header $LOG/srv-hi.mp3 48000 128 2 || fail
+python3 /e2e/stream-check.py tones $LOG/srv-hi.mp3 stereo 500,700,900 || fail
+python3 /e2e/stream-check.py header $LOG/srv-bc.mp3 8000 16 1 || fail
+python3 /e2e/stream-check.py tones $LOG/srv-bc.mp3 mono 500,700,900 || fail
+kill -9 $ICE_PID 2>/dev/null
 finish
