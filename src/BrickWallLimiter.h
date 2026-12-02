@@ -1,0 +1,126 @@
+/**
+ * Copyright (C) 2026, Ampersand project contributors
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+#pragma once
+
+#include <cstdint>
+#include <cmath>
+#include <vector>
+#include <algorithm>
+
+namespace kc1fsz {
+    namespace amp {
+
+/**
+ * A look-ahead brick wall limiter. No output sample will exceed the ceiling,
+ * which defaults to -0.1 dBFS.
+ *
+ * The audio is delayed by the look-ahead (2ms). The gain needed to keep each
+ * sample under the ceiling is spread over the look-ahead window (minimum, then
+ * a moving average) so that the gain comes down smoothly before the peak 
+ * arrives, rather than clipping it. Gain recovers slowly (release) to avoid 
+ * pumping. Channels can be linked so that the image doesn't shift.
+ *
+ * The final clamp is a safety net only, the gain stage alone is enough to 
+ * keep the peaks under the ceiling.
+ */
+class BrickWallLimiter {
+public:
+
+    static constexpr unsigned LOOKAHEAD = 96;   // 2ms at 48k
+
+    BrickWallLimiter(unsigned channels, float ceilingDb = -0.1f, 
+        float releaseMs = 100.0f, unsigned sampleRate = 48000)
+    :   _channels(channels),
+        // Rounded down to a whole sample value so that int16 output can't pass it
+        _ceiling(std::floor(32768.0f * std::pow(10.0f, ceilingDb / 20.0f))),
+        _releaseStep(1.0f / (releaseMs * 0.001f * (float)sampleRate)),
+        _delay(channels, std::vector<float>(LOOKAHEAD, 0.0f)),
+        _req(2 * LOOKAHEAD, 1.0f),
+        _min(LOOKAHEAD, 1.0f) {
+    }
+
+    unsigned getLatencySamples() const { return LOOKAHEAD; }
+
+    /** @returns The largest absolute sample value that can come out. */
+    float getCeiling() const { return _ceiling; }
+
+    /** @returns The lowest gain applied since the last call (1.0 = none). */
+    float takeMinGain() { float g = _minGain; _minGain = 1.0f; return g; }
+
+    /**
+     * Processes in place. Samples are in int16 units but may be outside of
+     * the int16 range on the way in.
+     *
+     * @param ch One pointer per channel.
+     */
+    void process(float* const* ch, unsigned n) {
+        for (unsigned i = 0; i < n; i++) {
+            // The loudest channel sets the gain
+            float peak = 0;
+            for (unsigned c = 0; c < _channels; c++)
+                peak = std::max(peak, std::fabs(ch[c][i]));
+            const float r = peak > _ceiling ? _ceiling / peak : 1.0f;
+            _req[_n % (2 * LOOKAHEAD)] = r;
+            // The output sample is LOOKAHEAD behind the input
+            if (_n >= LOOKAHEAD) {
+                const uint64_t k = _n - LOOKAHEAD;
+                // Lowest requirement from k to now
+                float m = 1.0f;
+                for (uint64_t j = k; j <= _n; j++)
+                    m = std::min(m, _req[j % (2 * LOOKAHEAD)]);
+                _min[k % LOOKAHEAD] = m;
+                // Smooth over the last LOOKAHEAD minimums. Each of these 
+                // covers sample k so the average can't be above the 
+                // requirement for k.
+                float sum = 0;
+                for (unsigned j = 0; j < LOOKAHEAD; j++)
+                    sum += _min[j];
+                float g = sum / (float)LOOKAHEAD;
+                // Release
+                g = std::min(g, _gain + _releaseStep);
+                _gain = g;
+                _minGain = std::min(_minGain, g);
+            }
+            // Delay line
+            const unsigned d = _n % LOOKAHEAD;
+            for (unsigned c = 0; c < _channels; c++) {
+                const float delayed = _delay[c][d];
+                _delay[c][d] = ch[c][i];
+                float y = delayed * _gain;
+                ch[c][i] = std::max(-_ceiling, std::min(_ceiling, y));
+            }
+            _n++;
+        }
+    }
+
+private:
+
+    const unsigned _channels;
+    const float _ceiling;
+    const float _releaseStep;
+    std::vector<std::vector<float>> _delay;
+    // Gain requirement for the last 2 * LOOKAHEAD input samples
+    std::vector<float> _req;
+    // Windowed minimum for the last LOOKAHEAD output samples
+    std::vector<float> _min;
+    uint64_t _n = 0;
+    float _gain = 1.0f;
+    float _minGain = 1.0f;
+};
+
+    }
+}

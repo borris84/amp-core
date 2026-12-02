@@ -38,6 +38,7 @@ On an Apple Silicon Mac Docker runs arm64 Linux natively. Set `E2E_PLATFORM`
 | `auth` | Hub and parrot, `AMP_IAX_AUTHMODE=OPEN`: unregistered nodes are answered; app callers with a valid token are, with a bad token or with app authentication off they are rejected. |
 | `app-greeting` | The sound file played to app callers after `AMP_APP_GREETING_DELAY_MS`: when it starts, how long, level. |
 | `listen` | The parrot listen channel (DTMF 0): hears parrot sessions live and in playback, ducking by the set amount, the session limit, `AMP_PARROT_SESSION_LIMIT_SEC=0`, and the channel off. |
+| `stream` | Icecast streaming from the parrot and the hub, against a real Icecast server: 48 kHz stereo/mono and 8 kHz 16 kbps streams at once (MP3 format checked), stereo placement of 7 calls, the -0.1 dBFS limiter, a server that isn't up yet, one that dies and returns (quiet logging, automatic reconnect), a wrong password, bad settings. |
 | `opus-fec` | Opus with lost frames through a hub with and without FEC (`-DAMP_DISABLE_OPUS_FEC`). |
 
 ## Known results

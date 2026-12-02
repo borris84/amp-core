@@ -1,0 +1,238 @@
+/**
+ * Copyright (C) 2026, Ampersand project contributors
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ *
+ * Opens several calls to a node and holds each one up with its own steady 
+ * tone, to give the Icecast streams something to carry. Calls come up one
+ * after the other (so the connection order is known), and then all talk 
+ * together for a while. It doesn't judge anything: scripts/e2e/stream-check.py
+ * looks at what arrived at the Icecast server.
+ *
+ * Usage: stream-callers-test <host:port/node> <holdSec> <hz,hz,...> [amplitude]
+ *
+ * holdSec is how long all of the calls are up together. amplitude is a 
+ * fraction of full scale for each tone (default 0.2).
+ */
+#include <sys/socket.h>
+#include <cmath>
+#include <cstring>
+#include <cstdio>
+#include <iostream>
+#include <vector>
+#include <memory>
+#include <string>
+#include <sstream>
+
+#include "kc1fsz-tools/linux/StdClock.h"
+#include "kc1fsz-tools/linux/MTLog.h"
+
+#include "amp/Ampersand.h"
+#include "NullLog.h"
+#include "LineIAX2.h"
+#include "EventLoop.h"
+#include "BridgeOut.h"
+#include "IAX2Util.h"
+#include "Transcoder_SLIN_48K.h"
+
+using namespace std;
+using namespace kc1fsz;
+
+static const unsigned MAX_SIDES = 8;
+static const unsigned LINE_ID_BASE = 1;
+static const unsigned LINE_ID_TEST = 20;
+static const CODECType CODEC = CODECType::IAX2_CODEC_SLIN_16K;
+static const unsigned STAGGER_MS = 1500;
+
+static LineIAX2::Call callSpace[MAX_SIDES][2];
+
+class Tester : public MessageConsumer, public Runnable2 {
+public:
+
+    Tester(Log& log, Clock& clock, const vector<double>& hz, double amp) 
+    :   _log(log), _clock(clock), _hz(hz), _amp(amp), _n(hz.size()) { }
+
+    void setLine(unsigned side, LineIAX2* l) { _s[side].line = l; }
+
+    virtual void consume(const Message& msg) {
+        const unsigned side = msg.getSourceBusId() - LINE_ID_BASE;
+        if (side >= _n)
+            return;
+        Side& s = _s[side];
+        if (msg.isSignal(Message::SignalType::CALL_START)) {
+            PayloadCallStart p;
+            memcpy(&p, msg.body(), std::min((unsigned)sizeof(p), msg.size()));
+            s.callId = msg.getSourceCallId();
+            s.up = true;
+            s.out.init(&_log, &_clock);
+            s.out.setCodec(p.codec);
+            s.out.setSink([&s](const Message& m) { s.line->consume(m); });
+            _log.info("Call %u up (%.0f Hz)", side + 1, _hz[side]);
+        }
+        else if (msg.isSignal(Message::SignalType::CALL_END)) {
+            if (s.up && !s.ended) {
+                s.ended = true;
+                _log.info("Call %u ended", side + 1);
+            }
+        }
+    }
+
+    // The main loop uses this to start the next call
+    bool nextCallDue(unsigned& side) {
+        if (_started >= _n)
+            return false;
+        if (_started > 0 && _clock.timeMs() < _lastStartMs + STAGGER_MS)
+            return false;
+        side = _started++;
+        _lastStartMs = _clock.timeMs();
+        return true;
+    }
+
+    virtual void audioRateTick(uint32_t tickMs) {
+        if (allUp() && _allUpMs == 0) {
+            _allUpMs = _clock.timeMs();
+            _log.info("All calls up");
+        }
+        for (unsigned side = 0; side < _n; side++)
+            _talk(side, tickMs);
+    }
+
+    bool allUp() const {
+        for (unsigned i = 0; i < _n; i++)
+            if (!_s[i].up)
+                return false;
+        return true;
+    }
+    bool isDone() const { return _allUpMs != 0 && _clock.timeMs() > _allUpMs + _holdMs; }
+    bool anyEnded() const {
+        for (unsigned i = 0; i < _n; i++)
+            if (_s[i].ended)
+                return true;
+        return false;
+    }
+    void setHoldMs(unsigned ms) { _holdMs = ms; }
+    unsigned size() const { return _n; }
+
+private:
+
+    struct Side {
+        LineIAX2* line = nullptr;
+        bool up = false, ended = false;
+        unsigned callId = 0;
+        BridgeOut out;
+        uint64_t sampleIx = 0;
+    };
+
+    void _talk(unsigned side, uint32_t tickMs) {
+        Side& s = _s[side];
+        if (!s.up || s.ended)
+            return;
+        int16_t pcm[BLOCK_SIZE_48K];
+        for (unsigned i = 0; i < BLOCK_SIZE_48K; i++, s.sampleIx++)
+            pcm[i] = (int16_t)(_amp * 32767.0 * sin(2.0 * M_PI * _hz[side] * s.sampleIx / 48000.0));
+        uint8_t slin[BLOCK_SIZE_48K * 2];
+        Transcoder_SLIN_48K t;
+        t.encode(pcm, BLOCK_SIZE_48K, slin, sizeof(slin));
+        MessageWrapper m(Message::Type::AUDIO, CODECType::IAX2_CODEC_SLIN_48K,
+            sizeof(slin), slin, tickMs, tickMs);
+        m.setSource(LINE_ID_TEST, 0);
+        m.setDest(LINE_ID_BASE + side, s.callId);
+        s.out.consume(m);
+    }
+
+    Log& _log;
+    Clock& _clock;
+    const vector<double> _hz;
+    const double _amp;
+    const unsigned _n;
+    Side _s[MAX_SIDES];
+    unsigned _started = 0;
+    uint64_t _lastStartMs = 0, _allUpMs = 0;
+    unsigned _holdMs = 10000;
+};
+
+int main(int argc, const char** argv) {
+    if (argc < 4) {
+        cerr << "Usage: stream-callers-test <host:port/node> <holdSec> <hz,hz,...> [amplitude]" << endl;
+        return 2;
+    }
+    const string target = string("iax:radio@") + argv[1] + ",none";
+    const unsigned holdMs = (unsigned)(atof(argv[2]) * 1000);
+    vector<double> hz;
+    {
+        stringstream ss(argv[3]);
+        string item;
+        while (getline(ss, item, ','))
+            hz.push_back(atof(item.c_str()));
+    }
+    const double amp = argc > 4 ? atof(argv[4]) : 0.2;
+    if (hz.empty() || hz.size() > MAX_SIDES) {
+        cerr << "1 to " << MAX_SIDES << " tones" << endl;
+        return 2;
+    }
+
+    MTLog log;
+    NullLog traceLog;
+    StdClock clock;
+    Tester tester(log, clock, hz, amp);
+    tester.setHoldMs(holdMs);
+
+    std::unique_ptr<LineIAX2> lines[MAX_SIDES];
+    vector<Runnable2*> tasks;
+    for (unsigned i = 0; i < hz.size(); i++) {
+        lines[i] = std::make_unique<LineIAX2>(log, traceLog, clock, LINE_ID_BASE + i,
+            tester, nullptr, nullptr, nullptr, nullptr, LINE_ID_TEST, "radio", callSpace[i], 2);
+        lines[i]->setAuthenticationRequired(false);
+        lines[i]->setAuthenticationChecked(false);
+        tester.setLine(i, lines[i].get());
+        if (lines[i]->open(AF_INET, 4620 + i) != 0) {
+            log.error("Unable to open line");
+            return 3;
+        }
+        tasks.push_back(lines[i].get());
+    }
+    tasks.push_back(&tester);
+
+    const uint64_t startMs = clock.timeMs();
+    bool timedOut = false;
+    EventLoop::run(log, clock, 0, 0, tasks.data(), tasks.size(),
+        [&](Log&, Clock&) {
+            unsigned side;
+            while (tester.nextCallDue(side)) {
+                char local[16];
+                snprintf(local, sizeof(local), "%u", 1001 + side);
+                if (lines[side]->call(local, target.c_str(), CODEC) != 0)
+                    log.error("Call %u failed to start", side + 1);
+            }
+            if (tester.isDone())
+                return false;
+            if (!tester.allUp() && clock.timeMs() > startMs + 20000 + 
+                STAGGER_MS * tester.size()) {
+                timedOut = true;
+                return false;
+            }
+            return true;
+        });
+
+    if (timedOut) {
+        cout << "FAIL: calls did not come up" << endl;
+        return 1;
+    }
+    if (tester.anyEnded()) {
+        cout << "FAIL: a call ended early" << endl;
+        return 1;
+    }
+    cout << "callers done" << endl;
+    return 0;
+}

@@ -31,6 +31,7 @@
 #include "MessageConsumer.h"
 #include "Message.h"
 #include "BridgeCall.h"
+#include "BridgeTap.h"
 
 using json = nlohmann::json;
 
@@ -121,6 +122,15 @@ public:
 
     void setParrotLevelThresholds(std::vector<int>& thresholds);
 
+    /**
+     * Gives the tap a copy of the audio of every call, every tick (see 
+     * BridgeTap). Parrot sessions contribute what the parrot sends the caller 
+     * plus the caller's live audio, other calls contribute what they say.
+     * The listen channel isn't included. Must be set before the Bridge is
+     * running. Pass null to turn it off.
+     */
+    void setTap(BridgeTap* tap) { _tap = tap; }
+
     unsigned getCallCount() const;
 
     std::vector<std::string> getConnectedNodes() const;
@@ -187,6 +197,9 @@ private:
     uint64_t _lastListenTalkMs = 0;
 
     void _mixListenChannel(uint32_t tickMs);
+    void _runTap();
+
+    BridgeTap* _tap = nullptr;
     std::vector<std::string> _kerchunkFilterNodes;
     unsigned _kerchunkFilterDelayMs;
 

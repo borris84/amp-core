@@ -497,6 +497,9 @@ void Bridge::audioRateTick(uint32_t tickMs) {
     if (_parrotListenEnabled)
         _mixListenChannel(tickMs);
 
+    if (_tap)
+        _runTap();
+
     // Clear all contributions for this tick
     _visitActiveCalls([](BridgeCall& call) { call.clearInputAudio(); return true; });
     
@@ -607,6 +610,32 @@ void Bridge::_mixListenChannel(uint32_t tickMs) {
         }
         _calls[i].setConferenceOutput(mixedFrame, BLOCK_SIZE_48K, tickMs, mixCount);
     }
+}
+
+/**
+ * Hands the tap this tick's audio. This has to happen after the mixing, since
+ * the parrot output is only known then, and before the audio is cleared.
+ */
+void Bridge::_runTap() {
+    BridgeTapSource sources[64];
+    unsigned n = 0;
+    for (unsigned i = 0; i < _calls.size() && n < 64; i++) {
+        const BridgeCall& c = _calls[i];
+        if (!c.isActive() || c.isListen())
+            continue;
+        BridgeTapSource& s = sources[n++];
+        s.id = i;
+        if (c.isNormal()) {
+            s.a = c._stageInSet ? c._stageIn : nullptr;
+            s.b = nullptr;
+        } else {
+            // Parrot (and tone/program) sessions: what the caller hears 
+            // from us, and what they are saying
+            s.a = c._lastOutputSet ? c._lastOutput : nullptr;
+            s.b = c._parrotLiveInSet ? c._parrotLiveIn : nullptr;
+        }
+    }
+    _tap->tapAudio(sources, n);
 }
 
 void Bridge::oneSecTick() {
