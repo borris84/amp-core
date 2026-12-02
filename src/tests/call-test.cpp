@@ -30,7 +30,16 @@
  * - The 1 kHz and 15 kHz levels (15 kHz only for 48K CODECs).
  * - Frames where the 1 kHz level drops more than 6 dB below the median.
  *
+ * App greeting mode: places one call as an app (USERNAME allstar-public, 
+ * CALLING_NAME from CALL_TEST_APP_NAME, default testtok/N0CALL;
+ * LineIAX2 limits it to 15 characters), sends 
+ * nothing, and checks that the node plays its app greeting to the caller:
+ * starting after delayMs, lasting about greetingMs, and a 1 kHz tone at
+ * -12 dBFS (see --write-tone-wav).
+ *
  * Usage: call-test <target> <codec> [dropEvery] [toneSec]
+ *        call-test <target> app-greeting <delayMs> <greetingMs>
+ *        call-test --write-tone-wav <path> <seconds>   (8 kHz, 1 kHz, -12 dBFS)
  *   target: iax:radio@127.0.0.1:4569/999999,none
  *   codec: ulaw, slin8, slin16, g722, opus, slin48
  *   dropEvery: drop every Nth frame sent by A (0 = no loss)
@@ -126,6 +135,9 @@ public:
     void setLine(LineIAX2* line) { _line = line; }
     void setDropEvery(unsigned n) { _dropEvery = n; }
     void setToneMs(unsigned ms) { _toneMs = ms; }
+    void setAppMode(unsigned delayMs, unsigned lenMs) { 
+        _appMode = true; _appDelayMs = delayMs; _appLenMs = lenMs; 
+    }
 
     // ----- MessageConsumer --------------------------------------------------
 
@@ -139,13 +151,15 @@ public:
             s->up = true;
             _log.info("Call %s up, call ID %u, CODEC %016llX", p.localNumber,
                 s->callId, (unsigned long long)p.codec);
-            if (s == &_a) {
+            if (s == &_a && _appMode)
+                _decA = _makeDecoder(p.codec);
+            else if (s == &_a) {
                 _a.out.init(&_log, &_clock);
                 _a.out.setCodec(p.codec);
                 _a.out.setSink([this](const Message& m) { _line->consume(m); });
             }
             else
-                _setupDecoder(p.codec);
+                _dec = _makeDecoder(p.codec);
         }
         else if (msg.isSignal(Message::SignalType::CALL_END)) {
             _log.info("Call ended %u", msg.getSourceCallId());
@@ -153,14 +167,23 @@ public:
         else if (msg.getType() == Message::Type::AUDIO) {
             if (msg.getSourceBusId() == LINE_ID_IAX_B && _b.up)
                 _rxB(msg);
-            else if (msg.getSourceBusId() == LINE_ID_IAX_A)
+            else if (msg.getSourceBusId() == LINE_ID_IAX_A) {
                 _rxCountA++;
+                if (_appMode && _decA)
+                    _decode(*_decA, _a.codec, msg, _framesA);
+            }
         }
     }
 
     // ----- Runnable2 --------------------------------------------------------
 
     virtual void audioRateTick(uint32_t tickMs) {
+        // App mode: just listen
+        if (_appMode) {
+            if (_a.up && _upMs == 0)
+                _upMs = _clock.time();
+            return;
+        }
         if (!(_a.up && _b.up))
             return;
         if (_upMs == 0) {
@@ -197,10 +220,52 @@ public:
     }
 
     bool isDone() const {
+        if (_appMode)
+            return _upMs != 0 && _clock.time() > _upMs + _appDelayMs + _appLenMs + 2000;
         return _upMs != 0 && _clock.time() > _toneEndMs + 1000;
     }
 
-    bool bothUp() const { return _a.up && _b.up; }
+    bool bothUp() const { return _appMode ? _a.up : (_a.up && _b.up); }
+
+    /**
+     * Prints the app greeting results.
+     * @returns true if the checks pass.
+     */
+    bool reportApp() {
+        cout << "---------------------------------------------------------" << endl;
+        cout << "App call CODEC " << hex << (unsigned long long)_a.codec << dec << endl;
+        if (_framesA.empty()) {
+            cout << "FAIL: no greeting audio received" << endl;
+            return false;
+        }
+        const double rate = codecSampleRate(_a.codec);
+        const int64_t startMs = (int64_t)_framesA.front().rxMs - (int64_t)_upMs;
+        const unsigned lenMs = _framesA.size() * 20;
+        vector<double> low;
+        for (const auto& f : _framesA)
+            low.push_back(goertzelDb(f.pcm.data(), f.pcm.size(), TONE_LOW_HZ, rate));
+        sort(low.begin(), low.end());
+        const double med = low[low.size() / 2];
+        cout << "Greeting started " << startMs << " ms after the call came up (expected " 
+             << _appDelayMs << "), " << _framesA.size() << " frames = " << lenMs 
+             << " ms (expected " << _appLenMs << "), 1 kHz median " << med << " dBFS" << endl;
+        bool ok = true;
+        // Allow for the jitter of call setup on each side
+        if (abs(startMs - (int64_t)_appDelayMs) > 300) {
+            cout << "FAIL: start time" << endl;
+            ok = false;
+        }
+        if (abs((int)lenMs - (int)_appLenMs) > 100) {
+            cout << "FAIL: length" << endl;
+            ok = false;
+        }
+        if (fabs(med - (-12.0)) > 1.5) {
+            cout << "FAIL: level" << endl;
+            ok = false;
+        }
+        cout << (ok ? "PASS" : "FAIL") << endl;
+        return ok;
+    }
 
     /**
      * Prints the results.
@@ -304,28 +369,31 @@ private:
         vector<int16_t> pcm;
     };
 
-    void _setupDecoder(CODECType c) {
+    std::unique_ptr<Transcoder> _makeDecoder(CODECType c) {
         switch (c) {
-            case CODECType::IAX2_CODEC_G711_ULAW: _dec.reset(new Transcoder_G711_ULAW()); break;
-            case CODECType::IAX2_CODEC_SLIN_8K: _dec.reset(new Transcoder_SLIN_8K()); break;
-            case CODECType::IAX2_CODEC_SLIN_16K: _dec.reset(new Transcoder_SLIN_16K()); break;
-            case CODECType::IAX2_CODEC_G722: _dec.reset(new Transcoder_G722()); break;
-            case CODECType::IAX2_CODEC_OPUS: _dec.reset(new Transcoder_Opus()); break;
-            case CODECType::IAX2_CODEC_SLIN_48K: _dec.reset(new Transcoder_SLIN_48K()); break;
-            default: _log.error("No decoder for B's CODEC"); break;
+            case CODECType::IAX2_CODEC_G711_ULAW: return std::make_unique<Transcoder_G711_ULAW>();
+            case CODECType::IAX2_CODEC_SLIN_8K: return std::make_unique<Transcoder_SLIN_8K>();
+            case CODECType::IAX2_CODEC_SLIN_16K: return std::make_unique<Transcoder_SLIN_16K>();
+            case CODECType::IAX2_CODEC_G722: return std::make_unique<Transcoder_G722>();
+            case CODECType::IAX2_CODEC_OPUS: return std::make_unique<Transcoder_Opus>();
+            case CODECType::IAX2_CODEC_SLIN_48K: return std::make_unique<Transcoder_SLIN_48K>();
+            default: _log.error("No decoder for CODEC"); return nullptr;
         }
     }
 
-    void _rxB(const Message& msg) {
-        if (!_dec)
-            return;
+    void _decode(Transcoder& dec, CODECType codec, const Message& msg, vector<RxFrame>& out) {
         RxFrame f;
         f.ts = msg.getOrigMs();
         f.rxMs = _clock.time();
-        f.pcm.resize(codecBlockSize(_b.codec));
-        if (!_dec->decode(msg.body(), msg.size(), f.pcm.data(), f.pcm.size()))
-            _log.error("B decode failed (%u bytes)", msg.size());
-        _framesB.push_back(std::move(f));
+        f.pcm.resize(codecBlockSize(codec));
+        if (!dec.decode(msg.body(), msg.size(), f.pcm.data(), f.pcm.size()))
+            _log.error("Decode failed (%u bytes)", msg.size());
+        out.push_back(std::move(f));
+    }
+
+    void _rxB(const Message& msg) {
+        if (_dec)
+            _decode(*_dec, _b.codec, msg, _framesB);
     }
 
     Log& _log;
@@ -337,18 +405,43 @@ private:
     uint64_t _upMs = 0, _toneStartMs = 0, _toneEndMs = 0;
     uint64_t _sampleIx = 0;
     unsigned _framesSentA = 0, _framesDroppedA = 0, _rxCountA = 0;
-    std::unique_ptr<Transcoder> _dec;
-    vector<RxFrame> _framesB;
+    std::unique_ptr<Transcoder> _dec, _decA;
+    vector<RxFrame> _framesB, _framesA;
+    bool _appMode = false;
+    unsigned _appDelayMs = 0, _appLenMs = 0;
 };
+
+// An 8 kHz 16-bit mono WAV of a -12 dBFS 1 kHz tone
+static int writeToneWav(const char* path, double seconds) {
+    const uint32_t rate = 8000, samples = (uint32_t)(rate * seconds);
+    FILE* f = fopen(path, "wb");
+    if (!f)
+        return 1;
+    auto u32 = [f](uint32_t v) { fwrite(&v, 4, 1, f); };
+    auto u16 = [f](uint16_t v) { fwrite(&v, 2, 1, f); };
+    fwrite("RIFF", 1, 4, f); u32(36 + samples * 2); fwrite("WAVE", 1, 4, f);
+    fwrite("fmt ", 1, 4, f); u32(16); u16(1); u16(1); u32(rate); u32(rate * 2); u16(2); u16(16);
+    fwrite("data", 1, 4, f); u32(samples * 2);
+    for (uint32_t i = 0; i < samples; i++)
+        u16((uint16_t)(int16_t)(TONE_AMP * 32767.0 * sin(2.0 * M_PI * TONE_LOW_HZ * i / rate)));
+    fclose(f);
+    return 0;
+}
 
 int main(int argc, const char** argv) {
 
+    if (argc >= 4 && strcmp(argv[1], "--write-tone-wav") == 0)
+        return writeToneWav(argv[2], atof(argv[3]));
     if (argc < 3) {
         cerr << "Usage: call-test <target IAX URI> <codec> [dropEvery] [toneSec]" << endl;
+        cerr << "       call-test <target IAX URI> app-greeting <delayMs> <greetingMs>" << endl;
+        cerr << "       call-test --write-tone-wav <path> <seconds>" << endl;
         return 2;
     }
     const char* target = argv[1];
-    const CODECType codec = parseCodec(argv[2]);
+    const bool appMode = strcmp(argv[2], "app-greeting") == 0;
+    // Apps generally use mu-law
+    const CODECType codec = appMode ? CODECType::IAX2_CODEC_G711_ULAW : parseCodec(argv[2]);
     if (codec == CODECType::IAX2_CODEC_UNKNOWN) {
         cerr << "Unknown codec " << argv[2] << endl;
         return 2;
@@ -368,6 +461,8 @@ int main(int argc, const char** argv) {
     TestEndpoint ep(log, clock);
     ep.setDropEvery(dropEvery);
     ep.setToneMs(toneSec * 1000);
+    if (appMode)
+        ep.setAppMode(argc > 3 ? atoi(argv[3]) : 3000, argc > 4 ? atoi(argv[4]) : 1000);
 
     LineIAX2 lineA(log, traceLog, clock, LINE_ID_IAX_A, ep, 0, 0, 0, 0,
         LINE_ID_TEST, "radio", callSpaceA, MAX_CALLS);
@@ -383,7 +478,19 @@ int main(int argc, const char** argv) {
         log.error("Unable to open IAX lines");
         return 3;
     }
-    if (lineA.call("1001", target, codec) != 0 || lineB.call("1002", target, codec) != 0) {
+    if (appMode) {
+        // The app's TOKEN/CALLSIGN goes in CALLING_NAME
+        const char* name = getenv("CALL_TEST_APP_NAME") ? getenv("CALL_TEST_APP_NAME") : "testtok/N0CALL";
+        lineA.setCallSign(name);
+        // Apps put the node they want in CALLING_NUMBER (the ASL3 dialplan
+        // uses CALLERID(num)), so that is the target node here
+        const IAXURIParameters tp = parseIAXURI(target);
+        if (lineA.call(tp.number, target, codec) != 0) {
+            log.error("Call failed to start");
+            return 3;
+        }
+    }
+    else if (lineA.call("1001", target, codec) != 0 || lineB.call("1002", target, codec) != 0) {
         log.error("Call failed to start");
         return 3;
     }
@@ -408,5 +515,7 @@ int main(int argc, const char** argv) {
         cout << "FAIL: calls did not come up" << endl;
         return 1;
     }
+    if (appMode)
+        return ep.reportApp() ? 0 : 1;
     return ep.report(codec) ? 0 : 1;
 }
