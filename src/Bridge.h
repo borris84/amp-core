@@ -100,6 +100,25 @@ public:
      */
     void setAppGreetingAudio(const std::vector<PCM16Frame>* frames, unsigned delayMs);
 
+    /**
+     * Sets the maximum length of a parrot session. Zero means no limit.
+     * Defaults to 120 seconds.
+     */
+    void setParrotSessionLimitMs(unsigned ms) { _parrotSessionLimitMs = ms; }
+
+    /**
+     * Turns on the parrot listen channel. A parrot caller who presses DTMF 0
+     * leaves their parrot session and joins the listen channel, where they
+     * hear every parrot session (what the parrot sends each caller, and each
+     * caller's live audio) and the other listeners. Listeners talk only to 
+     * each other; parrot callers never hear them. There is no session limit
+     * on the listen channel. While any listener is talking the parrot audio
+     * is ducked by duckDb.
+     *
+     * @param prompt Spoken (TTS) to a caller entering the listen channel.
+     */
+    void setParrotListen(bool enabled, const char* prompt, float duckDb);
+
     void setParrotLevelThresholds(std::vector<int>& thresholds);
 
     unsigned getCallCount() const;
@@ -157,6 +176,17 @@ private:
     std::string _greetingText;
     const std::vector<PCM16Frame>* _appGreetingAudio = nullptr;
     unsigned _appGreetingDelayMs = 3000;
+
+    unsigned _parrotSessionLimitMs = 120 * 1000;
+    bool _parrotListenEnabled = false;
+    std::string _parrotListenPrompt;
+    // Gain applied to the parrot audio while a listener is talking
+    float _parrotListenDuckGain = 0.1f;
+    // The current gain, which moves toward the target a frame at a time
+    float _parrotListenGain = 1.0f;
+    uint64_t _lastListenTalkMs = 0;
+
+    void _mixListenChannel(uint32_t tickMs);
     std::vector<std::string> _kerchunkFilterNodes;
     unsigned _kerchunkFilterDelayMs;
 

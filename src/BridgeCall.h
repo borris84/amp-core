@@ -66,7 +66,11 @@ public:
         NORMAL,
         PARROT,
         TONE,
-        PROGRAM
+        PROGRAM,
+        // The parrot listen channel: hears all parrot sessions (output and
+        // live input) plus the other listeners, and talks only to the other
+        // listeners. See Bridge::setParrotListen().
+        LISTEN
     };
 
     BridgeCall();
@@ -99,6 +103,12 @@ public:
     bool isActive() const { return _active; }
 
     bool isNormal() const { return _mode == Mode::NORMAL; }
+    bool isParrot() const { return _mode == Mode::PARROT; }
+    bool isListen() const { return _mode == Mode::LISTEN; }
+    /**
+     * @returns true if a listen-channel caller provided audio this tick.
+     */
+    bool hasListenInput() const { return isListen() && _stageInSet; }
 
     bool isPermanent() const { return _permanent; }
 
@@ -341,6 +351,18 @@ private:
     // Used to identify the trailing edge of output generation so that we 
     // can make an UNKEY at the right time.
     bool _lastCycleGeneratedOutput = false;
+
+    // ----- Parrot Listen Channel Related -------------------------------------
+
+    void _enterListenMode();
+    void _processListenAudio(const Message& msg);
+
+    // What a PARROT call sent to its caller this tick (playback, prompts), 
+    // and what its caller sent in (live). Used to feed the listen channel.
+    int16_t _lastOutput[BLOCK_SIZE_48K];
+    bool _lastOutputSet = false;
+    int16_t _parrotLiveIn[BLOCK_SIZE_48K];
+    bool _parrotLiveInSet = false;
 
     // ----- Tone Mode Related ------------------------------------------------
 

@@ -45,7 +45,6 @@
 #define DTMF_WINDOW_MS (2500)
 
 // The duration of a parrot session
-#define PARROT_SESSION_TIMEOUT_MS (120 * 1000)
 
 // How long we wait between the initial greeting and the second greeting.
 // In theory, this is enough time to get past any telemetry that is happening.
@@ -110,6 +109,9 @@ BridgeCall::BridgeCall() {
                 _processParrotAudio(msg);
             else 
                 assert(false);
+        } else if (_mode == Mode::LISTEN) {
+            if (msg.getType() == Message::Type::AUDIO)
+                _processListenAudio(msg);
         } else if (_mode == Mode::TONE) {
             // No input in tone mode
         } else if (_mode == Mode::PROGRAM) {
@@ -180,6 +182,8 @@ void BridgeCall::reset() {
     _lastUnkeyProcessedMs = 0;
 
     _stageInSet = false;
+    _lastOutputSet = false;
+    _parrotLiveInSet = false;
     _lastCycleGeneratedOutput = false;
 
     _dtmfAccumulator.clear();
@@ -230,8 +234,9 @@ void BridgeCall::setup(unsigned lineId, unsigned callId, uint32_t startMs, CODEC
 
     if (initialMode == Mode::PARROT) {
         _enterParrotMode();
+        // Zero means no limit
         if (!permanent)
-            _callMaxDurationMs = PARROT_SESSION_TIMEOUT_MS;
+            _callMaxDurationMs = _bridge->_parrotSessionLimitMs;
     }
     else if (initialMode == Mode::PROGRAM)
         _enterProgramMode();
@@ -381,7 +386,14 @@ void BridgeCall::consume(const Message& frame) {
         char symbol = (char)payload->symbol;
 
         if (_mode == Mode::PARROT) {
-            if (symbol == '1') {
+            if (symbol == '0') {
+                if (_bridge->_parrotListenEnabled) {
+                    _log->info("Call %u/%d entering the listen channel", _lineId, _callId);
+                    _enterListenMode();
+                } else {
+                    _log->info("Listen channel requested, but it is not enabled");
+                }
+            } else if (symbol == '1') {
                 _log->info("Starting sweep");
                 _loadSweep(_playQueue);
                 _parrotState = ParrotState::PLAYING_AFTER_RECORD;            
@@ -626,6 +638,8 @@ void BridgeCall::extractInputAudio(int16_t* pcmBlock, unsigned blockSize,
 
 void BridgeCall::clearInputAudio() {
     _stageInSet = false;
+    _lastOutputSet = false;
+    _parrotLiveInSet = false;
 }
 
 /**
@@ -660,7 +674,7 @@ void BridgeCall::setConferenceOutput(const int16_t* pcm48k, unsigned blockSize, 
     }
 
     // If we are in conference mode then mix in the conference output
-    if (_mode == Mode::NORMAL && mixCount > 0) {
+    if ((_mode == Mode::NORMAL || _mode == Mode::LISTEN) && mixCount > 0) {
         sources++;
         if (sources == 1) {
             for (unsigned i = 0; i < BLOCK_SIZE_48K; i++) 
@@ -680,6 +694,10 @@ void BridgeCall::setConferenceOutput(const int16_t* pcm48k, unsigned blockSize, 
         msg.setSource(LINE_ID, CALL_ID);
         msg.setDest(_lineId, _callId);
         _bridgeOut.consume(msg);
+
+        // Keep a copy for the listen channel
+        memcpy(_lastOutput, outputPCM48, sizeof(_lastOutput));
+        _lastOutputSet = true;
 
         _lastCycleGeneratedOutput = true;
     }
@@ -719,6 +737,26 @@ void BridgeCall::_enterParrotMode() {
     _parrotState = ParrotState::CONNECTED;
 }
 
+// ===== Parrot Listen Channel ================================================
+
+void BridgeCall::_enterListenMode() {
+    _mode = Mode::LISTEN;
+    // No session limit on the listen channel
+    _callMaxDurationMs = 0;
+    // Drop any parrot activity in progress
+    _parrotState = ParrotState::NONE;
+    _captureQueue = std::queue<PCM16Frame>();
+    _captureQueueDepth = 0;
+    _playQueue = std::queue<PCM16Frame>();
+    if (!_bridge->_parrotListenPrompt.empty())
+        requestTTS(_bridge->_parrotListenPrompt.c_str());
+}
+
+void BridgeCall::_processListenAudio(const Message& msg) {
+    // Same as conference mode: stage it for the Bridge to mix
+    _processNormalAudio(msg);
+}
+
 /**
  * This function will be called by the input adaptor after the PLC and 
  * transcoding has happened.
@@ -737,6 +775,10 @@ void BridgeCall::_processParrotAudio(const Message& msg) {
     int16_t pcm48k[BLOCK_SIZE_48K];
     Transcoder_SLIN_48K transcoder;
     transcoder.decode(msg.body(), BLOCK_SIZE_48K * 2, pcm48k, BLOCK_SIZE_48K);                
+
+    // Keep a copy of the live audio for the listen channel
+    memcpy(_parrotLiveIn, pcm48k, sizeof(_parrotLiveIn));
+    _parrotLiveInSet = true;
 
     // Compute the power in the frame
     float pcm48k_2[BLOCK_SIZE_48K];

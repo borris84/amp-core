@@ -96,6 +96,14 @@ void Bridge::setAppGreetingAudio(const std::vector<PCM16Frame>* frames, unsigned
     _appGreetingDelayMs = delayMs;
 }
 
+void Bridge::setParrotListen(bool enabled, const char* prompt, float duckDb) {
+    _parrotListenEnabled = enabled;
+    _parrotListenPrompt = prompt ? prompt : "";
+    if (duckDb < 0)
+        duckDb = -duckDb;
+    _parrotListenDuckGain = std::pow(10.0f, -duckDb / 20.0f);
+}
+
 void Bridge::setParrotLevelThresholds(std::vector<int>& thresholds) {
     _parrotLevelThresholds = thresholds;
 }
@@ -434,6 +442,10 @@ void Bridge::audioRateTick(uint32_t tickMs) {
        
         if (!_calls[i].isActive())
             continue;
+        // The listen channel is mixed separately below (it needs this 
+        // tick's output from the parrot calls)
+        if (_calls[i].isListen())
+            continue;
 
         // Figure out how many calls we are mixing. Keep in mind that calls only contribute
         // audio to themselves if echo mode is enabled for that call.
@@ -482,6 +494,9 @@ void Bridge::audioRateTick(uint32_t tickMs) {
         _calls[i].setConferenceOutput(mixedFrame, BLOCK_SIZE_48K, tickMs, mixCount);
     }
 
+    if (_parrotListenEnabled)
+        _mixListenChannel(tickMs);
+
     // Clear all contributions for this tick
     _visitActiveCalls([](BridgeCall& call) { call.clearInputAudio(); return true; });
     
@@ -491,6 +506,106 @@ void Bridge::audioRateTick(uint32_t tickMs) {
         _maxTickUs = durUs;
         if (_maxTickUs > 5000)
             _log.info("Slowest bridge cycle: %ld us", _maxTickUs);
+    }
+}
+
+// How long the parrot audio stays ducked after a listener stops talking
+#define LISTEN_DUCK_HOLD_MS (500)
+// Frames to come back up from fully ducked (so it doesn't pump)
+#define LISTEN_DUCK_RELEASE_FRAMES (15)
+
+static int16_t saturate16(int32_t v) {
+    return (int16_t)std::max((int32_t)-32768, std::min((int32_t)32767, v));
+}
+
+void Bridge::_mixListenChannel(uint32_t tickMs) {
+
+    bool anyListeners = false;
+    bool anyTalking = false;
+    for (unsigned i = 0; i < _calls.size(); i++) {
+        if (_calls[i].isActive() && _calls[i].isListen()) {
+            anyListeners = true;
+            if (_calls[i].hasListenInput())
+                anyTalking = true;
+        }
+    }
+    if (!anyListeners)
+        return;
+
+    // Ducking: drop right away when a listener talks, hold briefly after, 
+    // and then come back up over a few frames.
+    const uint64_t nowMs = _clock.timeMs();
+    if (anyTalking)
+        _lastListenTalkMs = nowMs;
+    const bool ducked = _lastListenTalkMs != 0 && 
+        nowMs - _lastListenTalkMs < LISTEN_DUCK_HOLD_MS;
+    const float startGain = _parrotListenGain;
+    float endGain;
+    if (ducked)
+        endGain = _parrotListenDuckGain;
+    else
+        endGain = std::min(1.0f, _parrotListenGain + 
+            (1.0f - _parrotListenDuckGain) / LISTEN_DUCK_RELEASE_FRAMES);
+    _parrotListenGain = endGain;
+
+    // Everything from the parrot sessions: what each sends its caller and 
+    // each caller's live audio. Scaled by the number of sources (like the
+    // conference) so that it stays in range.
+    int32_t parrotAcc[BLOCK_SIZE_48K] = { 0 };
+    unsigned parrotSources = 0;
+    for (unsigned j = 0; j < _calls.size(); j++) {
+        const BridgeCall& c = _calls[j];
+        if (!c.isActive() || !c.isParrot())
+            continue;
+        if (c._lastOutputSet) {
+            for (unsigned k = 0; k < BLOCK_SIZE_48K; k++)
+                parrotAcc[k] += c._lastOutput[k];
+            parrotSources++;
+        }
+        if (c._parrotLiveInSet) {
+            for (unsigned k = 0; k < BLOCK_SIZE_48K; k++)
+                parrotAcc[k] += c._parrotLiveIn[k];
+            parrotSources++;
+        }
+    }
+    int16_t parrotMix[BLOCK_SIZE_48K];
+    if (parrotSources > 0) {
+        // The gain ramps across the frame to avoid clicks
+        for (unsigned k = 0; k < BLOCK_SIZE_48K; k++) {
+            const float g = startGain + (endGain - startGain) * (float)k / BLOCK_SIZE_48K;
+            parrotMix[k] = saturate16((int32_t)(g * (float)parrotAcc[k] / (float)parrotSources));
+        }
+    }
+
+    // Each listener hears the (ducked) parrot mix plus the other listeners.
+    // The talkers are added on top of the parrot mix rather than averaged
+    // with it, so that the parrot audio drops by exactly the duck amount.
+    for (unsigned i = 0; i < _calls.size(); i++) {
+        if (!_calls[i].isActive() || !_calls[i].isListen())
+            continue;
+        unsigned talkers = 0;
+        for (unsigned j = 0; j < _calls.size(); j++)
+            if (j != i && _calls[j].isActive() && _calls[j].hasListenInput())
+                talkers++;
+        const unsigned mixCount = (parrotSources > 0 ? 1 : 0) + talkers;
+        int16_t mixedFrame[BLOCK_SIZE_48K] = { 0 };
+        if (mixCount > 0) {
+            int32_t acc[BLOCK_SIZE_48K] = { 0 };
+            for (unsigned j = 0; j < _calls.size(); j++) {
+                if (j == i || !_calls[j].isActive() || !_calls[j].hasListenInput())
+                    continue;
+                for (unsigned k = 0; k < BLOCK_SIZE_48K; k++)
+                    acc[k] += _calls[j]._stageIn[k];
+            }
+            for (unsigned k = 0; k < BLOCK_SIZE_48K; k++) {
+                // Several talkers at once share the range
+                int32_t v = talkers > 1 ? acc[k] / (int32_t)talkers : acc[k];
+                if (parrotSources > 0)
+                    v += parrotMix[k];
+                mixedFrame[k] = saturate16(v);
+            }
+        }
+        _calls[i].setConferenceOutput(mixedFrame, BLOCK_SIZE_48K, tickMs, mixCount);
     }
 }
 
