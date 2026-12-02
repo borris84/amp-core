@@ -668,6 +668,58 @@ target_include_directories(voter-test PRIVATE src)
 target_include_directories(voter-test PRIVATE include)
 target_include_directories(voter-test PRIVATE kc1fsz-tools-cpp/include)
 
+# ----- call-test (end-to-end call test against a conference node, see the file)
+
+add_executable(call-test
+  src/tests/call-test.cpp
+  src/LineIAX2.cpp
+  src/LineIAX2_base.cpp
+  src/IAX2Util.cpp
+  src/IAX2FrameFull.cpp
+  src/Message.cpp
+  src/Line.cpp
+  src/EventLoop.cpp
+  src/BridgeOut.cpp
+  src/Resampler.cpp
+  src/Transcoder_G711_ULAW.cpp
+  src/Transcoder_SLIN_8K.cpp
+  src/Transcoder_SLIN_16K.cpp
+  src/Transcoder_SLIN_48K.cpp
+  src/Transcoder_G726.cpp
+  src/Transcoder_G722.cpp
+  src/Transcoder_Opus.cpp
+  kc1fsz-tools-cpp/src/Common.cpp
+  kc1fsz-tools-cpp/src/NetUtils.cpp
+  kc1fsz-tools-cpp/src/MicroDNS.cpp
+  kc1fsz-tools-cpp/src/StdPollTimer.cpp
+  kc1fsz-tools-cpp/src/TaggedBuffer.cpp
+  kc1fsz-tools-cpp/src/fixed_math.cpp
+  kc1fsz-tools-cpp/src/linux/StdClock.cpp
+  kc1fsz-tools-cpp/src/linux/MTLog.cpp
+  kc1fsz-tools-cpp/src/md5/md5c.c
+  itu-g711-codec/src/codec.cpp
+  cmsis-dsp-mock/src/main.cpp
+  cmsis-dsp-mock/src/main-float.cpp
+  ed25519/src/add_scalar.c
+  ed25519/src/ge.c
+  ed25519/src/keypair.c
+  ed25519/src/seed.c
+  ed25519/src/sign.c
+  ed25519/src/fe.c
+  ed25519/src/key_exchange.c
+  ed25519/src/sc.c
+  ed25519/src/sha512.c
+  ed25519/src/verify.c
+  g726-codec/src/g711.c
+  g726-codec/src/g72x.c
+  g726-codec/src/g726_32.c
+  libg722/g722_encode.c
+  libg722/g722_decode.c
+)
+target_include_directories(call-test PRIVATE src include kc1fsz-tools-cpp/include
+  itu-g711-codec/src cmsis-dsp-mock/include ed25519/src g726-codec/src libg722 json/include)
+target_link_libraries(call-test -lopus)
+
 # ----- codec-assignment-test
 
 add_executable(codec-assignment-test
