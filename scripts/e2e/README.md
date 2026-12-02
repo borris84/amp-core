@@ -1,0 +1,56 @@
+# End-to-end tests
+
+These run the real programs (amp-hub and asl-parrot, built from your checkouts)
+in Docker, with no network, and place calls into them with `call-test` and
+`parrot-listen-test` (sources in `src/tests/`). They check what the programs
+actually put on the wire: negotiated CODECs, audio levels, lost-frame
+concealment, who gets let in, and the parrot features.
+
+## Running
+
+You need Docker, plus checkouts of `asl-parrot` (this `amp-core` is normally 
+its submodule) and `amp-hub` next to each other, with their submodules 
+initialized.
+
+    scripts/e2e/run.sh                    # everything
+    scripts/e2e/run.sh codecs auth        # some suites
+    scripts/e2e/run.sh --build-only
+
+    PARROT_DIR=... HUB_DIR=... scripts/e2e/run.sh    # other locations
+
+The first run downloads packages and the libpiper runtime, so it needs the 
+network. Builds are kept in a Docker volume (`amp-e2e-work`), so later runs are
+incremental. The suites themselves run with `--network none`.
+
+amp-core is always taken from the working tree this script is in, not from the
+copies inside the hub and parrot, so you can test amp-core changes before
+committing them.
+
+On an Apple Silicon Mac Docker runs arm64 Linux natively. Set `E2E_PLATFORM`
+(ex: `linux/amd64`) to use another.
+
+## Suites
+
+| Suite | What it checks |
+|---|---|
+| `unit` | PLC (8/16/48 kHz), CODEC negotiation/frame sizes/Opus/FEC, sound file loader, IP address comparison. |
+| `codecs` | Two calls into the hub per CODEC (ULAW, slin16, G.722, Opus, slin48): negotiated CODEC, level, 15 kHz on 48K CODECs, and lost frames. |
+| `auth` | Hub and parrot, `AMP_IAX_AUTHMODE=OPEN`: unregistered nodes are answered; app callers with a valid token are, with a bad token or with app authentication off they are rejected. |
+| `app-greeting` | The sound file played to app callers after `AMP_APP_GREETING_DELAY_MS`: when it starts, how long, level. |
+| `listen` | The parrot listen channel (DTMF 0): hears parrot sessions live and in playback, ducking by the set amount, the session limit, `AMP_PARROT_SESSION_LIMIT_SEC=0`, and the channel off. |
+| `opus-fec` | Opus with lost frames through a hub with and without FEC (`-DAMP_DISABLE_OPUS_FEC`). |
+
+## Known results
+
+- Opus with lost frames and a *steady tone* dips the tone by up to 17 dB (libopus's 
+  own concealment). Speech-like signals don't. `codecs` uses speech-like 
+  signals for Opus with loss for that reason.
+- `call-test` drops frames *after* encoding them, like a real network. (Dropping
+  before the encode hides the loss from stateful encoders like Opus.)
+
+## Test programs
+
+`call-test <target> <codec> [dropEvery] [toneSec] [tones|voice]`, 
+`call-test <target> app-greeting <delayMs> <greetingMs>`, 
+`call-test <target> answer` and `parrot-listen-test <host:port/node> [duckDb]`
+are documented at the top of their source files.

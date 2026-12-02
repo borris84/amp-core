@@ -1,0 +1,71 @@
+#!/bin/bash
+# Runs in the container: builds amp-hub, asl-parrot and the test programs from
+# the checkouts mounted at /hub, /parrot and /core. Builds are kept in the
+# /work volume so reruns are incremental.
+#
+# amp-core is taken from /core (the working tree under test), not from the 
+# submodule copies in the hub and parrot.
+set -u
+W=/work
+mkdir -p $W/bin
+SYNC="rsync -a --delete --exclude=.git --exclude=.DS_Store"
+
+echo "--- sources"
+$SYNC /hub/ $W/hub/
+$SYNC /parrot/ $W/parrot/
+for d in $W/hub/amp-core $W/parrot/amp-core; do
+    $SYNC /core/src/ $d/src/
+    $SYNC /core/include/ $d/include/
+done
+
+build() {  # name dir builddir target [extra cmake args]
+    local name=$1 dir=$2 bdir=$3 target=$4; shift 4
+    cmake -S $dir -B $bdir -DCMAKE_BUILD_TYPE=RelWithDebInfo "$@" >$W/$name-cmake.log 2>&1 \
+      && cmake --build $bdir --target $target -j"$(nproc)" >$W/$name-build.log 2>&1
+    local rc=$?
+    echo "$name build rc=$rc"
+    [ $rc -ne 0 ] && { grep -E "error|Error" $W/$name-cmake.log $W/$name-build.log | head -20; exit 1; }
+}
+build hub $W/hub $W/hub-build "amp-hub piper_voice"
+build parrot $W/parrot $W/parrot-build asl-parrot
+# A hub without the Opus FEC branch, for the opus-fec suite
+build hub-nofec $W/hub $W/hub-build-nofec amp-hub -DCMAKE_CXX_FLAGS=-DAMP_DISABLE_OPUS_FEC
+
+echo "--- test programs"
+cd $W/hub
+C=amp-core/src
+K=kc1fsz-tools-cpp/src
+mkdir -p $W/cobj
+for f in kc1fsz-tools-cpp/src/md5/md5c.c ed25519/src/*.c g726-codec/src/g711.c g726-codec/src/g72x.c \
+         g726-codec/src/g726_32.c libg722/g722_encode.c libg722/g722_decode.c; do
+    gcc -O2 -c -Ikc1fsz-tools-cpp/include -Ig726-codec/src -Ilibg722 -Ied25519/src \
+        -o $W/cobj/$(echo $f | tr / _).o $f || { echo "C compile failed: $f"; exit 1; }
+done
+INC="-I$C -Iamp-core/include -Ikc1fsz-tools-cpp/include -Iitu-g711-codec/src -Icmsis-dsp-mock/include \
+     -Ied25519/src -Ig726-codec/src -Ilibg722 -Ijson/include"
+CMSIS="cmsis-dsp-mock/src/main.cpp cmsis-dsp-mock/src/main-float.cpp"
+TRANS="$C/Transcoder_G711_ULAW.cpp $C/Transcoder_SLIN_8K.cpp $C/Transcoder_SLIN_16K.cpp \
+       $C/Transcoder_SLIN_48K.cpp $C/Transcoder_G726.cpp $C/Transcoder_G722.cpp $C/Transcoder_Opus.cpp"
+IAX="$C/LineIAX2.cpp $C/LineIAX2_base.cpp $C/IAX2Util.cpp $C/IAX2FrameFull.cpp $C/Message.cpp $C/Line.cpp \
+     $C/EventLoop.cpp $C/BridgeOut.cpp $C/Resampler.cpp"
+TOOLS="$K/Common.cpp $K/NetUtils.cpp $K/MicroDNS.cpp $K/StdPollTimer.cpp $K/TaggedBuffer.cpp \
+       $K/fixed_math.cpp $K/linux/StdClock.cpp $K/linux/MTLog.cpp"
+cc_test() {  # name sources...
+    local name=$1; shift
+    c++ -std=c++23 -O2 -Wall -Wpedantic $INC -o $W/bin/$name "$@" $W/cobj/*.o -lopus -lcurl \
+        > $W/$name-build.log 2>&1
+    local rc=$?
+    echo "$name build rc=$rc"
+    [ $rc -ne 0 ] && { grep -E "error" $W/$name-build.log | head; exit 1; }
+}
+cc_test call-test $C/tests/call-test.cpp $IAX $TRANS $TOOLS itu-g711-codec/src/codec.cpp $CMSIS
+cc_test parrot-listen-test $C/tests/parrot-listen-test.cpp $IAX $TRANS $TOOLS itu-g711-codec/src/codec.cpp $CMSIS
+cc_test codec-assignment-test $C/tests/codec-assignment-test.cpp $C/IAX2Util.cpp \
+    $C/Transcoder_G722.cpp $C/Transcoder_Opus.cpp $K/Common.cpp $K/NetUtils.cpp $K/StdPollTimer.cpp \
+    $K/linux/StdClock.cpp
+cc_test audio-file-test $C/tests/audio-file-test.cpp $C/AudioFile.cpp $C/Resampler.cpp \
+    itu-g711-codec/src/codec.cpp $CMSIS
+cc_test plc-tests itu-g711-codec/src/tests/plc-tests.cpp itu-g711-codec/src/Plc.cpp
+cc_test net-test kc1fsz-tools-cpp/tests/net-test-1.cpp kc1fsz-tools-cpp/src/NetUtils.cpp \
+    kc1fsz-tools-cpp/src/Common.cpp
+echo "build ok"
