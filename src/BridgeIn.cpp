@@ -192,6 +192,18 @@ void BridgeIn::_handleJitBufOut(const Message& frame) {
                 _plc.badFrame(pcm2 + BLOCK_SIZE_16K / 2, BLOCK_SIZE_16K / 2);
             }
         }
+        else if (_codecType == CODECType::IAX2_CODEC_OPUS) {
+            // Opus decodes straight to 48K and does its own concealment
+            bool ok;
+            if (frame.getType() == Message::Type::AUDIO)
+                ok = _transcoder0g.decode(frame.body(), frame.size(), 
+                    pcm2, BLOCK_SIZE_48K);
+            else 
+                ok = _transcoder0g.conceal(pcm2, BLOCK_SIZE_48K);
+            if (!ok)
+                _log->error("Opus decode failed (%u bytes)", 
+                    frame.getType() == Message::Type::AUDIO ? frame.size() : 0);
+        }
         else if (_codecType == CODECType::IAX2_CODEC_SLIN_48K) {
             if (frame.getType() == Message::Type::AUDIO) {
                 // Transcode

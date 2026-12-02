@@ -606,6 +606,7 @@ add_executable(unit-test
   src/Transcoder_SLIN_8K.cpp
   src/Transcoder_G726.cpp
   src/Transcoder_G722.cpp
+  src/Transcoder_Opus.cpp
   src/WebUi_2.cpp
   src/voter/VoterUtil.cpp
   kc1fsz-tools-cpp/src/Common.cpp
@@ -648,6 +649,7 @@ target_include_directories(unit-test PRIVATE
   kc1fsz-sdrc/sw/src
   kc1fsz-sdrc/sw/include
 )
+target_link_libraries(unit-test -lopus)
 
 # ----- voter-test
 
@@ -672,6 +674,7 @@ add_executable(codec-assignment-test
   src/tests/codec-assignment-test.cpp
   src/IAX2Util.cpp
   src/Transcoder_G722.cpp
+  src/Transcoder_Opus.cpp
   libg722/g722_encode.c
   libg722/g722_decode.c
   kc1fsz-tools-cpp/src/Common.cpp
@@ -684,6 +687,7 @@ target_include_directories(codec-assignment-test PRIVATE src)
 target_include_directories(codec-assignment-test PRIVATE include)
 target_include_directories(codec-assignment-test PRIVATE kc1fsz-tools-cpp/include)
 target_include_directories(codec-assignment-test PRIVATE libg722)
+target_link_libraries(codec-assignment-test -lopus)
 
 # ----- sa818-config
 

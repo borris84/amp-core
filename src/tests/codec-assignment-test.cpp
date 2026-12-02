@@ -5,6 +5,7 @@
 
 #include "IAX2Util.h"
 #include "Transcoder_G722.h"
+#include "Transcoder_Opus.h"
 
 using namespace std;
 using namespace kc1fsz;
@@ -377,6 +378,115 @@ static void testG722() {
     assert(!tc.encode(in, n, code, sizeof(code)));
 }
 
+// Encodes then decodes a tone through Opus. Returns the SNR after lining
+// up the codec delay, and the output/input level ratio in dB.
+static void opusRoundTrip(Transcoder_Opus& tc, double hz, double* snrDb, 
+    double* levelDb, unsigned* maxPacket) {
+    const unsigned blocks = 50;
+    const unsigned n = Transcoder_Opus::BLOCK_SIZE;
+    static int16_t in[blocks * n], out[blocks * n];
+    for (unsigned i = 0; i < blocks * n; i++)
+        in[i] = (int16_t)(8000.0 * sin(2.0 * M_PI * hz * i / 48000.0));
+    *maxPacket = 0;
+    for (unsigned b = 0; b < blocks; b++) {
+        uint8_t code[MAX_VOICE_FRAME_SIZE];
+        unsigned len = tc.encodeFrame(in + b * n, n, code, sizeof(code));
+        assert(isValidVoiceFrameSize(CODECType::IAX2_CODEC_OPUS, len));
+        if (len > *maxPacket)
+            *maxPacket = len;
+        assert(tc.decode(code, len, out + b * n, n));
+    }
+    // Skip the first blocks while the encoder settles
+    const unsigned start = 10 * n;
+    double bestSnr = -1000, sigIn = 0, sigOut = 0;
+    for (unsigned i = start; i < blocks * n - 1000; i++) {
+        sigIn += (double)in[i] * in[i];
+        sigOut += (double)out[i] * out[i];
+    }
+    for (unsigned d = 0; d < 1000; d++) {
+        double sig = 0, err = 0;
+        for (unsigned i = start; i < blocks * n - d; i++) {
+            sig += (double)in[i] * in[i];
+            double e = (double)out[i + d] - in[i];
+            err += e * e;
+        }
+        double snr = 10.0 * log10(sig / (err + 1));
+        if (snr > bestSnr)
+            bestSnr = snr;
+    }
+    *snrDb = bestSnr;
+    *levelDb = 10.0 * log10((sigOut + 1) / (sigIn + 1));
+}
+
+static void testOpus() {
+    const unsigned n = Transcoder_Opus::BLOCK_SIZE;
+    assert(n == 960);
+    assert(codecSampleRate(CODECType::IAX2_CODEC_OPUS) == 48000);
+    assert(codecBlockSize(CODECType::IAX2_CODEC_OPUS) == n);
+
+    double snr, level;
+    unsigned maxPacket;
+    {
+        Transcoder_Opus tc;
+        opusRoundTrip(tc, 1000, &snr, &level, &maxPacket);
+        cout << "Opus 1 kHz SNR " << snr << " dB, level " << level 
+            << " dB, max packet " << maxPacket << endl;
+        assert(snr > 15.0);
+        assert(fabs(level) < 1.0);
+        // ~64 kbps is ~160 bytes per 20ms
+        assert(maxPacket < 400);
+    }
+    {
+        // Fullband: well above what G.722/SLIN16 can carry
+        Transcoder_Opus tc;
+        opusRoundTrip(tc, 15000, &snr, &level, &maxPacket);
+        cout << "Opus 15 kHz level " << level << " dB" << endl;
+        assert(fabs(level) < 3.0);
+    }
+    {
+        // A lower bitrate makes smaller packets
+        Transcoder_Opus tc;
+        tc.setBitrate(16000);
+        assert(tc.getBitrate() == 16000);
+        opusRoundTrip(tc, 1000, &snr, &level, &maxPacket);
+        cout << "Opus 16 kbps max packet " << maxPacket << endl;
+        assert(maxPacket < 80);
+        // And reset keeps working
+        tc.reset();
+        opusRoundTrip(tc, 1000, &snr, &level, &maxPacket);
+        assert(snr > 5.0);
+    }
+    {
+        Transcoder_Opus tc;
+        int16_t pcm[n];
+        uint8_t code[MAX_VOICE_FRAME_SIZE];
+        // Concealment works with or without previous audio
+        assert(tc.conceal(pcm, n));
+        for (unsigned i = 0; i < n; i++)
+            pcm[i] = (int16_t)(8000.0 * sin(2.0 * M_PI * 440.0 * i / 48000.0));
+        unsigned len = tc.encodeFrame(pcm, n, code, sizeof(code));
+        assert(len > 0);
+        assert(tc.decode(code, len, pcm, n));
+        assert(tc.conceal(pcm, n));
+        // Wrong sizes are rejected
+        assert(tc.encodeFrame(pcm, n - 1, code, sizeof(code)) == 0);
+        assert(tc.encodeFrame(pcm, n, code, 0) == 0);
+        pcm[0] = 1;
+        assert(!tc.decode(code, len, pcm, n - 1));
+        assert(!tc.decode(code, 0, pcm, n));
+        assert(pcm[0] == 0);
+        // A 40ms packet doesn't fit in a 20ms block
+        Transcoder_Opus tc40;
+        // TOC byte: config 1 (SILK NB 20ms), code 1 (two equal frames) = 40ms
+        const uint8_t twoFrames[3] = { (1 << 3) | 1, 0, 0 };
+        pcm[0] = 1;
+        assert(!tc40.decode(twoFrames, sizeof(twoFrames), pcm, n));
+        assert(pcm[0] == 0);
+        // encode() wants an exact fill, which Opus won't do
+        assert(!tc.encode(pcm, n, code, sizeof(code)));
+    }
+}
+
 int main(int,const char**) {
     testPrefLetters();
     testWide();
@@ -387,6 +497,7 @@ int main(int,const char**) {
     testFrameSizes();
     testAppAuth();
     testG722();
+    testOpus();
     cout << "All codec tests passed" << endl;
     return 0;
 }

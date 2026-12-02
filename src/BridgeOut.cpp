@@ -102,6 +102,12 @@ void BridgeOut::consume(const Message& frame) {
 
                 _sink(outFrame);
             }
+            else if (_codecType == CODECType::IAX2_CODEC_OPUS) {
+                // Opus works at 48K, so no resampling
+                int16_t pcm48k[BLOCK_SIZE_48K];
+                _transcoder0.decode(frame.body(), frame.size(), pcm48k, BLOCK_SIZE_48K);
+                _sendOpus(pcm48k, frame);
+            }
             else if (_codecType == CODECType::IAX2_CODEC_SLIN_48K) {
                 // No support for interpolation
                 if (frame.getType() == Message::Type::AUDIO) {
@@ -166,6 +172,11 @@ void BridgeOut::consume(const Message& frame) {
 
                 _sink(outFrame);
             }
+            else if (_codecType == CODECType::IAX2_CODEC_OPUS) {
+                // Opus works at 48K, so no resampling
+                const int16_t* pcm48k = (const int16_t*)frame.body();
+                _sendOpus(pcm48k, frame);
+            }
             else if (_codecType == CODECType::IAX2_CODEC_SLIN_48K) {
                 // No support for interpolation
                 if (frame.getType() == Message::Type::AUDIO) {
@@ -197,6 +208,22 @@ void BridgeOut::consume(const Message& frame) {
         // Non-audio frames passed through
         _sink(frame);
     }
+}
+
+void BridgeOut::_sendOpus(const int16_t* pcm48k, const Message& frame) {
+    uint8_t code[MAX_VOICE_FRAME_SIZE];
+    const unsigned codeLen = _transcoder1g.encodeFrame(pcm48k, BLOCK_SIZE_48K, 
+        code, sizeof(code));
+    if (codeLen == 0) {
+        _log->error("Opus encode failed");
+        return;
+    }
+    // Times are passed right through
+    MessageWrapper outFrame(Message::Type::AUDIO, _codecType,
+        codeLen, code, frame.getOrigMs(), frame.getRxMs());
+    outFrame.setSource(frame.getSourceBusId(), frame.getSourceCallId());
+    outFrame.setDest(frame.getDestBusId(), frame.getDestCallId());
+    _sink(outFrame);
 }
 
 }

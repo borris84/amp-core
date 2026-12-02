@@ -211,6 +211,10 @@ unsigned codecSampleRate(CODECType type) {
         return 48000;
     else if (type == CODECType::IAX2_CODEC_PCM_48K)
         return 48000;
+    // Opus always decodes/encodes at 48K here, whatever the packet's 
+    // internal bandwidth
+    else if (type == CODECType::IAX2_CODEC_OPUS)
+        return 48000;
     else 
         return 0;
 }

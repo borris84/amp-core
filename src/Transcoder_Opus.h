@@ -1,0 +1,94 @@
+/**
+ * Copyright (C) 2026, Ampersand project contributors
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+#pragma once
+
+#include <cstdint>
+
+#include "Transcoder.h"
+
+// Forward declarations so that users of this header don't need libopus
+// on the include path.
+struct OpusEncoder;
+struct OpusDecoder;
+
+namespace kc1fsz {
+
+/**
+ * Opus (RFC 6716) with a 48 kHz mono PCM side. One 20ms block is 960 PCM
+ * samples <-> one Opus packet of variable size. This matches what Asterisk's
+ * codec_opus puts on the wire for IAX2: one raw Opus packet per voice frame,
+ * no RTP/Ogg framing.
+ *
+ * The libopus states are created on first use so that idle calls don't
+ * carry them. Encoder and decoder are independent.
+ */
+class Transcoder_Opus : public Transcoder {
+public:
+
+    static const unsigned SAMPLE_RATE = 48000;
+    static const unsigned BLOCK_SIZE = SAMPLE_RATE / 50;
+    static const int DEFAULT_BITRATE = 64000;
+
+    Transcoder_Opus();
+    ~Transcoder_Opus();
+    Transcoder_Opus(const Transcoder_Opus&) = delete;
+    Transcoder_Opus& operator=(const Transcoder_Opus&) = delete;
+
+    /**
+     * Takes effect on the next encode. Clamped to 6k-510k by libopus.
+     */
+    void setBitrate(int bps);
+    int getBitrate() const { return _bitrate; }
+
+    /**
+     * Decodes one packet. destLen must be BLOCK_SIZE. On failure the
+     * output is filled with silence.
+     */
+    virtual bool decode(const uint8_t* source, unsigned sourceLen,
+        int16_t* dest, unsigned destLen);
+
+    /**
+     * Generates a block of concealment audio for a missing packet, using
+     * the decoder's state. destLen must be BLOCK_SIZE. On failure the
+     * output is filled with silence.
+     */
+    bool conceal(int16_t* dest, unsigned destLen);
+
+    /**
+     * Prefer encodeFrame(), since Opus packets vary in size. This returns
+     * false if the packet doesn't exactly fill destLen.
+     */
+    virtual bool encode(const int16_t* source, unsigned sourceLen,
+        uint8_t* dest, unsigned destLen);
+
+    virtual unsigned encodeFrame(const int16_t* sourcePCM, unsigned sourceLen,
+        uint8_t* dest, unsigned destCapacity);
+
+    virtual void reset();
+
+private:
+
+    bool _makeEncoder();
+    bool _makeDecoder();
+    void _destroy();
+
+    int _bitrate = DEFAULT_BITRATE;
+    OpusEncoder* _enc = nullptr;
+    OpusDecoder* _dec = nullptr;
+};
+
+}

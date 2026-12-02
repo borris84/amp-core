@@ -29,6 +29,7 @@
 #include "Transcoder_SLIN_8K.h"
 #include "Transcoder_G726.h"
 #include "Transcoder_G722.h"
+#include "Transcoder_Opus.h"
 
 namespace kc1fsz {
 
@@ -61,6 +62,7 @@ public:
         _transcoder1d.reset(); 
         _transcoder1e.reset(); 
         _transcoder1f.reset(); 
+        _transcoder1g.reset(); 
         _resampler.reset(); 
         _lastActivityMs = 0;
     }
@@ -70,6 +72,8 @@ public:
     bool isActiveRecently() const;
 
 private:
+
+    void _sendOpus(const int16_t* pcm48k, const Message& frame);
 
     Log* _log; 
     Clock* _clock;
@@ -82,6 +86,7 @@ private:
     Transcoder_SLIN_8K _transcoder1d;
     Transcoder_G726 _transcoder1e;
     Transcoder_G722 _transcoder1f;
+    Transcoder_Opus _transcoder1g;
     amp::Resampler _resampler;
     uint64_t _lastActivityMs;
 };

@@ -33,6 +33,7 @@
 #include "Transcoder_SLIN_48K.h"
 #include "Transcoder_G726.h"
 #include "Transcoder_G722.h"
+#include "Transcoder_Opus.h"
 #include "KerchunkFilter.h"
 
 namespace kc1fsz {
@@ -89,6 +90,7 @@ public:
         _transcoder0d.reset(); 
         _transcoder0e.reset(); 
         _transcoder0f.reset(); 
+        _transcoder0g.reset(); 
         _transcoder1.reset(); 
         _resampler.reset(); 
         _kerchunkFilter.reset();
@@ -181,6 +183,8 @@ private:
     Transcoder_SLIN_48K _transcoder0d;
     Transcoder_G726 _transcoder0e;
     Transcoder_G722 _transcoder0f;
+    // Opus has its own concealment, so it doesn't use the PLC
+    Transcoder_Opus _transcoder0g;
 
     // This is used to satisfy interpolation requests from
     // the Jitter Buffer.
