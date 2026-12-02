@@ -40,6 +40,7 @@ namespace kc1fsz {
  *                               the transmissions) of every node that has one
  *   squelch trim <node>         The trim of a node
  *   squelch trim <node> <ms>    Sets the trim of a node (off, or 0, takes it away)
+ *   squelch trim reload         Reads the file of trims again
  *   help                        The commands
  *
  * RPT_RXKEYED is 1 while any connection is transmitting to us, RPT_TXKEYED 

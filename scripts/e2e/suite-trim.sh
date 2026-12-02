@@ -56,7 +56,63 @@ grep -q '"trims": {}' $FILE && echo "  ok   the file has none" || { echo "  FAIL
 $RX "squelch trim 2000 120" ; $RX "squelch trim 1001 lots"; $RX "squelch trim 1001 2500"; $RX "squelch trim 'bad node' 5"
 stop_node
 
-echo "==== 3. On a socket that anybody can write to the trims can be seen but not changed"
+echo "==== 3. The file edited by hand, with several nodes, while the hub runs"
+rm -f $SOCK
+cat > $FILE <<JSON
+{ "trims": { "1001": 300, "1002": 150, "W1AW": 400 } }
+JSON
+start_node $HUB AMP_CONTROL_SOCKET=$SOCK AMP_SQUELCH_TRIM_FILE=$FILE
+echo "---- read when the hub starts"
+$RX "squelch trim" | tee $LOG/show.log
+grep -q "1001 .*300 ms" $LOG/show.log && grep -q "1002 .*150 ms" $LOG/show.log && grep -q "W1AW .*400 ms" $LOG/show.log && grep -q "3 nodes" $LOG/show.log \
+    && echo "  ok   all three" || { echo "  FAIL"; fail; }
+echo "---- changed while it runs: picked up by itself"
+sleep 1.2
+cat > $FILE <<JSON
+{ "trims": { "1001": 220, "2000": 500 } }
+JSON
+sleep 3
+$RX "squelch trim" | tee $LOG/show.log
+grep -q "1001 .*220 ms" $LOG/show.log && grep -q "2000 .*500 ms" $LOG/show.log && grep -q "2 nodes" $LOG/show.log \
+    && echo "  ok   the new trims" || { echo "  FAIL"; fail; }
+grep -q "Squelch trim read again from its file (2 node" $LOG/node.log && echo "  ok   logged" || { echo "  FAIL not logged"; fail; }
+echo "---- a mistake: the trims that work stay, and it's said once"
+cat > $FILE <<JSON
+{ "trims": { "1001": 220, "2000": 
+JSON
+sleep 3.5
+$RX "squelch trim" | tee $LOG/show.log
+grep -q "1001 .*220 ms" $LOG/show.log && grep -q "2 nodes" $LOG/show.log && echo "  ok   unchanged" || { echo "  FAIL"; fail; }
+N=$(grep -c "Squelch trim file not used" $LOG/node.log)
+[ "$N" = "1" ] && echo "  ok   reported once" || { echo "  FAIL reported $N times"; fail; }
+grep "Squelch trim file not used" $LOG/node.log | head -1 | cut -c1-150
+echo "---- the reload command"
+cat > $FILE <<JSON
+{ "trims": { "1002": 90 } }
+JSON
+$RX "squelch trim reload" | tee $LOG/show.log
+grep -q "1 node" $LOG/show.log && echo "  ok   reloaded" || { echo "  FAIL"; fail; }
+[ "$($RX "squelch trim 1002")" = "Node 1002: 90 ms" ] && echo "  ok   1002 is 90 ms" || { echo "  FAIL"; fail; }
+echo "nope" > $FILE
+$RX "squelch trim reload"
+[ "$($RX "squelch trim 1002")" = "Node 1002: 90 ms" ] && echo "  ok   a bad file leaves it as it was" || { echo "  FAIL"; fail; }
+echo "---- our own change isn't read back, and the nodes that were typed in are kept"
+cat > $FILE <<JSON
+{ "trims": { "1002": 90, "1003": 45 } }
+JSON
+sleep 2.5
+$RX "squelch trim 2000 70"
+sleep 2.5
+grep -c "read again from its file" $LOG/node.log | sed 's/^/  times it was read again: /'
+python3 -c "
+import json,sys
+t=json.load(open('$FILE'))['trims']
+ok = t=={'1002':90,'1003':45,'2000':70}
+print('  ok   the file has all three' if ok else '  FAIL %s' % t)
+sys.exit(0 if ok else 1)" || fail
+stop_node
+
+echo "==== 4. On a socket that anybody can write to the trims can be seen but not changed"
 rm -f $SOCK
 start_node $HUB AMP_CONTROL_SOCKET=$SOCK AMP_SQUELCH_TRIM_FILE=$FILE AMP_CONTROL_SOCKET_MODE=666
 $RX "squelch trim"

@@ -715,6 +715,16 @@ void Bridge::_runTap() {
 
 void Bridge::oneSecTick() {
 
+    // The squelch trims can be edited in their file while the program runs
+    if (_squelchTrim) {
+        std::string err;
+        if (_squelchTrim->reloadIfChanged(err))
+            _log.info("Squelch trim read again from its file (%u node(s))", 
+                (unsigned)_squelchTrim->all().size());
+        else if (!err.empty())
+            _log.error("Squelch trim file not used, the trims stay as they were: %s", err.c_str());
+    }
+
     if (_stats) {
         time_t now = time(nullptr);
         struct tm t;

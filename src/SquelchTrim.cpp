@@ -15,6 +15,7 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 #include <stdio.h>
+#include <sys/stat.h>
 #include <string.h>
 #include <errno.h>
 #include <unistd.h>
@@ -73,45 +74,88 @@ bool SquelchTrim::set(const string& node, unsigned ms, string& err) {
     return true;
 }
 
+string SquelchTrim::_stamp(const string& path) {
+    struct stat st;
+    if (stat(path.c_str(), &st) != 0)
+        return "";
+#ifdef __APPLE__
+    const long nsec = st.st_mtimespec.tv_nsec;
+#else
+    const long nsec = st.st_mtim.tv_nsec;
+#endif
+    return to_string((long long)st.st_mtime) + "." + to_string(nsec) + "/" + to_string((long long)st.st_size);
+}
+
+string SquelchTrim::getPath() const {
+    lock_guard<mutex> g(_mutex);
+    return _path;
+}
+
 bool SquelchTrim::load(const string& path, string& err) {
     lock_guard<mutex> g(_mutex);
     _path = path;
-    _trims.clear();
-    ifstream f(path);
-    if (!f.is_open()) {
-        // Not there yet is fine
-        if (errno == ENOENT || access(path.c_str(), F_OK) != 0)
-            return true;
-        err = "can't read " + path;
+    return _loadLocked(err);
+}
+
+bool SquelchTrim::reload(string& err) {
+    lock_guard<mutex> g(_mutex);
+    if (_path.empty()) {
+        err = "there is no file";
         return false;
     }
+    return _loadLocked(err);
+}
+
+bool SquelchTrim::reloadIfChanged(string& err) {
+    lock_guard<mutex> g(_mutex);
+    if (_path.empty())
+        return false;
+    if (_stamp(_path) == _loadedStamp)
+        return false;
+    return _loadLocked(err);
+}
+
+// What is in the file replaces the table only if all of it is good
+bool SquelchTrim::_loadLocked(string& err) {
+    // (what is read is what this is the stamp of, even if it turns out to be no good)
+    _loadedStamp = _stamp(_path);
+    ifstream f(_path);
+    if (!f.is_open()) {
+        // Not there yet is fine
+        if (access(_path.c_str(), F_OK) != 0) {
+            _trims.clear();
+            return true;
+        }
+        err = "can't read " + _path;
+        return false;
+    }
+    map<string, unsigned> trims;
     try {
         json doc = json::parse(f);
         if (!doc.is_object() || !doc.contains("trims") || !doc["trims"].is_object()) {
-            err = path + " should be {\"trims\": {\"node\": ms}}";
+            err = _path + " should be {\"trims\": {\"node\": ms}}";
             return false;
         }
         for (auto it = doc["trims"].begin(); it != doc["trims"].end(); ++it) {
             if (!validNode(it.key()) || !it.value().is_number_integer() || it.value().get<int>() < 0 || 
                 it.value().get<int>() > (int)MAX_MS) {
-                err = path + ": the trim of \"" + it.key() + "\" isn't right (0 to " + to_string(MAX_MS) + " ms)";
-                _trims.clear();
+                err = _path + ": the trim of \"" + it.key() + "\" isn't right (0 to " + to_string(MAX_MS) + " ms)";
                 return false;
             }
             if (it.value().get<int>() > 0)
-                _trims[it.key()] = it.value().get<unsigned>();
+                trims[it.key()] = it.value().get<unsigned>();
         }
     } catch (json::exception& ex) {
-        err = path + " isn't valid: " + ex.what();
-        _trims.clear();
+        err = _path + " isn't valid: " + ex.what();
         return false;
     }
+    _trims = trims;
     return true;
 }
 
 // Written to a new file that then replaces the old one, so that a crash in the middle
 // can't leave half of one
-bool SquelchTrim::_save(string& err) const {
+bool SquelchTrim::_save(string& err) {
     if (_path.empty())
         return true;
     json doc;
@@ -135,6 +179,8 @@ bool SquelchTrim::_save(string& err) const {
         err = string("can't replace ") + _path + ": " + strerror(errno);
         return false;
     }
+    // This is our own change, so it isn't one to read again
+    _loadedStamp = _stamp(_path);
     return true;
 }
 

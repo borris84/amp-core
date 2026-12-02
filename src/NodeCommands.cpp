@@ -57,7 +57,8 @@ string NodeCommands::execute(const string& line) const {
                    "rpt stats <nodename>            Display statistics for a node\n";
         if (_trims)
             h += "squelch trim [<node> [<ms>|off]]  Show, or set, how much of the end of a node's\n"
-                 "                                transmissions is cut off\n";
+                 "                                transmissions is cut off\n"
+                 "squelch trim reload             Read the file of trims again\n";
         return h + "help                            This list\n";
     }
 
@@ -103,6 +104,14 @@ string NodeCommands::_squelchTrim(const vector<string>& w) const {
     }
     if (w.size() > 4)
         return USAGE;
+    // (the file is read again by itself when it changes, this is for when you don't want to wait)
+    if (w.size() == 3 && w[2] == "reload") {
+        string err;
+        if (!_trims->reload(err))
+            return "Not loaded: " + err + ". The trims that are in use stay.\n";
+        return "Read again from " + _trims->getPath() + ": " + to_string(_trims->all().size()) + 
+            " node" + (_trims->all().size() == 1 ? "" : "s") + ".\n";
+    }
     const string& node = w[2];
     if (!SquelchTrim::validNode(node))
         return "\"" + node + "\" isn't a node number or call sign.\n";

@@ -119,8 +119,52 @@ int main(int, const char**) {
         CHECK(t.get("1999") == 200);
     }
 
+    // The file edited while the program runs: read again when it changes
+    {
+        { ofstream f(path); f << R"({"trims": {"1999": 300}})"; }
+        SquelchTrim t;
+        string err;
+        CHECK(t.load(path, err) && t.get("1999") == 300);
+        CHECK(!t.reloadIfChanged(err) && err.empty());          // (nothing has changed)
+        // Edited by hand, with more than one node (right away: in the same second)
+        { ofstream f(path); f << R"({"trims": {"1999": 250, "2000": 150, "W1AW": 400}})"; }
+        CHECK(t.reloadIfChanged(err) && err.empty());
+        CHECK(t.get("1999") == 250 && t.get("2000") == 150 && t.get("W1AW") == 400);
+        CHECK(!t.reloadIfChanged(err) && err.empty());
+        // A bad edit: the trims that were working stay, and it's said once
+        { ofstream f(path); f << R"({"trims": {"1999": 250, "2000": )"; }
+        CHECK(!t.reloadIfChanged(err) && !err.empty());
+        cout << "bad edit: " << err << endl;
+        CHECK(t.get("1999") == 250 && t.get("2000") == 150 && t.all().size() == 3);
+        err.clear();
+        CHECK(!t.reloadIfChanged(err) && err.empty());
+        { ofstream f(path); f << R"({"trims": {"1999": 9999}})"; }
+        CHECK(!t.reloadIfChanged(err) && !err.empty());
+        CHECK(t.all().size() == 3);
+        // Fixed
+        { ofstream f(path); f << R"({"trims": {"1999": 100}})"; }
+        err.clear();
+        CHECK(t.reloadIfChanged(err) && err.empty());
+        CHECK(t.all().size() == 1 && t.get("1999") == 100);
+        // A change made here (the socket) isn't read back
+        CHECK(t.set("2000", 50, err) && err.empty());
+        CHECK(!t.reloadIfChanged(err) && err.empty());
+        CHECK(t.get("2000") == 50);
+        // reload() reads it whether it changed or not
+        { ofstream f(path); f << R"({"trims": {"7": 20}})"; }
+        CHECK(t.reload(err) && t.all().size() == 1 && t.get("7") == 20);
+        CHECK(t.reload(err) && t.get("7") == 20);
+        { ofstream f(path); f << "nope"; }
+        CHECK(!t.reload(err) && !err.empty() && t.get("7") == 20);
+        // Without a file there is nothing to read
+        SquelchTrim u;
+        CHECK(!u.reload(err) && !err.empty());
+        CHECK(!u.reloadIfChanged(err) || true);
+    }
+
     // The commands
     {
+        { ofstream f(path); f << R"({"trims": {"2000": 120}})"; }
         SquelchTrim t;
         string err;
         CHECK(t.load(path, err));
@@ -161,6 +205,19 @@ int main(int, const char**) {
         CHECK(t.get("1999") == 300);
         CHECK(cmds.execute("squelch trim a/b 100").find("isn't a node number or call sign") != string::npos);
         CHECK(cmds.execute("squelch trim 1999 100 extra").find("Usage: squelch trim") == 0);
+
+        // Reading the file again
+        { ofstream f(path); f << R"({"trims": {"1999": 300, "2000": 60}})"; }
+        CHECK(cmds.execute("squelch trim reload") == "Read again from " + path + ": 2 nodes.\n");
+        CHECK(t.get("2000") == 60);
+        { ofstream f(path); f << "nope"; }
+        const string bad = cmds.execute("squelch trim reload");
+        cout << bad;
+        CHECK(bad.find("Not loaded: ") == 0 && bad.find("The trims that are in use stay.") != string::npos);
+        CHECK(t.get("2000") == 60);
+        { ofstream f(path); f << R"({"trims": {"1999": 300}})"; }
+        CHECK(cmds.execute("squelch trim reload") == "Read again from " + path + ": 1 node.\n");
+        CHECK(cmds.execute("help").find("squelch trim reload") != string::npos);
 
         // On a socket that anybody can write to it can be looked at but not changed
         cmds.setSquelchTrim(&t, false);

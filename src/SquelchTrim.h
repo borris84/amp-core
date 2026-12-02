@@ -59,20 +59,43 @@ public:
     /**
      * Reads the file, and remembers it for saving. A file that isn't there is
      * the same as an empty one.
-     * @returns False (and err says why) if it can't be read; the table is empty.
+     * @returns False (and err says why) if it can't be read or has something wrong in 
+     * it. None of it is used then: the table is what it was (empty if this is the first time).
      */
     bool load(const std::string& path, std::string& err);
+
+    /**
+     * Reads the file again, even if it hasn't changed.
+     * @returns False (and err says why) if there is no file or it's no good; the
+     * trims that are in use stay.
+     */
+    bool reload(std::string& err);
+
+    /**
+     * Reads the file again if it has changed since it was read or written here, 
+     * so that it can be edited while the program runs. A file that doesn't work is only 
+     * tried once (until it changes again).
+     * @returns True if it was read. If it changed but wasn't any good then false is
+     * returned and err says why.
+     */
+    bool reloadIfChanged(std::string& err);
+
+    std::string getPath() const;
 
     /** Node numbers and call signs: letters, digits, - and _ up to 15 characters. */
     static bool validNode(const std::string& node);
 
 private:
 
-    bool _save(std::string& err) const;
+    bool _save(std::string& err);
+    bool _loadLocked(std::string& err);
+    // When the file was last changed, to the nanosecond, and how big it was
+    static std::string _stamp(const std::string& path);
 
     mutable std::mutex _mutex;
     std::map<std::string, unsigned> _trims;
     std::string _path;
+    std::string _loadedStamp;
 };
 
     }
