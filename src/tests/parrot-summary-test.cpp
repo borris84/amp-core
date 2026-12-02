@@ -1,0 +1,287 @@
+/**
+ * Copyright (C) 2026, Ampersand project contributors
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ *
+ * Tests for the template that the parrot's summary of a recording is built from.
+ */
+#include <sys/stat.h>
+#include <unistd.h>
+#include <utime.h>
+#include <cstdio>
+#include <fstream>
+#include <iostream>
+#include <set>
+#include <string>
+#include <vector>
+
+#include "ParrotSummary.h"
+
+using namespace std;
+using namespace kc1fsz::amp;
+
+#define CHECK(cond) do { if (!(cond)) { \
+    cout << "FAILED line " << __LINE__ << ": " #cond << endl; exit(1); } } while (0)
+
+using Piece = ParrotSummary::Piece;
+
+static ParrotSummary::Values values(float peak = -12, float avg = -17, int cat = 2) {
+    ParrotSummary::Values v;
+    v.peakDb = peak;
+    v.averageDb = avg;
+    v.levelCategory = cat;
+    return v;
+}
+
+// A compact view of what will be played: text in quotes, A for the recording,
+// P<ms> for a pause
+static string shape(const vector<Piece>& p) {
+    string s;
+    for (const Piece& x : p) {
+        if (!s.empty())
+            s += " | ";
+        if (x.kind == Piece::TEXT) s += "\"" + x.text + "\"";
+        else if (x.kind == Piece::AUDIO) s += "A";
+        else s += "P" + to_string(x.ms);
+    }
+    return s;
+}
+
+static string loadFails(ParrotSummary& s, const string& json) {
+    string err;
+    CHECK(!s.load(json, err));
+    CHECK(!err.empty());
+    return err;
+}
+
+int main(int, const char**) {
+
+    // The built-in wording is what the parrot has always said, without "Playback."
+    {
+        ParrotSummary s;
+        auto p = s.build(values());
+        cout << shape(p) << endl;
+        CHECK(shape(p) == "\"Peak is minus 12db, Average is minus 17db. Level is good.\" | P500 | A");
+        // Each level
+        const char* names[] = { "very high", "high", "good", "low", "very low" };
+        for (int c = 0; c < 5; c++)
+            CHECK(ParrotSummary::text(s.build(values(-12, -17, c))) == 
+                string("Peak is minus 12db, Average is minus 17db. Level is ") + names[c] + ".");
+        // No thresholds: no comment on the level
+        CHECK(ParrotSummary::text(s.build(values(-12, -17, -1))) == 
+            "Peak is minus 12db, Average is minus 17db.");
+        // The ways of saying dB
+        CHECK(ParrotSummary::text(s.build(values(-55, -60, 4))).find(
+            "Peak is less than minus 40db, Average is less than minus 40db.") == 0);
+        CHECK(ParrotSummary::text(s.build(values(0, -0.2f, 0))).find(
+            "Peak is 0db, Average is 0db.") == 0);
+        // Tones
+        auto v = values();
+        v.havePl = true; v.plHz = 100.0f; v.plDb = -25;
+        CHECK(ParrotSummary::text(s.build(v)) == "Peak is minus 12db, Average is minus 17db. "
+            "Level is good. PL tone detected, 100 point 0 hertz, at minus 25db.");
+        v.plHz = 88.5f; v.plDb = -45;
+        CHECK(ParrotSummary::text(s.build(v)).find("PL tone detected, 88 point 5 hertz, at minus 45db.") != string::npos);
+        v.havePl = false;
+        v.haveDcs = true; v.dcsCode = 023; v.dcsDb = -24;
+        CHECK(ParrotSummary::text(s.build(v)) == "Peak is minus 12db, Average is minus 17db. "
+            "Level is good. DCS code detected, 0 2 3, at minus 24db.");
+        v.dcsInverted = true;
+        CHECK(ParrotSummary::text(s.build(v)).find("DCS code detected, 0 2 3, inverted, at minus 24db.") != string::npos);
+        // The word "playback" is not in anything
+        CHECK(ParrotSummary::text(s.build(v)).find("layback") == string::npos);
+        // The categories
+        const vector<int> t = { -3, -8, -22, -30 };
+        CHECK(ParrotSummary::levelCategory(-2, t) == 0);
+        CHECK(ParrotSummary::levelCategory(-3, t) == 0);
+        CHECK(ParrotSummary::levelCategory(-8, t) == 1);
+        CHECK(ParrotSummary::levelCategory(-20, t) == 2);
+        CHECK(ParrotSummary::levelCategory(-30, t) == 3);
+        CHECK(ParrotSummary::levelCategory(-31, t) == 4);
+        CHECK(ParrotSummary::levelCategory(-5, {}) == -1);
+    }
+
+    // Any order, and the recording wherever it goes
+    {
+        ParrotSummary s;
+        string err;
+        auto v = values();
+        v.havePl = true; v.plHz = 141.3f; v.plDb = -20;
+        CHECK(s.load(R"({"summary": "{tone} {audio} {level} {measurements}"})", err));
+        auto p = s.build(v);
+        cout << shape(p) << endl;
+        CHECK(shape(p) == "\"PL tone detected, 141 point 3 hertz, at minus 20db.\" | P500 | A | P500 | "
+            "\"Level is good. Peak is minus 12db, Average is minus 17db.\"");
+        // Audio first
+        CHECK(s.load(R"({"summary": "{audio}{measurements}"})", err));
+        CHECK(shape(s.build(values())) == "A | P500 | \"Peak is minus 12db, Average is minus 17db.\"");
+        // The pauses that are asked for replace the usual one
+        CHECK(s.load(R"({"summary": "{level}{pause:1500}{audio}{pause}{peak}"})", err));
+        CHECK(shape(s.build(values())) == "\"Level is good.\" | P1500 | A | P500 | \"Peak is minus 12db\"");
+        CHECK(s.load(R"({"gapMs": 250, "summary": "{level} {audio} {peak}"})", err));
+        CHECK(shape(s.build(values())) == "\"Level is good.\" | P250 | A | P250 | \"Peak is minus 12db\"");
+        CHECK(s.load(R"({"gapMs": 0, "summary": "{level} {audio} {peak}"})", err));
+        CHECK(shape(s.build(values())) == "\"Level is good.\" | A | \"Peak is minus 12db\"");
+        // Without {audio} it's played at the end; with nothing to say it's just the recording
+        CHECK(s.load(R"({"summary": "{peak}"})", err));
+        CHECK(shape(s.build(values())) == "\"Peak is minus 12db\" | P500 | A");
+        CHECK(s.load(R"({"summary": "{tone}"})", err));
+        CHECK(shape(s.build(values())) == "A");
+        // Two recordings of the same thing are ok too
+        CHECK(s.load(R"({"summary": "{audio} {level} {audio}"})", err));
+        CHECK(shape(s.build(values())) == "A | P500 | \"Level is good.\" | P500 | A");
+    }
+
+    // Blocks of your own, and the one that is only there if the template asks
+    {
+        ParrotSummary s;
+        string err;
+        CHECK(s.load(R"({"blocks": {"playback": "Here is what you sounded like.", 
+            "hi": ["Hey {node}!"]}, "summary": "{hi} {level} {playback} {audio}"})", err));
+        auto v = values();
+        v.node = "61057";
+        CHECK(shape(s.build(v)) == "\"Hey 6 1 0 5 7! Level is good. Here is what you sounded like.\" | P500 | A");
+        // Not in the template: not said. (Without a node the greeting says nothing.)
+        CHECK(s.load(R"({"blocks": {"playback": "Playback."}})", err));
+        CHECK(ParrotSummary::text(s.build(values())).find("layback") == string::npos);
+        // A phrase that needs something that isn't there says nothing
+        CHECK(s.load(R"({"blocks": {"hi": "Hey {node}!"}, "summary": "{hi} {level} {audio}"})", err));
+        CHECK(shape(s.build(values())) == "\"Level is good.\" | P500 | A");
+        // Braces in the text
+        CHECK(s.load(R"({"summary": "{{braces}} {level} {audio}"})", err));
+        CHECK(shape(s.build(values())) == "\"{braces} Level is good.\" | P500 | A");
+        // Blocks that use blocks, and the built-in ones can be replaced
+        CHECK(s.load(R"({"blocks": {"peak": "Your peak was {peak_db}", "measurements": "{peak} and {average}."},
+            "summary": "{measurements} {audio}"})", err));
+        CHECK(ParrotSummary::text(s.build(values())) == "Your peak was minus 12db and Average is minus 17db.");
+    }
+
+    // Phrases picked at random, never the same one twice in a row
+    {
+        ParrotSummary s;
+        string err;
+        CHECK(s.load(R"({"blocks": {"level.high": ["Your audio level is a little high.", 
+            "Yeah, that's definitely high.", "Oof! That's way too loud.", "Whoa, a bit hot."]},
+            "summary": "{level}"})", err));
+        map<string, int> count;
+        string last;
+        for (int i = 0; i < 400; i++) {
+            const string t = ParrotSummary::text(s.build(values(-5, -10, 1)));
+            CHECK(t != last);
+            last = t;
+            count[t]++;
+        }
+        CHECK(count.size() == 4);
+        for (const auto& c : count)
+            CHECK(c.second > 50);
+        // The other levels are untouched
+        CHECK(ParrotSummary::text(s.build(values(-5, -10, 2))) == "Level is good.");
+        // The whole template can vary too
+        CHECK(s.load(R"({"summary": ["{peak}. {audio}", "{average}. {audio}"]})", err));
+        set<string> seen;
+        for (int i = 0; i < 40; i++)
+            seen.insert(shape(s.build(values())));
+        CHECK(seen.size() == 2);
+    }
+
+    // Mistakes in the file are reported and nothing changes
+    {
+        ParrotSummary s;
+        const string before = shape(s.build(values()));
+        string e;
+        e = loadFails(s, "not json"); cout << "error: " << e << endl;
+        e = loadFails(s, "[1,2]"); cout << "error: " << e << endl;
+        e = loadFails(s, R"({"sumary": "x"})"); cout << "error: " << e << endl;
+        CHECK(e.find("sumary") != string::npos);
+        e = loadFails(s, R"({"summary": "{peek}"})"); cout << "error: " << e << endl;
+        CHECK(e.find("{peek}") != string::npos);
+        e = loadFails(s, R"({"summary": "{peak"})"); cout << "error: " << e << endl;
+        e = loadFails(s, R"({"summary": "peak}"})"); cout << "error: " << e << endl;
+        e = loadFails(s, R"({"summary": "{pause:abc}"})"); cout << "error: " << e << endl;
+        e = loadFails(s, R"({"summary": "{pause:99999}"})"); cout << "error: " << e << endl;
+        e = loadFails(s, R"({"summary": 5})"); cout << "error: " << e << endl;
+        e = loadFails(s, R"({"summary": []})"); cout << "error: " << e << endl;
+        e = loadFails(s, R"({"summary": ["a", 3]})"); cout << "error: " << e << endl;
+        e = loadFails(s, R"({"blocks": {"a b": "x"}})"); cout << "error: " << e << endl;
+        e = loadFails(s, R"({"blocks": {"audio": "x"}})"); cout << "error: " << e << endl;
+        e = loadFails(s, R"({"blocks": {"peak_db": "x"}})"); cout << "error: " << e << endl;
+        e = loadFails(s, R"({"gapMs": -5})"); cout << "error: " << e << endl;
+        e = loadFails(s, R"({"gapMs": "long"})"); cout << "error: " << e << endl;
+        // A block can't use itself, even through another
+        e = loadFails(s, R"({"blocks": {"a": "{a}"}, "summary": "{a}"})"); cout << "error: " << e << endl;
+        CHECK(e.find("uses itself") != string::npos);
+        e = loadFails(s, R"({"blocks": {"a": "{b}", "b": "x {a}"}, "summary": "{a}"})"); cout << "error: " << e << endl;
+        e = loadFails(s, R"({"blocks": {"level.high": "{level}"}})"); cout << "error: " << e << endl;
+        CHECK(shape(s.build(values())) == before);
+    }
+
+    // Long text is split so that each piece fits in a TTS request
+    {
+        ParrotSummary s;
+        string err;
+        string sentence = "This is one sentence of about sixty characters or so, yes.";
+        string big;
+        for (int i = 0; i < 9; i++)
+            big += sentence + " ";
+        CHECK(s.load(string(R"({"blocks": {"long": ")") + big + R"("}, "summary": "{long} {audio}"})", err));
+        auto p = s.build(values());
+        unsigned texts = 0;
+        string joined;
+        for (const Piece& x : p)
+            if (x.kind == Piece::TEXT) {
+                texts++;
+                CHECK(x.text.length() <= ParrotSummary::MAX_TEXT_LEN);
+                joined += (joined.empty() ? "" : " ") + x.text;
+            }
+        cout << "long text: " << texts << " pieces" << endl;
+        CHECK(texts >= 3);
+        // Nothing lost, and it is cut between sentences
+        CHECK(joined == big.substr(0, big.size() - 1));
+        // No pause between them: they are said without a break
+        for (unsigned i = 0; i + 1 < p.size(); i++)
+            if (p[i].kind == Piece::TEXT && p[i + 1].kind == Piece::TEXT)
+                continue;
+        CHECK(p.back().kind == Piece::AUDIO);
+    }
+
+    // A file that is edited is loaded again, and a bad edit keeps what was there
+    {
+        const string path = "/tmp/parrot-summary-test.json";
+        auto write = [&](const string& t, time_t mtime) {
+            { ofstream f(path); f << t; }
+            struct utimbuf tb = { mtime, mtime };
+            utime(path.c_str(), &tb);
+        };
+        write(R"({"summary": "{peak} {audio}"})", 1000000);
+        ParrotSummary s;
+        string err;
+        CHECK(s.loadFile(path, err));
+        CHECK(ParrotSummary::text(s.build(values())) == "Peak is minus 12db");
+        CHECK(!s.reloadIfChanged(err) && err.empty());
+        write(R"({"summary": "{average} {audio}"})", 1000100);
+        CHECK(s.reloadIfChanged(err));
+        CHECK(ParrotSummary::text(s.build(values())) == "Average is minus 17db");
+        write(R"({"summary": "{oops}"})", 1000200);
+        CHECK(!s.reloadIfChanged(err) && !err.empty());
+        CHECK(ParrotSummary::text(s.build(values())) == "Average is minus 17db");
+        // It isn't tried again until the file changes
+        err.clear();
+        CHECK(!s.reloadIfChanged(err) && err.empty());
+        CHECK(!s.loadFile("/tmp/does-not-exist-parrot.json", err));
+        remove(path.c_str());
+    }
+
+    cout << "All parrot summary tests passed" << endl;
+    return 0;
+}

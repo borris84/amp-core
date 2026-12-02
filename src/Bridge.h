@@ -33,6 +33,7 @@
 #include "BridgeCall.h"
 #include "BridgeTap.h"
 #include "StatsCounters.h"
+#include "ParrotSummary.h"
 
 using json = nlohmann::json;
 
@@ -130,6 +131,21 @@ public:
     void setParrotToneDetect(bool enabled) { _parrotToneDetect = enabled; }
 
     /**
+     * Sets what the parrot says after a recording from a file (see ParrotSummary
+     * for what is in it). The file is read again when it is changed, so no restart
+     * is needed. If it can't be used the built-in wording is used (or what 
+     * was loaded last).
+     */
+    void setParrotSummaryFile(const char* fileName);
+
+    /**
+     * How long the parrot waits after it starts transmitting before it says anything, 
+     * so that the radios it is talking to have time to key up. Applies to everything
+     * that it says (default 500).
+     */
+    void setParrotSpeakDelayMs(unsigned ms) { _parrotSpeakDelayMs = ms; }
+
+    /**
      * Gives the tap a copy of the audio of every call, every tick (see 
      * BridgeTap). Parrot sessions contribute what the parrot sends the caller 
      * plus the caller's live audio, other calls contribute what they say.
@@ -205,6 +221,9 @@ private:
 
     unsigned _parrotSessionLimitMs = 120 * 1000;
     bool _parrotToneDetect = true;
+    unsigned _parrotSpeakDelayMs = 500;
+    ParrotSummary _parrotSummary;
+    void _reloadParrotSummary();
     bool _parrotListenEnabled = false;
     std::string _parrotListenPrompt;
     // Gain applied to the parrot audio while a listener is talking

@@ -201,7 +201,6 @@ void LineParrot::_endRecording() {
         _captureQueue.push((*it));
 
     string prompt = summarizeAnalysis(stats, _levelThresholds);
-    prompt += "Playback. ";
 
     _requestTTS(prompt.c_str());
 
@@ -250,87 +249,28 @@ void LineParrot::_setState(State state) {
     _stateStartMs = _clock.timeMs();
 }
 
+ParrotSummary::Values LineParrot::summaryValues(const AudioStats& stats, 
+    const std::vector<int>& levelThresholds, const std::string& node) {
+    ParrotSummary::Values v;
+    v.peakDb = stats.peakPower;
+    v.averageDb = stats.avgPower;
+    v.levelCategory = ParrotSummary::levelCategory((int)std::round(stats.peakPower), 
+        levelThresholds);
+    v.havePl = stats.ctcss.found;
+    v.plHz = stats.ctcss.toneHz;
+    v.plDb = stats.ctcss.levelDb;
+    v.haveDcs = stats.dcs.found;
+    v.dcsCode = stats.dcs.code;
+    v.dcsInverted = stats.dcs.inverted;
+    v.dcsDb = stats.dcs.levelDb;
+    v.node = node;
+    return v;
+}
+
 string LineParrot::summarizeAnalysis(const AudioStats& stats, 
     vector<int>& levelThresholds) {
-
-    // Create the speech that will be sent to the caller
-    string prompt;
-    
-    // #### TODO: DO A BETTER JOB ON THE CLIPPING CASE
-
-    int peakPowerInt = std::round(stats.peakPower);
-    char sp[64];
-    if (peakPowerInt < -40) {
-        snprintf(sp, 64, "Peak is less than minus 40db");
-    } else if (peakPowerInt < 0) {                
-        snprintf(sp, 64, "Peak is minus %ddb", abs(peakPowerInt));
-    } else {
-        snprintf(sp, 64, "Peak is 0db");
-    }
-    prompt += sp;
-    prompt += ", ";
-
-    int avgPowerInt = std::round(stats.avgPower);
-    if (avgPowerInt < -40) {
-        snprintf(sp, 64, "Average is less than minus 40db");
-    } else if (avgPowerInt < 0) {
-        snprintf(sp, 64, "Average is minus %ddb", abs(avgPowerInt));
-    } else {
-        snprintf(sp, 64, "Average is 0db");
-    }
-    prompt += sp;
-    prompt += ". ";
-
-    // Now add some subjective commentary (CONTROVERSIAL!)
-    if (levelThresholds.size() >= 4) {
-        prompt += "Level is ";
-        if (peakPowerInt >= levelThresholds.at(0))
-            prompt += "very high";
-        else if (peakPowerInt >= levelThresholds.at(1))
-            prompt += "high";
-        else if (peakPowerInt >= levelThresholds.at(2)) 
-            prompt += "good";
-        else if (peakPowerInt >= levelThresholds.at(3)) 
-            prompt += "low";
-        else 
-            prompt += "very low";
-        prompt += ". ";
-    }
-
-    // Tell the caller about a PL tone or a DCS code that is under their audio. 
-    // The tone is in the levels above, so it's no use as a measure of the audio.
-    if (stats.ctcss.found) {
-        const int hz10 = (int)std::lround(stats.ctcss.toneHz * 10.0f);
-        const int levelInt = (int)std::round(stats.ctcss.levelDb);
-        snprintf(sp, 64, "PL tone detected, %d point %d hertz", hz10 / 10, hz10 % 10);
-        prompt += sp;
-        if (levelInt < 0)
-            snprintf(sp, 64, ", at minus %ddb. ", abs(levelInt));
-        else 
-            snprintf(sp, 64, ", at 0db. ");
-        prompt += sp;
-    }
-    if (stats.dcs.found) {
-        prompt += "DCS code detected, ";
-        // One digit at a time
-        char code[8];
-        snprintf(code, sizeof(code), "%03o", stats.dcs.code);
-        for (unsigned i = 0; i < 3; i++) {
-            if (i > 0)
-                prompt += " ";
-            prompt += code[i];
-        }
-        if (stats.dcs.inverted)
-            prompt += ", inverted";
-        const int levelInt = (int)std::round(stats.dcs.levelDb);
-        if (levelInt < 0)
-            snprintf(sp, 64, ", at minus %ddb. ", abs(levelInt));
-        else 
-            snprintf(sp, 64, ", at 0db. ");
-        prompt += sp;
-    }
-
-    return prompt;
+    ParrotSummary summary;
+    return ParrotSummary::text(summary.build(summaryValues(stats, levelThresholds)));
 }
 
 LineParrot::AudioStats LineParrot::analyzeRecording(const std::vector<PCM16Frame>& audio, 

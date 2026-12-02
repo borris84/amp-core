@@ -35,6 +35,7 @@
 #include "BridgeOut.h"
 #include "Poker.h"
 #include "StatsCounters.h"
+#include "ParrotSummary.h"
 
 using json = nlohmann::json;
 
@@ -414,6 +415,21 @@ private:
     // The audio captured from the caller
     std::queue<PCM16Frame> _captureQueue;
     unsigned _captureQueueDepth = 0;
+
+    // What is played back after a recording (see ParrotSummary): the pieces in order,
+    // the speech that the TTS made for each of those that is text (all of it is 
+    // made before any of it is played, so that there are no gaps in the transmission 
+    // for the radios to unkey in), and how many are done.
+    std::vector<ParrotSummary::Piece> _summaryPieces;
+    std::vector<std::vector<PCM16Frame>> _summarySpeech;
+    unsigned _summarySpeechDone = 0;
+    // When the talker changes between the parrot and the caller while that plays 
+    // (the frame it happens at, and whether it is the caller)
+    std::vector<std::pair<unsigned, bool>> _summaryTalkerEvents;
+    unsigned _summaryTalkerEventIx = 0;
+    unsigned _summaryFramesTotal = 0;
+    void _assembleSummary();
+    void _loadSilenceMs(unsigned ms, std::queue<PCM16Frame>& queue) const;
 
     enum ParrotState {
         NONE,

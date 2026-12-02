@@ -233,6 +233,12 @@ void BridgeCall::reset() {
     _parrotState = ParrotState::NONE;
     _parrotStateStartMs = 0;
     _lastUnkeyProcessedMs = 0;
+    _summaryPieces.clear();
+    _summarySpeech.clear();
+    _summarySpeechDone = 0;
+    _summaryTalkerEvents.clear();
+    _summaryTalkerEventIx = 0;
+    _summaryFramesTotal = 0;
 
     _stageInSet = false;
     _lastOutputSet = false;
@@ -562,7 +568,14 @@ void BridgeCall::_processTTSAudio(const Message& frame) {
     // Anything that comes back from TTS goes to the play queue without
     // regard for state/mode.
     if (frame.getType() == Message::Type::TTS_AUDIO) {
-        _loadAudioMessage(frame, _playQueue);
+        // The speech for the summary of a recording is kept until it's all there
+        if (_mode == Mode::PARROT && _parrotState == ParrotState::TTS_AFTER_RECORD &&
+            _summarySpeechDone < _summarySpeech.size() && 
+            frame.size() == BLOCK_SIZE_48K * sizeof(int16_t))
+            _summarySpeech[_summarySpeechDone].push_back(
+                PCM16Frame((const int16_t*)frame.body(), BLOCK_SIZE_48K));
+        else 
+            _loadAudioMessage(frame, _playQueue);
     } 
     // Special handling for the END signal
     else if (frame.getType() == Message::Type::TTS_END) {
@@ -1041,23 +1054,51 @@ void BridgeCall::_parrotAudioRateTick(uint32_t tickMs) {
             // Capture the talker that was active during the recording
             _recordedTalkerId = _talkerId;
 
-            // Create the speech that will be sent to the caller
-            string prompt = LineParrot::summarizeAnalysis(stats, _bridge->_parrotLevelThresholds);
-
-            prompt += "Playback.";
-
-            // Queue a request for TTS
-            requestTTS(prompt.c_str());
+            // What will be said and played back, in the order that it is configured 
+            // (the file may have been edited since the last time)
+            _bridge->_reloadParrotSummary();
+            _summaryPieces = _bridge->_parrotSummary.build(LineParrot::summaryValues(
+                stats, _bridge->_parrotLevelThresholds, _remoteNodeNumber));
 
             // Assert the talker
             setOutputTalkerId(PARROT_TALKER_ID);
 
-            // Get into the state waiting for the TTS to complete
+            // Ask for the speech for all of the pieces of text now. They are made one 
+            // after the other, and the TTS_END of each one moves on to the next.
+            unsigned texts = 0;
+            for (const ParrotSummary::Piece& p : _summaryPieces)
+                if (p.kind == ParrotSummary::Piece::TEXT)
+                    texts++;
+            _summarySpeech.assign(texts, std::vector<PCM16Frame>());
+            _summarySpeechDone = 0;
+            for (const ParrotSummary::Piece& p : _summaryPieces)
+                if (p.kind == ParrotSummary::Piece::TEXT)
+                    _requestTTS(Message::Type::TTS_REQ, p.text.c_str(), 0, 0);
+
+            // Get into the state waiting for the TTS to complete (or go ahead if 
+            // there is nothing to say)
             _parrotState = ParrotState::TTS_AFTER_RECORD;
             _parrotStateStartMs = _clock->time();
+            if (texts == 0)
+                _assembleSummary();
+        }
+    }
+    else if (_parrotState == ParrotState::TTS_AFTER_RECORD) {
+        // The TTS didn't finish: play what there is
+        if (_clock->isPast(_parrotStateStartMs + 20000)) {
+            _log->error("Timed out waiting for the speech for the summary");
+            _assembleSummary();
         }
     }
     else if (_parrotState == ParrotState::PLAYING_AFTER_RECORD) {
+        // Switch between the parrot and the caller as the talker, when the audio gets there
+        while (_summaryTalkerEventIx < _summaryTalkerEvents.size() && 
+            _summaryFramesTotal - _playQueue.size() >= 
+                _summaryTalkerEvents[_summaryTalkerEventIx].first) {
+            setOutputTalkerId(_summaryTalkerEvents[_summaryTalkerEventIx].second ? 
+                _recordedTalkerId.c_str() : PARROT_TALKER_ID);
+            _summaryTalkerEventIx++;
+        }
         if (_playQueue.empty()) {
             _log->info("Play end");
             // TODO
@@ -1105,27 +1146,75 @@ void BridgeCall::_processParrotTTS_END(const Message& frame) {
         _parrotStateStartMs = _clock->time();
     }
     else if (_parrotState == ParrotState::TTS_AFTER_RECORD) {
-
-        _loadSilence(25, _playQueue);
-
-        // Move the recording to the end of the playback queue
-        while (!_captureQueue.empty()) {
-            _playQueue.push(_captureQueue.front());
-            _captureQueue.pop();
-        }
-
-        // Assert the talker (echo)
-        setOutputTalkerId(_recordedTalkerId.c_str());
-
-        _parrotState = ParrotState::PLAYING_AFTER_RECORD;
-        _parrotStateStartMs = _clock->time();
-
-        _log->info("Playback start");
+        _summarySpeechDone++;
+        if (_summarySpeechDone >= _summarySpeech.size())
+            _assembleSummary();
     }
+}
+
+void BridgeCall::_loadSilenceMs(unsigned ms, std::queue<PCM16Frame>& queue) const {
+    _loadSilence((ms + BLOCK_PERIOD_MS - 1) / BLOCK_PERIOD_MS, queue);
+}
+
+/**
+ * Puts the whole of what is played after a recording on the play queue, in order: 
+ * the wait for the radios to key up, then the speech, the recording and the 
+ * pauses as the summary is configured. It is all one stretch of audio.
+ */
+void BridgeCall::_assembleSummary() {
+
+    // The recording
+    std::vector<PCM16Frame> recording;
+    while (!_captureQueue.empty()) {
+        recording.push_back(_captureQueue.front());
+        _captureQueue.pop();
+    }
+
+    _summaryTalkerEvents.clear();
+    _summaryTalkerEventIx = 0;
+    const size_t startSize = _playQueue.size();
+
+    // Nothing is said until the radios that we are transmitting to have had time to key up
+    _loadSilenceMs(_bridge->_parrotSpeakDelayMs, _playQueue);
+
+    unsigned textIx = 0;
+    bool callerTalking = false;
+    for (const ParrotSummary::Piece& p : _summaryPieces) {
+        // The talker that other nodes see is the caller while their recording plays
+        const bool isAudio = (p.kind == ParrotSummary::Piece::AUDIO);
+        if (isAudio != callerTalking) {
+            callerTalking = isAudio;
+            _summaryTalkerEvents.push_back(std::make_pair(
+                (unsigned)(_playQueue.size() - startSize), callerTalking));
+        }
+        if (p.kind == ParrotSummary::Piece::TEXT) {
+            if (textIx < _summarySpeech.size())
+                for (const PCM16Frame& f : _summarySpeech[textIx])
+                    _playQueue.push(f);
+            textIx++;
+        } else if (p.kind == ParrotSummary::Piece::AUDIO) {
+            for (const PCM16Frame& f : recording)
+                _playQueue.push(f);
+        } else {
+            _loadSilenceMs(p.ms, _playQueue);
+        }
+    }
+    _summaryFramesTotal = _playQueue.size();
+    _summarySpeech.clear();
+    _summarySpeechDone = 0;
+
+    _parrotState = ParrotState::PLAYING_AFTER_RECORD;
+    _parrotStateStartMs = _clock->time();
+
+    _log->info("Playback start");
 }
 
 void BridgeCall::requestTTS(const char* prompt, 
     unsigned preSilenceMs, unsigned postSilenceMs) {
+    // The parrot waits a bit before it says anything, so that a radio that it is 
+    // transmitting to has had time to key up
+    if ((_mode == Mode::PARROT || _mode == Mode::LISTEN) && _bridge)
+        preSilenceMs = std::max(preSilenceMs, _bridge->_parrotSpeakDelayMs);
     _requestTTS(Message::Type::TTS_REQ, prompt, preSilenceMs, postSilenceMs);
 }
 

@@ -22,6 +22,7 @@
 
 #include "PCM16Frame.h"
 #include "SubAudibleDetector.h"
+#include "ParrotSummary.h"
 #include "Line.h"
 #include "IAX2Util.h"
 #include "Message.h"
@@ -71,7 +72,15 @@ public:
         bool detectSubAudible = true);
 
     /**
-     * @returns A statement of the audio analysis, suitable for TTS.
+     * @param node The caller's node number, if known (for {node} in a summary).
+     * @returns What there is to say about an analysis, for ParrotSummary.
+     */
+    static ParrotSummary::Values summaryValues(const AudioStats& stats, 
+        const std::vector<int>& levelThresholds, const std::string& node = "");
+
+    /**
+     * @returns A statement of the audio analysis, suitable for TTS, in the 
+     * built-in wording (BridgeCall uses a ParrotSummary that can be customized).
      */
     static std::string summarizeAnalysis(const AudioStats& stats, 
         std::vector<int>& levelThresholds);

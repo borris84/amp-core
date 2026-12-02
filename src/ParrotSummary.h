@@ -1,0 +1,158 @@
+/**
+ * Copyright (C) 2026, Ampersand project contributors
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+#pragma once
+
+#include <ctime>
+#include <map>
+#include <random>
+#include <string>
+#include <vector>
+
+namespace kc1fsz {
+    namespace amp {
+
+/**
+ * Builds what the parrot says about a recording, from a template that can be
+ * changed. The result is a list of pieces to play in order: things to say, 
+ * the caller's own recording, and pauses.
+ *
+ * The template and the phrases come from a JSON file (all of it is optional, 
+ * what isn't there is the built-in wording):
+ *
+ *   {
+ *     "gapMs": 500,
+ *     "summary": "{measurements} {level} {tone} {audio}",
+ *     "blocks": {
+ *       "level.high": [ "Your audio level is a little high.", "Yeah, that's definitely high." ],
+ *       "level.veryHigh": [ "Oof! That's way too loud." ],
+ *       "hello": "Okay, let's see."
+ *     }
+ *   }
+ *
+ * "summary" is the template for everything that is said. A block is a name for a 
+ * phrase, or a list of phrases to pick one from at random (never the same one 
+ * twice in a row). Text in a template has {names} in it that are replaced:
+ *
+ *   {audio}            The caller's recording is played here. (If the template doesn't
+ *                      have it, it is played at the end.)
+ *   {pause} {pause:ms} A pause (gapMs, or the given time).
+ *   {level}            One of the phrases for how loud it was: the blocks level.veryHigh,
+ *                      level.high, level.good, level.low, level.veryLow.
+ *   {any block name}   That block (the built-in ones are summary, measurements, 
+ *                      peak, average, level.*, tone, pl, dcs).
+ *   {a value}          peak_db ("minus 12db", "less than minus 40db"), average_db, 
+ *                      level_name ("very high"...), pl_hz ("100 point 0"), pl_db, 
+ *                      dcs_code ("0 2 3"), dcs_inverted (", inverted" or nothing), 
+ *                      dcs_db, node (the caller's node number, a digit at a time).
+ *   {{ and }}          A { or } in the text.
+ *
+ * A phrase that uses a value that there isn't (ex: pl_hz when there was no PL tone) 
+ * says nothing, so a block can be left out when it doesn't apply. A block that is 
+ * not mentioned in the template is not said, so "playback": "Here it is." only 
+ * speaks if the template has {playback}.
+ *
+ * Between speech and the recording there is a pause of gapMs unless the template 
+ * has its own {pause}.
+ */
+class ParrotSummary {
+public:
+
+    /** What there is to say about a recording. */
+    struct Values {
+        float peakDb = -96;
+        float averageDb = -96;
+        // 0 very high, 1 high, 2 good, 3 low, 4 very low, -1 if the levels aren't 
+        // being judged
+        int levelCategory = -1;
+        bool havePl = false;
+        float plHz = 0, plDb = 0;
+        bool haveDcs = false;
+        unsigned dcsCode = 0;
+        bool dcsInverted = false;
+        float dcsDb = 0;
+        // Empty if not known
+        std::string node;
+    };
+
+    struct Piece {
+        enum Kind { TEXT, AUDIO, PAUSE };
+        Kind kind = TEXT;
+        std::string text;
+        unsigned ms = 0;
+    };
+
+    // The longest piece of text that goes into one TTS request
+    static constexpr unsigned MAX_TEXT_LEN = 230;
+
+    ParrotSummary();
+
+    /**
+     * Applies a configuration document on top of the built-in one. If anything 
+     * is wrong then nothing changes and err says what.
+     */
+    bool load(const std::string& json, std::string& err);
+
+    /** The same from a file, which is remembered so that it can be reloaded. */
+    bool loadFile(const std::string& path, std::string& err);
+
+    /**
+     * Loads the file again if it has changed since it was loaded.
+     * @returns True if it was loaded. err is set if that didn't work (in that 
+     * case what was loaded before is still in use).
+     */
+    bool reloadIfChanged(std::string& err);
+
+    void setSeed(unsigned seed) { _rng.seed(seed); }
+
+    /** The pieces to play for a recording. */
+    std::vector<Piece> build(const Values& values);
+
+    /** All of the text, as one string (for the log and tests). */
+    static std::string text(const std::vector<Piece>& pieces);
+
+    /** Turns the peak dBFS into the category (see Values). */
+    static int levelCategory(int peakDb, const std::vector<int>& thresholds);
+
+    /** "minus 12db", "less than minus 40db" or "0db". */
+    static std::string spokenDb(float db);
+
+private:
+
+    using Blocks = std::map<std::string, std::vector<std::string>>;
+    struct Item { Piece::Kind kind; std::string text; unsigned ms; };
+
+    static Blocks _defaults();
+    static bool _check(const Blocks& blocks, std::string& err);
+    static bool _parseDoc(const std::string& json, Blocks& blocks, unsigned& gapMs, 
+        std::string& err);
+
+    bool _variable(const std::string& name, const Values& v, std::string& out) const;
+    void _renderBlock(const std::string& name, const Values& v, std::vector<Item>& out, 
+        unsigned depth);
+    void _renderText(const std::string& tmpl, const Values& v, std::vector<Item>& out, 
+        unsigned depth, bool& failed);
+
+    Blocks _blocks;
+    unsigned _gapMs = 500;
+    std::map<std::string, size_t> _last;
+    std::mt19937 _rng;
+    std::string _path;
+    time_t _loadedMtime = 0;
+};
+
+    }
+}

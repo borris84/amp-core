@@ -3,7 +3,7 @@
 #
 #   run.sh [--build-only] [suite ...]
 #
-# Suites: unit codecs auth app-greeting listen opus-fec stream stats control tones server  (default: all)
+# Suites: unit codecs auth app-greeting listen opus-fec stream stats control tones summary server  (default: all)
 #
 # Environment:
 #   PARROT_DIR  asl-parrot checkout    (default: two levels above amp-core's parent)
@@ -26,7 +26,7 @@ BUILD_ONLY=0
 if [ "${1:-}" = "--build-only" ]; then BUILD_ONLY=1; shift; fi
 SUITES=("$@")
 if [ ${#SUITES[@]} -eq 0 ]; then
-    SUITES=(unit codecs auth app-greeting listen opus-fec stream stats control tones)
+    SUITES=(unit codecs auth app-greeting listen opus-fec stream stats control tones summary)
     [ -n "$SERVER_DIR" ] && SUITES+=(server)
 fi
 

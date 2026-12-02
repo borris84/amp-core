@@ -41,6 +41,12 @@
  *   STREAM_CALLERS_WAIT_GREETING=1  Wait for the parrot to finish its greeting (audio 
  *                               followed by 5 s of quiet) before talking. Talking
  *                               starts 2 s after that instead of 2 s after all are up.
+ *   STREAM_CALLERS_RX_TIMELINE=1  After the first call's talking is over (needs
+ *                               STREAM_CALLERS_TALK_SEC), print what the node sends back as 
+ *                               a line "TIMELINE: <kind>:<ms> ...": _ quiet, S speech
+ *                               (anything that isn't the 500 Hz tone), T the caller's own 
+ *                               tone being played back (call 1 must talk at 500 Hz), G a
+ *                               gap with nothing sent (not keyed).
  *   STREAM_CALLERS_USER/_SECRET  Call as this user with this password (default: the
  *                               public user "radio").
  *   STREAM_CALLERS_SILENT=1     The calls never talk.
@@ -68,6 +74,7 @@
 #include "IAX2Util.h"
 #include "Transcoder_SLIN_48K.h"
 #include "SubAudibleDetector.h"
+#include "Transcoder_SLIN_16K.h"
 
 using namespace std;
 using namespace kc1fsz;
@@ -89,6 +96,7 @@ public:
             _talkMs = (uint64_t)(atof(getenv("STREAM_CALLERS_TALK_SEC")) * 1000);
         _silent = getenv("STREAM_CALLERS_SILENT") != nullptr;
         _waitGreeting = getenv("STREAM_CALLERS_WAIT_GREETING") != nullptr;
+        _timeline = getenv("STREAM_CALLERS_RX_TIMELINE") != nullptr;
         if (getenv("STREAM_CALLERS_PL"))
             _plHz = atof(getenv("STREAM_CALLERS_PL"));
         if (getenv("STREAM_CALLERS_DCS")) {
@@ -122,6 +130,9 @@ public:
         else if (msg.getType() == Message::Type::AUDIO) {
             // What the node sends us (the parrot's greeting, for one)
             _lastRxMs = _clock.timeMs();
+            if (_timeline && side == 0 && _talkStartMs != 0 && _lastRxMs > _talkStartMs + _talkMs &&
+                msg.size() == 640)
+                _classifyRx(msg);
         }
         else if (msg.isSignal(Message::SignalType::CALL_END)) {
             if (s.up && !s.ended) {
@@ -195,6 +206,15 @@ public:
         return false;
     }
     void setHoldMs(unsigned ms) { _holdMs = ms; }
+
+    void printTimeline() const {
+        if (!_timeline)
+            return;
+        cout << "TIMELINE:";
+        for (const auto& run : _runs)
+            cout << " " << run.first << ":" << run.second;
+        cout << endl;
+    }
     unsigned size() const { return _n; }
 
 private:
@@ -207,6 +227,38 @@ private:
         uint64_t sampleIx = 0;
         double dcsLp = 0;
     };
+
+    // Quiet, speech or the 500 Hz tone? Kept as runs of the same thing; a gap in the 
+    // arrival of audio is a G.
+    void _classifyRx(const Message& msg) {
+        int16_t pcm[320];
+        Transcoder_SLIN_16K dec;
+        dec.decode(msg.body(), msg.size(), pcm, 320);
+        double sq = 0, re = 0, im = 0;
+        for (unsigned i = 0; i < 320; i++) {
+            const double x = pcm[i] / 32768.0;
+            sq += x * x;
+            re += x * cos(2 * M_PI * 500.0 * i / 16000.0);
+            im += x * sin(2 * M_PI * 500.0 * i / 16000.0);
+        }
+        const double meanSq = sq / 320;
+        const double tonePower = 2.0 * (re * re + im * im) / (320.0 * 320.0);
+        char kind = '_';
+        if (meanSq > 1e-6) // about -60 dBFS
+            kind = (tonePower > 0.6 * meanSq) ? 'T' : 'S';
+        const uint64_t now = _clock.timeMs();
+        if (_lastClassifiedMs != 0 && now > _lastClassifiedMs + 100) {
+            _runs.push_back(make_pair('G', (unsigned)(now - _lastClassifiedMs - 20)));
+            _runKind = 0;
+        }
+        _lastClassifiedMs = now;
+        if (kind == _runKind && !_runs.empty())
+            _runs.back().second += 20;
+        else {
+            _runs.push_back(make_pair(kind, 20u));
+            _runKind = kind;
+        }
+    }
 
     void _talk(unsigned side, uint32_t tickMs) {
         Side& s = _s[side];
@@ -250,6 +302,10 @@ private:
     uint64_t _lastStartMs = 0, _allUpMs = 0;
     unsigned _holdMs = 10000;
     uint64_t _talkMs = 0;
+    bool _timeline = false;
+    vector<pair<char, unsigned>> _runs;
+    char _runKind = 0;
+    uint64_t _lastClassifiedMs = 0;
     bool _waitGreeting = false;
     uint64_t _lastRxMs = 0, _talkStartMs = 0;
     double _plHz = 0;
@@ -336,6 +392,7 @@ int main(int argc, const char** argv) {
         cout << "FAIL: a call ended early" << endl;
         return 1;
     }
+    tester.printTimeline();
     cout << "callers done" << endl;
     return 0;
 }

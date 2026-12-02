@@ -104,6 +104,24 @@ void Bridge::setParrotListen(bool enabled, const char* prompt, float duckDb) {
     _parrotListenDuckGain = std::pow(10.0f, -duckDb / 20.0f);
 }
 
+void Bridge::setParrotSummaryFile(const char* fileName) {
+    if (fileName == nullptr || fileName[0] == 0)
+        return;
+    std::string err;
+    if (_parrotSummary.loadFile(fileName, err))
+        _log.info("Parrot summary loaded from %s", fileName);
+    else
+        _log.error("Parrot summary %s: %s", fileName, err.c_str());
+}
+
+void Bridge::_reloadParrotSummary() {
+    std::string err;
+    if (_parrotSummary.reloadIfChanged(err))
+        _log.info("Parrot summary loaded again");
+    else if (!err.empty())
+        _log.error("Parrot summary not changed: %s", err.c_str());
+}
+
 void Bridge::setParrotLevelThresholds(std::vector<int>& thresholds) {
     _parrotLevelThresholds = thresholds;
 }
