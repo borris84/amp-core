@@ -21,6 +21,7 @@
 #include <vector>
 
 #include "PCM16Frame.h"
+#include "SubAudibleDetector.h"
 #include "Line.h"
 #include "IAX2Util.h"
 #include "Message.h"
@@ -56,12 +57,18 @@ public:
         bool good = false;
         float peakPower = 0;
         float avgPower = 0;
+        // A PL tone (CTCSS) or DCS code under the audio, if there is one. These
+        // add to the peak and average above.
+        SubAudibleDetector::CtcssResult ctcss;
+        SubAudibleDetector::DcsResult dcs;
     };
 
     /**
      * Performs analysis of an audio recording
+     * @param detectSubAudible Look for a PL tone or DCS code too.
      */
-    static AudioStats analyzeRecording(const std::vector<PCM16Frame>& audio48k);
+    static AudioStats analyzeRecording(const std::vector<PCM16Frame>& audio48k, 
+        bool detectSubAudible = true);
 
     /**
      * @returns A statement of the audio analysis, suitable for TTS.

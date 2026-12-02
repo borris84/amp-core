@@ -43,6 +43,7 @@ On an Apple Silicon Mac Docker runs arm64 Linux natively. Set `E2E_PLATFORM`
 | `stats` | What is reported to the ASL stats server (a stand-in server records it): every field app_rpt sends, key-ups and TX time counted per caller (two callers talking at once for 10 s = 20 s), kerchunks, time outs from the session limit, DTMF commands, keyed/keytime reports at key and unkey, and the node list, for the parrot and the hub. |
 | `control` | The local command socket (`rpt show variables`, `rpt stats`) against a running parrot and hub: the variables while callers talk and after, the connection list, wrong node / unknown command, socket permissions, `OFF`, a bad path, and the socket going away when the program stops. |
 | `server` | amp-server (needs the `amp-server` checkout, see `SERVER_DIR`): a private caller is let in, `rpt show variables` / `rpt stats` while callers talk, and the stats it reports (counts, TX time, keyed/keytime reports, node list). |
+| `tones` | The parrot finding a PL tone or DCS code in a recording (a caller sends audio with the tone under it after the greeting): what it logs and what it says, no report when there is none, DCS 023 and its inverted form (read as 047), and `AMP_PARROT_TONE_DETECT=OFF`. The `unit` suite also tests the detectors on all 50 tones and 83 codes, voice, noise and hum. |
 | `opus-fec` | Opus with lost frames through a hub with and without FEC (`-DAMP_DISABLE_OPUS_FEC`). |
 
 ## Known results

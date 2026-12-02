@@ -297,10 +297,44 @@ string LineParrot::summarizeAnalysis(const AudioStats& stats,
         prompt += ". ";
     }
 
+    // Tell the caller about a PL tone or a DCS code that is under their audio. 
+    // The tone is in the levels above, so it's no use as a measure of the audio.
+    if (stats.ctcss.found) {
+        const int hz10 = (int)std::lround(stats.ctcss.toneHz * 10.0f);
+        const int levelInt = (int)std::round(stats.ctcss.levelDb);
+        snprintf(sp, 64, "PL tone detected, %d point %d hertz", hz10 / 10, hz10 % 10);
+        prompt += sp;
+        if (levelInt < 0)
+            snprintf(sp, 64, ", at minus %ddb. ", abs(levelInt));
+        else 
+            snprintf(sp, 64, ", at 0db. ");
+        prompt += sp;
+    }
+    if (stats.dcs.found) {
+        prompt += "DCS code detected, ";
+        // One digit at a time
+        char code[8];
+        snprintf(code, sizeof(code), "%03o", stats.dcs.code);
+        for (unsigned i = 0; i < 3; i++) {
+            if (i > 0)
+                prompt += " ";
+            prompt += code[i];
+        }
+        if (stats.dcs.inverted)
+            prompt += ", inverted";
+        const int levelInt = (int)std::round(stats.dcs.levelDb);
+        if (levelInt < 0)
+            snprintf(sp, 64, ", at minus %ddb. ", abs(levelInt));
+        else 
+            snprintf(sp, 64, ", at 0db. ");
+        prompt += sp;
+    }
+
     return prompt;
 }
 
-LineParrot::AudioStats LineParrot::analyzeRecording(const std::vector<PCM16Frame>& audio) {
+LineParrot::AudioStats LineParrot::analyzeRecording(const std::vector<PCM16Frame>& audio, 
+    bool detectSubAudible) {
 
     AudioStats result;
 
@@ -366,6 +400,13 @@ LineParrot::AudioStats LineParrot::analyzeRecording(const std::vector<PCM16Frame
         result.avgPower = -96.0;
     } else {
         result.avgPower = 10.0 * log10(peakAvgSquare / (32767.0f * 32767.0f));
+    }
+
+    // A PL tone or DCS code is usually the loudest thing in the recording and 
+    // throws the levels off, so we say if there is one. The same stretch is used.
+    if (detectSubAudible) {
+        const vector<float> x1k = SubAudibleDetector::decimate(audio, startI, endI);
+        SubAudibleDetector::detect(x1k, result.ctcss, result.dcs);
     }
 
     result.good = true;

@@ -60,12 +60,13 @@ cc_test() {  # name sources...
     echo "$name build rc=$rc"
     [ $rc -ne 0 ] && { grep -E "error" $W/$name-build.log | head; exit 1; }
 }
-cc_test stream-callers-test $C/tests/stream-callers-test.cpp $IAX $TRANS $TOOLS itu-g711-codec/src/codec.cpp $CMSIS
+cc_test stream-callers-test $C/tests/stream-callers-test.cpp $C/SubAudibleDetector.cpp $IAX $TRANS $TOOLS itu-g711-codec/src/codec.cpp $CMSIS
 cc_test stream-test $C/tests/stream-test.cpp $C/StreamMixer.cpp $C/StreamConfig.cpp $C/Mp3Encoder.cpp \
     $C/Resampler.cpp $CMSIS -lmp3lame
 cc_test stats-counters-test $C/tests/stats-counters-test.cpp $C/StatsTask.cpp $TOOLS
 cc_test node-commands-test $C/tests/node-commands-test.cpp $C/NodeCommands.cpp $C/ControlServer.cpp $C/NodeControl.cpp $TOOLS
 c++ -std=c++23 -O2 -Wall -Wpedantic -o $W/bin/amp-rx $C/tools/amp-rx.cpp || { echo "amp-rx build failed"; exit 1; }
+cc_test tone-detect-test $C/tests/tone-detect-test.cpp $C/SubAudibleDetector.cpp
 cc_test call-test $C/tests/call-test.cpp $IAX $TRANS $TOOLS itu-g711-codec/src/codec.cpp $CMSIS
 cc_test parrot-listen-test $C/tests/parrot-listen-test.cpp $IAX $TRANS $TOOLS itu-g711-codec/src/codec.cpp $CMSIS
 cc_test codec-assignment-test $C/tests/codec-assignment-test.cpp $C/IAX2Util.cpp \

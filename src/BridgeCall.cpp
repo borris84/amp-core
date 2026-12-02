@@ -1025,7 +1025,14 @@ void BridgeCall::_parrotAudioRateTick(uint32_t tickMs) {
             }
 
             // Analyze the recording for relevant stats
-            LineParrot::AudioStats stats = LineParrot::analyzeRecording(captureCopy);
+            LineParrot::AudioStats stats = LineParrot::analyzeRecording(captureCopy, 
+                _bridge->_parrotToneDetect);
+            if (stats.ctcss.found)
+                _log->info("PL tone %.1f Hz (measured %.1f) at %.0f dBFS", stats.ctcss.toneHz, 
+                    stats.ctcss.measuredHz, stats.ctcss.levelDb);
+            if (stats.dcs.found)
+                _log->info("DCS code %03o%s at %.0f dBFS", stats.dcs.code, 
+                    stats.dcs.inverted ? " inverted" : "", stats.dcs.levelDb);
 
             // Re-queue the captured frames
             for (auto it = captureCopy.begin(); it != captureCopy.end(); it++)

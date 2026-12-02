@@ -34,6 +34,13 @@
  *                               all are up.
  *   STREAM_CALLERS_PORT_BASE=n  First local UDP port (default 4620). Use a different one for
  *                               each run against the same node while earlier calls are still up.
+ *   STREAM_CALLERS_PL=hz        Every call also sends this CTCSS (PL) tone under its audio.
+ *   STREAM_CALLERS_DCS=code     Every call also sends this DCS code (octal digits, add "i"
+ *                               to invert, ex: 023 or 023i) under its audio.
+ *   STREAM_CALLERS_SUB_DB=db    Level of the PL tone / DCS signal (default -25).
+ *   STREAM_CALLERS_WAIT_GREETING=1  Wait for the parrot to finish its greeting (audio 
+ *                               followed by 5 s of quiet) before talking. Talking
+ *                               starts 2 s after that instead of 2 s after all are up.
  *   STREAM_CALLERS_USER/_SECRET  Call as this user with this password (default: the
  *                               public user "radio").
  *   STREAM_CALLERS_SILENT=1     The calls never talk.
@@ -60,6 +67,7 @@
 #include "BridgeOut.h"
 #include "IAX2Util.h"
 #include "Transcoder_SLIN_48K.h"
+#include "SubAudibleDetector.h"
 
 using namespace std;
 using namespace kc1fsz;
@@ -80,6 +88,16 @@ public:
         if (getenv("STREAM_CALLERS_TALK_SEC"))
             _talkMs = (uint64_t)(atof(getenv("STREAM_CALLERS_TALK_SEC")) * 1000);
         _silent = getenv("STREAM_CALLERS_SILENT") != nullptr;
+        _waitGreeting = getenv("STREAM_CALLERS_WAIT_GREETING") != nullptr;
+        if (getenv("STREAM_CALLERS_PL"))
+            _plHz = atof(getenv("STREAM_CALLERS_PL"));
+        if (getenv("STREAM_CALLERS_DCS")) {
+            string d = getenv("STREAM_CALLERS_DCS");
+            _dcsInvert = !d.empty() && d.back() == 'i';
+            _dcsCode = (unsigned)strtoul(d.c_str(), nullptr, 8);
+        }
+        if (getenv("STREAM_CALLERS_SUB_DB"))
+            _subDb = atof(getenv("STREAM_CALLERS_SUB_DB"));
         if (getenv("STREAM_CALLERS_DTMF"))
             _dtmf = getenv("STREAM_CALLERS_DTMF");
     }
@@ -100,6 +118,10 @@ public:
             s.out.setCodec(p.codec);
             s.out.setSink([&s](const Message& m) { s.line->consume(m); });
             _log.info("Call %u up (%.0f Hz)", side + 1, _hz[side]);
+        }
+        else if (msg.getType() == Message::Type::AUDIO) {
+            // What the node sends us (the parrot's greeting, for one)
+            _lastRxMs = _clock.timeMs();
         }
         else if (msg.isSignal(Message::SignalType::CALL_END)) {
             if (s.up && !s.ended) {
@@ -141,7 +163,18 @@ public:
         // In the timed mode everyone talks together in the window
         if (_talkMs != 0) {
             const uint64_t now = _clock.timeMs();
-            if (_allUpMs == 0 || now < _allUpMs + 2000 || now >= _allUpMs + 2000 + _talkMs)
+            if (_allUpMs == 0)
+                return;
+            if (_waitGreeting && _talkStartMs == 0) {
+                // The greeting is over when the audio has stopped for 5 s (the parrot pauses
+                // 3.5 s between the parts of it) (or 
+                // we've waited 30 s)
+                if ((_lastRxMs != 0 && now > _lastRxMs + 5000) || now > _allUpMs + 30000)
+                    _talkStartMs = now + 500;
+                return;
+            }
+            const uint64_t start = _waitGreeting ? _talkStartMs : _allUpMs + 2000;
+            if (now < start || now >= start + _talkMs)
                 return;
         }
         for (unsigned side = 0; side < _n; side++)
@@ -172,6 +205,7 @@ private:
         unsigned callId = 0;
         BridgeOut out;
         uint64_t sampleIx = 0;
+        double dcsLp = 0;
     };
 
     void _talk(unsigned side, uint32_t tickMs) {
@@ -179,8 +213,23 @@ private:
         if (!s.up || s.ended)
             return;
         int16_t pcm[BLOCK_SIZE_48K];
-        for (unsigned i = 0; i < BLOCK_SIZE_48K; i++, s.sampleIx++)
-            pcm[i] = (int16_t)(_amp * 32767.0 * sin(2.0 * M_PI * _hz[side] * s.sampleIx / 48000.0));
+        const double subAmp = pow(10.0, _subDb / 20.0);
+        // The DCS data: 134.4 bit/s through a low-pass, like a transmitter makes it
+        const uint32_t dcsWord = _dcsCode ? amp::SubAudibleDetector::dcsWord(_dcsCode) : 0;
+        for (unsigned i = 0; i < BLOCK_SIZE_48K; i++, s.sampleIx++) {
+            double v = _amp * sin(2.0 * M_PI * _hz[side] * s.sampleIx / 48000.0);
+            if (_plHz > 0)
+                v += subAmp * sin(2.0 * M_PI * _plHz * s.sampleIx / 48000.0);
+            if (_dcsCode) {
+                const unsigned bit = (unsigned)(s.sampleIx * 134.4 / 48000.0) % 23;
+                double level = ((dcsWord >> bit) & 1) ? 1.0 : -1.0;
+                if (_dcsInvert)
+                    level = -level;
+                s.dcsLp += 0.0322 * (level - s.dcsLp);
+                v += subAmp * s.dcsLp;
+            }
+            pcm[i] = (int16_t)(max(-1.0, min(1.0, v)) * 32767.0);
+        }
         uint8_t slin[BLOCK_SIZE_48K * 2];
         Transcoder_SLIN_48K t;
         t.encode(pcm, BLOCK_SIZE_48K, slin, sizeof(slin));
@@ -201,6 +250,12 @@ private:
     uint64_t _lastStartMs = 0, _allUpMs = 0;
     unsigned _holdMs = 10000;
     uint64_t _talkMs = 0;
+    bool _waitGreeting = false;
+    uint64_t _lastRxMs = 0, _talkStartMs = 0;
+    double _plHz = 0;
+    unsigned _dcsCode = 0;
+    bool _dcsInvert = false;
+    double _subDb = -25;
     bool _silent = false;
     string _dtmf;
     unsigned _dtmfIx = 0;

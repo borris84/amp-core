@@ -259,7 +259,9 @@ struct PayloadCallFailed {
 };
 
 struct PayloadTTS {
-    char req[128];
+    // The text to speak (or the file to play). The summary of a recording is the 
+    // longest thing that goes in here.
+    char req[256];
     unsigned preSilenceMs = 0;
     unsigned postSilenceMs = 0;
 };

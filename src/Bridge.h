@@ -124,6 +124,12 @@ public:
     void setParrotLevelThresholds(std::vector<int>& thresholds);
 
     /**
+     * Whether the parrot says when it finds a PL tone (CTCSS) or a DCS code in 
+     * a recording (on by default).
+     */
+    void setParrotToneDetect(bool enabled) { _parrotToneDetect = enabled; }
+
+    /**
      * Gives the tap a copy of the audio of every call, every tick (see 
      * BridgeTap). Parrot sessions contribute what the parrot sends the caller 
      * plus the caller's live audio, other calls contribute what they say.
@@ -198,6 +204,7 @@ private:
     unsigned _appGreetingDelayMs = 3000;
 
     unsigned _parrotSessionLimitMs = 120 * 1000;
+    bool _parrotToneDetect = true;
     bool _parrotListenEnabled = false;
     std::string _parrotListenPrompt;
     // Gain applied to the parrot audio while a listener is talking
