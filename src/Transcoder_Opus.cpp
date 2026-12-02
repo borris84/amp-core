@@ -120,6 +120,22 @@ bool Transcoder_Opus::conceal(int16_t* destPCM, unsigned destLen) {
     return true;
 }
 
+bool Transcoder_Opus::decodeLost(const uint8_t* next, unsigned nextLen,
+    int16_t* destPCM, unsigned destLen) {
+    if (next == nullptr || nextLen == 0)
+        return conceal(destPCM, destLen);
+    if (destLen != BLOCK_SIZE || !_makeDecoder()) {
+        silence(destPCM, destLen);
+        return false;
+    }
+    int n = opus_decode(_dec, next, (opus_int32)nextLen, destPCM, (int)destLen, 1);
+    if (n != (int)destLen) {
+        silence(destPCM, destLen);
+        return false;
+    }
+    return true;
+}
+
 unsigned Transcoder_Opus::encodeFrame(const int16_t* sourcePCM, unsigned sourceLen,
     uint8_t* dest, unsigned destCapacity) {
     if (sourceLen != BLOCK_SIZE || destCapacity == 0 || !_makeEncoder())

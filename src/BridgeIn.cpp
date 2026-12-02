@@ -108,7 +108,24 @@ void BridgeIn::audioRateTick(uint32_t tickMs) {
                 _log->info("Interpolate request");
                 // #### TODO: NOTE: The source/destination aren't filled in. Does this matter?
                 MessageEmpty msg(Message::Type::AUDIO_INTERPOLATE, 0, origMs, localMs);
+                // If the very next frame is already here then a CODEC that 
+                // can (Opus) will recover the lost frame from it. Like the 
+                // jitter buffer itself, a frame belongs to the 20ms slot
+                // that its timestamp falls in (not necessarily the start).
+                // (AMP_DISABLE_OPUS_FEC is a test switch: the end-to-end tests 
+                // build a hub without FEC to measure what it adds.)
+#ifndef AMP_DISABLE_OPUS_FEC
+                const MessageCarrier* next = _jitBuf.peekFirst();
+#else
+                const MessageCarrier* next = nullptr;
+#endif
+                if (next) {
+                    const uint32_t d = next->getOrigMs() - origMs;
+                    if (d >= BLOCK_PERIOD_MS && d < 2 * BLOCK_PERIOD_MS)
+                        _fecNext = next;
+                }
                 _handleJitBufOut(msg);
+                _fecNext = nullptr;
             }
         }
     );
@@ -197,6 +214,10 @@ void BridgeIn::_handleJitBufOut(const Message& frame) {
             bool ok;
             if (frame.getType() == Message::Type::AUDIO)
                 ok = _transcoder0g.decode(frame.body(), frame.size(), 
+                    pcm2, BLOCK_SIZE_48K);
+            else if (_fecNext != nullptr)
+                // Recover the lost frame from the one after it
+                ok = _transcoder0g.decodeLost(_fecNext->body(), _fecNext->size(), 
                     pcm2, BLOCK_SIZE_48K);
             else 
                 ok = _transcoder0g.conceal(pcm2, BLOCK_SIZE_48K);

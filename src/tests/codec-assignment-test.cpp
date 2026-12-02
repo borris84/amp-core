@@ -2,6 +2,7 @@
 #include <cassert>
 #include <cstring>
 #include <cmath>
+#include <vector>
 
 #include "IAX2Util.h"
 #include "IAX2FrameFull.h"
@@ -496,6 +497,104 @@ static void opusRoundTrip(Transcoder_Opus& tc, double hz, double* snrDb,
     *levelDb = 10.0 * log10((sigOut + 1) / (sigIn + 1));
 }
 
+// A voice-like signal at 48K: harmonics of a gliding pitch with formant-ish 
+// rolloff and syllable-rate amplitude modulation. (Opus only puts FEC data 
+// in speech-like packets; a steady tone doesn't get any.)
+static vector<int16_t> makeVoice(double f0, unsigned samples) {
+    vector<int16_t> x(samples);
+    double ph = 0;
+    for (unsigned i = 0; i < samples; i++) {
+        double t = (double)i / 48000.0;
+        double f = f0 * (1 + 0.03 * sin(2 * M_PI * 5 * t) + 0.05 * sin(2 * M_PI * 0.7 * t));
+        ph += 2 * M_PI * f / 48000.0;
+        double v = 0;
+        for (int h = 1; h * f < 7000; h++) {
+            double fc = h * f;
+            double env = 1.0 / h * (1 + 2.0 * exp(-pow((fc - 700) / 300, 2)) + 
+                1.5 * exp(-pow((fc - 1800) / 400, 2)));
+            v += env * sin(h * ph);
+        }
+        x[i] = (int16_t)(v * (0.5 + 0.5 * sin(2 * M_PI * 3 * t)) * 0.12 * 32767.0);
+    }
+    return x;
+}
+
+// Opus FEC: a lost frame recovered from the next packet is closer to the 
+// original than the decoder's own concealment.
+static void testOpusFec() {
+    const unsigned n = Transcoder_Opus::BLOCK_SIZE;
+    const unsigned frames = 80;
+    const unsigned lostEvery = 10;
+    double snrFec = 0, snrPlc = 0;
+    for (double f0 : { 110.0, 180.0, 250.0 }) {
+        const vector<int16_t> in = makeVoice(f0, frames * n);
+        // Each transcoder decodes the same packets; they differ in how a loss 
+        // is handled.
+        Transcoder_Opus enc, decFec, decPlc;
+        vector<vector<uint8_t>> pk(frames);
+        for (unsigned f = 0; f < frames; f++) {
+            pk[f].resize(MAX_VOICE_FRAME_SIZE);
+            pk[f].resize(enc.encodeFrame(in.data() + f * n, n, pk[f].data(), pk[f].size()));
+            assert(pk[f].size() > 0);
+        }
+        vector<int16_t> outFec(frames * n), outPlc(frames * n);
+        for (unsigned f = 0; f < frames; f++) {
+            if (f >= 20 && f % lostEvery == 0) {
+                assert(decFec.decodeLost(pk[f + 1].data(), pk[f + 1].size(), 
+                    outFec.data() + f * n, n));
+                assert(decPlc.conceal(outPlc.data() + f * n, n));
+            } else {
+                assert(decFec.decode(pk[f].data(), pk[f].size(), outFec.data() + f * n, n));
+                assert(decPlc.decode(pk[f].data(), pk[f].size(), outPlc.data() + f * n, n));
+            }
+        }
+        // SNR over the lost frames, at the delay that lines them up best 
+        auto snr = [&](const vector<int16_t>& out) {
+            double best = -1000;
+            for (unsigned d = 0; d < 400; d++) {
+                double sig = 0, err = 0;
+                for (unsigned f = 20; f < frames - 1; f++) {
+                    if (f % lostEvery != 0)
+                        continue;
+                    for (unsigned i = f * n; i < (f + 1) * n; i++) {
+                        const double r = in[i - d], v = out[i];
+                        sig += r * r;
+                        err += (v - r) * (v - r);
+                    }
+                }
+                best = std::max(best, 10.0 * log10((sig + 1) / (err + 1)));
+            }
+            return best;
+        };
+        const double a = snr(outFec), b = snr(outPlc);
+        cout << "Opus voice " << f0 << " Hz lost frame: FEC " << a << " dB, concealment " 
+            << b << " dB" << endl;
+        // Recovery should be clearly better than concealment
+        assert(a > b + 1.0);
+        snrFec += a;
+        snrPlc += b;
+    }
+    cout << "Opus FEC averages " << snrFec / 3 << " dB, concealment " << snrPlc / 3 << " dB" << endl;
+    assert(snrFec / 3 > snrPlc / 3 + 2.0);
+
+    // Without a next packet it is the same as concealment
+    {
+        Transcoder_Opus a, b;
+        const vector<int16_t> in = makeVoice(180, 10 * n);
+        uint8_t code[MAX_VOICE_FRAME_SIZE];
+        int16_t o1[n], o2[n];
+        for (unsigned f = 0; f < 5; f++) {
+            unsigned len = a.encodeFrame(in.data() + f * n, n, code, sizeof(code));
+            assert(a.decode(code, len, o1, n) && b.decode(code, len, o2, n));
+        }
+        assert(a.decodeLost(nullptr, 0, o1, n));
+        assert(b.conceal(o2, n));
+        assert(memcmp(o1, o2, sizeof(o1)) == 0);
+        // Bad size
+        assert(!a.decodeLost(code, 10, o1, n - 1));
+    }
+}
+
 static void testOpus() {
     const unsigned n = Transcoder_Opus::BLOCK_SIZE;
     assert(n == 960);
@@ -576,6 +675,7 @@ int main(int,const char**) {
     testAppAuth();
     testG722();
     testOpus();
+    testOpusFec();
     cout << "All codec tests passed" << endl;
     return 0;
 }

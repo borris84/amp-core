@@ -78,6 +78,15 @@ public:
     virtual bool inTalkspurt() const = 0;
 
     /**
+     * @returns The oldest frame that is waiting on the buffer (not yet played
+     * or discarded), or null if there isn't one. Used during an interpolation
+     * request, when this is the frame that follows the gap, to let a CODEC 
+     * recover the missing frame from it (ex: Opus in-band FEC). The pointer is
+     * valid until the next call to consume() or playOut().
+     */
+    virtual const T* peekFirst() const = 0;
+
+    /**
      * Called when a frame is received.
      * 
      * @return true if the message was consumed, false if it was ignored and can be 

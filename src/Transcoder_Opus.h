@@ -69,6 +69,19 @@ public:
     bool conceal(int16_t* dest, unsigned destLen);
 
     /**
+     * Recovers a lost packet from the packet that FOLLOWS it, using Opus's
+     * in-band forward error correction (the encoder puts a low bit-rate copy 
+     * of the previous frame in each packet). The next packet is not consumed:
+     * decode() it normally afterwards. If the next packet has no FEC data,
+     * libopus conceals the loss instead (same as conceal()).
+     *
+     * @param next The packet after the lost one. Null (or empty) is the same
+     *   as conceal().
+     */
+    bool decodeLost(const uint8_t* next, unsigned nextLen, 
+        int16_t* dest, unsigned destLen);
+
+    /**
      * Prefer encodeFrame(), since Opus packets vary in size. This returns
      * false if the packet doesn't exactly fill destLen.
      */

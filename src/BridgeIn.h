@@ -185,6 +185,9 @@ private:
     Transcoder_G722 _transcoder0f;
     // Opus has its own concealment, so it doesn't use the PLC
     Transcoder_Opus _transcoder0g;
+    // During an interpolation request: the frame that follows the gap, if 
+    // it has arrived (used by Opus to recover the lost frame with FEC).
+    const MessageCarrier* _fecNext = nullptr;
 
     // This is used to satisfy interpolation requests from
     // the Jitter Buffer.

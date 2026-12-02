@@ -340,6 +340,10 @@ public:
         return _inTalkspurt;
     }
 
+    virtual const T* peekFirst() const {
+        return _buffer.empty() ? nullptr : &_buffer.first();
+    }
+
 private:
 
     // This should be called on each voice frame arrival so that we have the 
