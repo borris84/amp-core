@@ -164,6 +164,9 @@ void ConfigPoller::_populateDefaults(json& j) {
     setDefault(j, "appAuth", "0");
     // Offer the optional G.722 CODEC
     setDefault(j, "codecG722", "0");
+    // Offer the optional Opus and 48K linear (Ampersand peers only) CODECs
+    setDefault(j, "codecOpus", "0");
+    setDefault(j, "codecSlin48", "0");
     if (!j.contains("kfdelay"))
         j["kfdelay"] = "2000";
     if (!j.contains("callsign"))
