@@ -20,6 +20,7 @@
 
 #include <functional>
 
+#include "amp/Ampersand.h"
 #include "Line.h"
 #include "IAX2Util.h"
 #include "Message.h"
@@ -35,7 +36,8 @@ class Clock;
 class LineVoter : public Line {
 public:
 
-    static const unsigned BLOCK_SIZE_8K = 160;
+    // NOTE: BLOCK_SIZE_8K (160) comes from amp/Ampersand.h. A member of the
+    // same name breaks when that header is included first.
     static const unsigned MAX_PEERS = 8;
 
     /**
