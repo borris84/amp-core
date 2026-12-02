@@ -104,6 +104,10 @@ static const char* DNS_IP_ADDR = "208.67.222.222";
 
 namespace kc1fsz {
 
+// A voice frame can be sent as a full frame, so the largest must fit
+static_assert(MAX_VOICE_FRAME_SIZE <= IAX2FrameFull::MAX_BODY_LEN, 
+    "Voice frames must fit in a full frame");
+
 static uint32_t alignToTick(uint32_t ts, uint32_t tick) {
     return (ts / tick) * tick;
 }
@@ -1785,13 +1789,14 @@ void LineIAX2::_processFullFrameInCall(const IAX2FrameFull& frame, Call& call,
 
         // Make a voice message from the network frame content and 
         // pass it to the consumers.
+        // The audio starts after the 12-byte full frame header
+        const unsigned payloadLen = frame.size() - 12;
         bool goodVoice = false;
-        const unsigned vfs = maxVoiceFrameSize(call.codec);
-        if (vfs > 0) {
-            if (frame.size() == 12 + vfs) {
+        if (maxVoiceFrameSize(call.codec) > 0) {
+            if (isValidVoiceFrameSize(call.codec, payloadLen)) {
                 goodVoice = true;
             } else {
-                _log.info("Voice frame size error");
+                _log.info("Voice frame size error %u", payloadLen);
             }
         } else {
             _log.error("Unsupported CODEC");
@@ -1801,9 +1806,10 @@ void LineIAX2::_processFullFrameInCall(const IAX2FrameFull& frame, Call& call,
             // #### TODO: NEED TO GET THE RIGHT TIMESTAMP!
             // #### TODO: NEED TO GET THE RIGHT TIMESTAMP!
             // #### TODO: NEED TO GET THE RIGHT TIMESTAMP!
-            // The audio starts after the 12-byte full frame header
+            // The actual length is used since some CODECs (ex: Opus) 
+            // are variable-size
             MessageWrapper voiceMsg(Message::Type::AUDIO, call.codec,
-                vfs, frame.buf() + 12, frame.getTimeStamp(), rxStampMs);
+                payloadLen, frame.buf() + 12, frame.getTimeStamp(), rxStampMs);
             voiceMsg.setSource(_busId, call.localCallId);
             voiceMsg.setDest(_destLineId, Message::UNKNOWN_CALL_ID);
             _bus.consume(voiceMsg);
@@ -2049,17 +2055,23 @@ void LineIAX2::_processMiniFrame(const uint8_t* buf, unsigned bufLen,
                 call.localElapsedMs(line->_clock));
 
             // Make a voice message from the network frame content and pass it
-            // to the consumers.
-            unsigned vfs = maxVoiceFrameSize(call.codec);
-            if (vfs > 0) {
-                if (bufLen <= 4 + vfs) {
+            // to the consumers. The audio starts after the 4-byte mini frame 
+            // header. The actual length is used since some CODECs (ex: Opus) 
+            // are variable-size.
+            //
+            // NOTE: The length must match exactly for a fixed-size CODEC. 
+            // (Short frames used to be accepted and padded with whatever was
+            // left in the receive buffer.)
+            const unsigned payloadLen = bufLen - 4;
+            if (maxVoiceFrameSize(call.codec) > 0) {
+                if (isValidVoiceFrameSize(call.codec, payloadLen)) {
                     MessageWrapper voiceMsg(Message::Type::AUDIO, call.codec,
-                        vfs, buf + 4, remoteTime, rxStampMs);
+                        payloadLen, buf + 4, remoteTime, rxStampMs);
                     voiceMsg.setSource(line->_busId, call.localCallId);
                     voiceMsg.setDest(line->_destLineId, Message::UNKNOWN_CALL_ID);
                     line->_bus.consume(voiceMsg);
                 } else {
-                    log.error("Voice frame size error");
+                    log.error("Voice frame size error %u", payloadLen);
                     return;
                 }
             } else {
@@ -2734,6 +2746,12 @@ void LineIAX2::consume(const Message& msg) {
                         return;
                     }
 
+                    // Make sure the frame fits in a full or mini frame
+                    if (msg.size() > MAX_VOICE_FRAME_SIZE) {
+                        line->_log.error("Voice frame too large %u", msg.size());
+                        return;
+                    }
+
                     // Figure out which kind of frame to send.  This follows 
                     // some tricky logic defined in RFC 5456 Section 8.1.2.
                     // 
@@ -2778,10 +2796,8 @@ void LineIAX2::consume(const Message& msg) {
                     }
                     // If no wrap then we can safely use a mini-frame
                     else {
-                        // NOTE: Make this large enough for the biggest code!
-                        const unsigned miniFrameMaxSize = 160 * 2 * 2 + 4;
-                        assert(msg.size() <= miniFrameMaxSize - 4);
-                        uint8_t miniFrame[miniFrameMaxSize];
+                        // Large enough for the biggest code (checked above)
+                        uint8_t miniFrame[MAX_VOICE_FRAME_SIZE + 4];
                         // We make sure the F bit =0 to indicate a mini-frame
                         pack_uint16_be((0x7fff & call.localCallId), miniFrame);
                         // Send only the lower 16 bits of the timestamp per the spec

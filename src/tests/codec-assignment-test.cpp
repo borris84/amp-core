@@ -254,6 +254,50 @@ static void testAssignment() {
         calleeCapability, calleePrefs, 1) == CODECType::IAX2_CODEC_G711_ULAW);
 }
 
+static void testFrameSizes() {
+    // Fixed-size CODECs need an exact match
+    const struct { CODECType c; unsigned size; } fixed[] = {
+        { CODECType::IAX2_CODEC_G711_ULAW, 160 },
+        { CODECType::IAX2_CODEC_G726_AAL2, 80 },
+        { CODECType::IAX2_CODEC_SLIN_8K, 320 },
+        { CODECType::IAX2_CODEC_G722, 160 },
+        { CODECType::IAX2_CODEC_SLIN_16K, 640 },
+    };
+    for (const auto& f : fixed) {
+        assert(!isVariableFrameSize(f.c));
+        assert(maxVoiceFrameSize(f.c) == f.size);
+        assert(maxVoiceFrameSize(f.c) <= MAX_VOICE_FRAME_SIZE);
+        assert(isValidVoiceFrameSize(f.c, f.size));
+        assert(!isValidVoiceFrameSize(f.c, f.size - 1));
+        assert(!isValidVoiceFrameSize(f.c, f.size + 1));
+        assert(!isValidVoiceFrameSize(f.c, 0));
+    }
+
+    // OPUS is variable-size, 1 to 1275 bytes
+    const CODECType opus = CODECType::IAX2_CODEC_OPUS;
+    assert(isVariableFrameSize(opus));
+    assert(maxVoiceFrameSize(opus) == 1275);
+    assert(maxVoiceFrameSize(opus) <= MAX_VOICE_FRAME_SIZE);
+    assert(!isValidVoiceFrameSize(opus, 0));
+    assert(isValidVoiceFrameSize(opus, 1));
+    assert(isValidVoiceFrameSize(opus, 80));
+    assert(isValidVoiceFrameSize(opus, 1275));
+    assert(!isValidVoiceFrameSize(opus, 1276));
+
+    // Unknown/unnegotiable CODECs never have a valid size
+    assert(!isValidVoiceFrameSize(CODECType::IAX2_CODEC_UNKNOWN, 0));
+    assert(!isValidVoiceFrameSize(CODECType::IAX2_CODEC_UNKNOWN, 160));
+    assert(!isValidVoiceFrameSize(CODECType::IAX2_CODEC_SLIN_48K, 1920));
+
+    // The default Transcoder::encodeFrame() (fixed-size CODECs) reports 
+    // the frame size, or 0 if encode() fails
+    Transcoder_G722 tc;
+    int16_t pcm[320] = { 0 };
+    uint8_t code[MAX_VOICE_FRAME_SIZE];
+    assert(tc.encodeFrame(pcm, 320, code, 160) == 160);
+    assert(tc.encodeFrame(pcm, 320, code, 10) == 0);
+}
+
 static void testAppAuth() {
     char token[65], cs[65];
     const char* sha = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
@@ -340,6 +384,7 @@ int main(int,const char**) {
     testResolveIEs();
     testPrefsAndOptional();
     testAssignment();
+    testFrameSizes();
     testAppAuth();
     testG722();
     cout << "All codec tests passed" << endl;

@@ -34,8 +34,20 @@ public:
      * Converts from PCM in the "natural" rate of the code to the target 
      * code. DOES NOT RE-SAMPLE.
      */
-    virtual bool encode(const int16_t* sourcePCM, unsigned sourceLen, 
+    virtual bool encode(const int16_t* sourcePCM, unsigned sourceLen,
         uint8_t* dest, unsigned destLen) = 0;
+
+    /**
+     * Like encode(), but returns the number of bytes written. Needed for
+     * variable-size CODECs (ex: Opus), which override this and treat
+     * destCapacity as the space available. The default is for fixed-size
+     * CODECs, where destCapacity is the exact frame size.
+     * @returns The number of bytes written to dest, or 0 on failure.
+     */
+    virtual unsigned encodeFrame(const int16_t* sourcePCM, unsigned sourceLen,
+        uint8_t* dest, unsigned destCapacity) {
+        return encode(sourcePCM, sourceLen, dest, destCapacity) ? destCapacity : 0;
+    }
 };
 
 }

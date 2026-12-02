@@ -126,9 +126,35 @@ void setCodecEnabled(CODECType type, bool enabled);
 unsigned getCodecPrefs(uint64_t* codecs, unsigned codecsCapacity);
 
 /**
- * @returns Frame size in bytes
+ * The largest voice frame payload (in bytes) of any CODEC. This must fit
+ * in the body of a full frame (IAX2FrameFull::MAX_BODY_LEN) since a voice
+ * frame can be sent either way. 1275 is the largest Opus frame (RFC 6716
+ * Section 3.2.1).
+ */
+static constexpr unsigned MAX_VOICE_FRAME_SIZE = 1275;
+
+/**
+ * @returns Frame size in bytes, or 0 for an unknown CODEC. For a
+ * variable-size CODEC (see isVariableFrameSize()) this is the largest
+ * frame accepted.
  */
 unsigned maxVoiceFrameSize(CODECType type);
+
+/**
+ * @returns true if the CODEC produces voice frames of varying size
+ * (ex: OPUS). Every frame of a fixed-size CODEC is exactly
+ * maxVoiceFrameSize() bytes.
+ */
+bool isVariableFrameSize(CODECType type);
+
+/**
+ * Checks the payload length of a voice frame (full or mini frame, not
+ * counting the header) against the CODEC. A fixed-size CODEC needs exactly
+ * maxVoiceFrameSize() bytes; a variable-size CODEC needs 1 to
+ * maxVoiceFrameSize() bytes.
+ * @returns false if the length is wrong or the CODEC is unknown.
+ */
+bool isValidVoiceFrameSize(CODECType type, unsigned payloadLen);
 
 unsigned codecSampleRate(CODECType type);
 

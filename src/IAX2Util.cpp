@@ -175,8 +175,25 @@ unsigned maxVoiceFrameSize(CODECType type) {
         return 160;
     else if (type == CODECType::IAX2_CODEC_SLIN_16K)
         return 160 * 2 * 2;
-    else 
+    else if (type == CODECType::IAX2_CODEC_OPUS)
+        // Variable, this is the largest Opus frame
+        return MAX_VOICE_FRAME_SIZE;
+    else
         return 0;
+}
+
+bool isVariableFrameSize(CODECType type) {
+    return type == CODECType::IAX2_CODEC_OPUS;
+}
+
+bool isValidVoiceFrameSize(CODECType type, unsigned payloadLen) {
+    const unsigned max = maxVoiceFrameSize(type);
+    if (max == 0)
+        return false;
+    if (isVariableFrameSize(type))
+        return payloadLen >= 1 && payloadLen <= max;
+    else
+        return payloadLen == max;
 }
 
 unsigned codecSampleRate(CODECType type) {

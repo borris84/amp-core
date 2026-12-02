@@ -84,13 +84,19 @@ void BridgeOut::consume(const Message& frame) {
                 int16_t pcm_low[BLOCK_SIZE_8K * 2];
                 _resampler.resample(pcm48k, BLOCK_SIZE_48K, pcm_low, blockSize);
 
-                // NOTE: Make this big enough for any format!
-                uint8_t code[BLOCK_SIZE_8K * 4];
-                t1->encode(pcm_low, blockSize, code, codeSize);
+                // Big enough for any format
+                uint8_t code[MAX_VOICE_FRAME_SIZE];
+                assert(codeSize <= sizeof(code));
+                // For a variable-size CODEC the actual size is returned
+                const unsigned codeLen = t1->encodeFrame(pcm_low, blockSize, code, codeSize);
+                if (codeLen == 0) {
+                    _log->error("Voice encode failed");
+                    return;
+                }
                 
                 // Times are passed right through
                 MessageWrapper outFrame(Message::Type::AUDIO, _codecType,
-                    codeSize, code, frame.getOrigMs(), frame.getRxMs());
+                    codeLen, code, frame.getOrigMs(), frame.getRxMs());
                 outFrame.setSource(frame.getSourceBusId(), frame.getSourceCallId());
                 outFrame.setDest(frame.getDestBusId(), frame.getDestCallId());
 
@@ -142,13 +148,19 @@ void BridgeOut::consume(const Message& frame) {
                 _resampler.resample((const int16_t*)frame.body(), BLOCK_SIZE_48K, 
                     pcm_low, blockSize);
 
-                // NOTE: Make this big enough for any format!
-                uint8_t code[BLOCK_SIZE_8K * 4];
-                t1->encode(pcm_low, blockSize, code, codeSize);
+                // Big enough for any format
+                uint8_t code[MAX_VOICE_FRAME_SIZE];
+                assert(codeSize <= sizeof(code));
+                // For a variable-size CODEC the actual size is returned
+                const unsigned codeLen = t1->encodeFrame(pcm_low, blockSize, code, codeSize);
+                if (codeLen == 0) {
+                    _log->error("Voice encode failed");
+                    return;
+                }
                 
                 // Times are passed right through
                 MessageWrapper outFrame(Message::Type::AUDIO, _codecType,
-                    codeSize, code, frame.getOrigMs(), frame.getRxMs());
+                    codeLen, code, frame.getOrigMs(), frame.getRxMs());
                 outFrame.setSource(frame.getSourceBusId(), frame.getSourceCallId());
                 outFrame.setDest(frame.getDestBusId(), frame.getDestCallId());
 
