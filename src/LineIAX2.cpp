@@ -656,7 +656,8 @@ void LineIAX2::_processFullFrame(const uint8_t* potentiallyDangerousBuf,
         _log.info("From %s (len=%d)", ipStr, bufLen);
     }
 
-    if (bufLen < 12 || bufLen > 1500) {
+    // Up to the largest full frame we handle (ex: a 20ms SLIN_48K voice frame)
+    if (bufLen < 12 || bufLen > IAX2FrameFull::MAX_BUF_LEN) {
         _log.error("Malformed packet from %s", ipStr);
         // TODO: CHECK SECURITY (LENGTH)
         _log.infoDump("Malformed", potentiallyDangerousBuf, bufLen);
@@ -1005,6 +1006,9 @@ void LineIAX2::_processFullFrame(const uint8_t* potentiallyDangerousBuf,
             else if (!_authenticationRequired && !_authenticationChecked) {
                 _log.info("No authentication");
                 call.setState(Call::State::STATE_CALLER_VALIDATED);
+                // Needed so that the call is progressed (ACCEPT sent). The 
+                // other authentication paths do this as well.
+                call.active = true;
             }
             else {
                 // Look for the public authentication case
