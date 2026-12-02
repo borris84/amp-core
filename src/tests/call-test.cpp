@@ -39,6 +39,7 @@
  *
  * Usage: call-test <target> <codec> [dropEvery] [toneSec]
  *        call-test <target> app-greeting <delayMs> <greetingMs>
+ *        call-test <target> answer      (one call; passes if it is answered)
  *        call-test --write-tone-wav <path> <seconds>   (8 kHz, 1 kHz, -12 dBFS)
  *   target: iax:radio@127.0.0.1:4569/999999,none
  *   codec: ulaw, slin8, slin16, g722, opus, slin48
@@ -138,6 +139,7 @@ public:
     void setAppMode(unsigned delayMs, unsigned lenMs) { 
         _appMode = true; _appDelayMs = delayMs; _appLenMs = lenMs; 
     }
+    void setAnswerOnly() { _appMode = true; _answerOnly = true; }
 
     // ----- MessageConsumer --------------------------------------------------
 
@@ -220,6 +222,8 @@ public:
     }
 
     bool isDone() const {
+        if (_answerOnly)
+            return _upMs != 0 && _clock.time() > _upMs + 1000;
         if (_appMode)
             return _upMs != 0 && _clock.time() > _upMs + _appDelayMs + _appLenMs + 2000;
         return _upMs != 0 && _clock.time() > _toneEndMs + 1000;
@@ -233,6 +237,11 @@ public:
      */
     bool reportApp() {
         cout << "---------------------------------------------------------" << endl;
+        if (_answerOnly) {
+            cout << "Call answered, CODEC " << hex << (unsigned long long)_a.codec << dec << endl;
+            cout << "PASS" << endl;
+            return true;
+        }
         cout << "App call CODEC " << hex << (unsigned long long)_a.codec << dec << endl;
         if (_framesA.empty()) {
             cout << "FAIL: no greeting audio received" << endl;
@@ -408,6 +417,7 @@ private:
     std::unique_ptr<Transcoder> _dec, _decA;
     vector<RxFrame> _framesB, _framesA;
     bool _appMode = false;
+    bool _answerOnly = false;
     unsigned _appDelayMs = 0, _appLenMs = 0;
 };
 
@@ -439,7 +449,8 @@ int main(int argc, const char** argv) {
         return 2;
     }
     const char* target = argv[1];
-    const bool appMode = strcmp(argv[2], "app-greeting") == 0;
+    const bool answerOnly = strcmp(argv[2], "answer") == 0;
+    const bool appMode = answerOnly || strcmp(argv[2], "app-greeting") == 0;
     // Apps generally use mu-law
     const CODECType codec = appMode ? CODECType::IAX2_CODEC_G711_ULAW : parseCodec(argv[2]);
     if (codec == CODECType::IAX2_CODEC_UNKNOWN) {
@@ -461,7 +472,9 @@ int main(int argc, const char** argv) {
     TestEndpoint ep(log, clock);
     ep.setDropEvery(dropEvery);
     ep.setToneMs(toneSec * 1000);
-    if (appMode)
+    if (answerOnly)
+        ep.setAnswerOnly();
+    else if (appMode)
         ep.setAppMode(argc > 3 ? atoi(argv[3]) : 3000, argc > 4 ? atoi(argv[4]) : 1000);
 
     LineIAX2 lineA(log, traceLog, clock, LINE_ID_IAX_A, ep, 0, 0, 0, 0,

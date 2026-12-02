@@ -213,10 +213,12 @@ public:
      * CALLING_NAME is checked with the validator. As in the ASL3 dialplan,
      * the CALLING_NUMBER carries the node number being connected to.
      *
-     * If the app authentication fails the call is rejected when 
-     * authentication is required. Otherwise the call proceeds unvalidated.
+     * If the app authentication fails (bad MD5, invalid token, or the token 
+     * can't be validated) the call is always rejected, whatever the node 
+     * authentication settings are. 
      *
-     * @param v The validator, or null to disable app authentication.
+     * @param v The validator, or null to disable app authentication. When 
+     *   disabled, "allstar-public" calls are rejected.
      */
     void setAppAuthValidator(AppAuthValidator* v) { _appAuthValidator = v; }
 

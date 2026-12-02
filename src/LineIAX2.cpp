@@ -759,9 +759,20 @@ void LineIAX2::_processFullFrame(const uint8_t* potentiallyDangerousBuf,
             // the local node being connected to and the CALLING_NAME is 
             // TOKEN/CALLSIGN.
             char temp[33];
-            const bool isAppCall = _appAuthValidator != 0 &&
+            const bool appUser = 
                 frame.getIE_str(IEType::IAX2_IE_USERNAME, temp, sizeof(temp)) &&
                 strcmp(temp, APPAUTH_USER) == 0;
+            // An app's token is never accepted without validation, so app 
+            // callers are turned away when app authentication isn't enabled
+            // (like an ASL3 node without an [allstar-public] context). This 
+            // is independent of the node authentication mode: unregistered 
+            // nodes (USERNAME radio) can still be allowed in.
+            if (appUser && _appAuthValidator == 0) {
+                _log.info("App call rejected, app authentication is not enabled");
+                _sendREJECT(destCallId, peerAddr, "Authentication failed");
+                return;
+            }
+            const bool isAppCall = appUser;
 
             // IMPORTANT: The target number comes in with a leading "3"
             // which is removed here.
@@ -1318,7 +1329,8 @@ void LineIAX2::_processFullFrame(const uint8_t* potentiallyDangerousBuf,
                         }
                     }
                     else {
-                        if (_authenticationRequired) {
+                        // App callers must always pass (see STATE_APPAUTH_FAILED)
+                        if (_authenticationRequired || untrustedCall.appClient) {
                             _log.info("Call %u authentication failed", destCallId);
                             if (untrustedCall.appClient)
                                 _rejectCall(untrustedCall, "Authentication failed");
@@ -2556,13 +2568,11 @@ void LineIAX2::_progressCallee(Call& call) {
             _appAuthValidator->cancel(call.appAuthRequestId);
             call.appAuthRequestId = 0;
         }
-        if (_authenticationRequired) {
-            _log.info("Call %u app token validation failed", call.localCallId);
-            _rejectCall(call, "Authentication failed");
-        } else {
-            _log.info("Call %u app token validation failed, not required", call.localCallId);
-            call.setState(Call::State::STATE_CALLER_VALIDATED);
-        }
+        // A token that isn't validated (invalid, timed out, or the API 
+        // couldn't be reached) is always rejected, as in the ASL3 dialplan,
+        // whatever the node authentication mode is.
+        _log.info("Call %u app token validation failed", call.localCallId);
+        _rejectCall(call, "Authentication failed");
     }
     else if (call.state == Call::State::STATE_CALLER_VALIDATED) {
 
