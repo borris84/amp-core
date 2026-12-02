@@ -127,6 +127,22 @@ public:
     void setParrotLevelThresholds(std::vector<int>& thresholds);
 
     /**
+     * Channels: a call can move itself (DTMF *0N, or *00 to get back) to a
+     * channel of its own, where it only hears, and is heard by, the other calls in 
+     * that channel, so that a few nodes can talk without tying up the main one 
+     * (channel 0). Nothing that is reported outside (to the stats server, in the list 
+     * of linked nodes that is sent to each node) changes: every node is still 
+     * just connected to this one. The audio that is streamed (Icecast) is the main
+     * channel's.
+     *
+     * @param maxChannel The highest channel number. 0 turns channels off (the 
+     *   default).
+     * @param idleSec A channel that has had no one talking in it for this long 
+     *   sends the calls that are in it back to the main channel. 0 means never.
+     */
+    void setChannels(unsigned maxChannel, unsigned idleSec);
+
+    /**
      * Whether the parrot says when it finds a PL tone (CTCSS) or a DCS code in 
      * a recording (on by default).
      */
@@ -246,6 +262,14 @@ private:
 
     void _mixListenChannel(uint32_t tickMs);
     void _runTap();
+    void _moveToChannel(BridgeCall& call, unsigned channel);
+    unsigned _othersInChannel(const BridgeCall& call) const;
+    std::string _hereText(const BridgeCall& call) const;
+    void _channelsOneSecTick();
+    static constexpr unsigned MAX_CHANNELS = 99;
+    unsigned _maxChannel = 0;
+    unsigned _channelIdleMs = 0;
+    uint64_t _channelActiveMs[MAX_CHANNELS + 1] = { 0 };
     void _publishStatus();
     StatsCounters::NodeStatus _lastStatus;
     bool _lastStatusSet = false;

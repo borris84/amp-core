@@ -493,6 +493,9 @@ void Bridge::audioRateTick(uint32_t tickMs) {
                 continue;
             if (!_calls[j].hasInputAudio())
                 continue;
+            // Only the calls in the same channel hear each other
+            if (_calls[j].getChannel() != _calls[i].getChannel())
+                continue;
             // Ignore ourself if echo is turned off
             if (i == j && !_calls[j].isEcho())
                 continue;
@@ -510,6 +513,8 @@ void Bridge::audioRateTick(uint32_t tickMs) {
                     continue;
                 // Ignore calls that have nothing to contribute
                 if (!_calls[j].hasInputAudio())
+                    continue;
+                if (_calls[j].getChannel() != _calls[i].getChannel())
                     continue;
                 // Default to scale of 1.0 in q11 format
                 int16_t echoScale_q11 = 2048;
@@ -690,6 +695,9 @@ void Bridge::_runTap() {
         const BridgeCall& c = _calls[i];
         if (!c.isActive() || c.isListen())
             continue;
+        // What is said in a channel of its own isn't streamed
+        if (c.isNormal() && c.getChannel() != 0)
+            continue;
         BridgeTapSource& s = sources[n++];
         s.id = i;
         if (c.isNormal()) {
@@ -724,34 +732,142 @@ void Bridge::oneSecTick() {
     );
 
     // If there are any calls with recent talking activity then move that 
-    // talker ID to all active calls.
-    bool foundTalker = false;
-    string talkerId;
+    // talker ID to all active calls in the same channel (a talker in one channel 
+    // isn't shown in another).
+    for (unsigned channel = 0; channel <= (_maxChannel > 0 ? _maxChannel : 0); channel++) {
 
-    _calls.visitIf(
-        // Visitor
-        [&foundTalker, &talkerId](const BridgeCall& call) { 
-            foundTalker = true;
-            talkerId = call.getInputTalkerId();
-            return false;
-        },
-        // Predicate
-        [](const BridgeCall& c) { 
-            return c.isActive() && c.isNormal() && c.isInputActiveRecently(); 
-        }
-    );
+        bool foundTalker = false;
+        string talkerId;
 
-    // Assuming there is an active talker, assert it on all calls. Note
-    // that the talker may be blank if the active call has not been 
-    // provided with a talker ID.
-    if (foundTalker) {
         _calls.visitIf(
-            [&talkerId](BridgeCall& call) { 
-                call.setOutputTalkerId(talkerId.c_str());
-                return true;
+            // Visitor
+            [&foundTalker, &talkerId](const BridgeCall& call) { 
+                foundTalker = true;
+                talkerId = call.getInputTalkerId();
+                return false;
             },
-            [](const BridgeCall& s) { return s.isActive() && s.isNormal(); }
+            // Predicate
+            [channel](const BridgeCall& c) { 
+                return c.isActive() && c.isNormal() && c.getChannel() == channel && 
+                    c.isInputActiveRecently(); 
+            }
         );
+
+        // Assuming there is an active talker, assert it on all calls. Note
+        // that the talker may be blank if the active call has not been 
+        // provided with a talker ID.
+        if (foundTalker) {
+            _calls.visitIf(
+                [&talkerId](BridgeCall& call) { 
+                    call.setOutputTalkerId(talkerId.c_str());
+                    return true;
+                },
+                [channel](const BridgeCall& s) { 
+                    return s.isActive() && s.isNormal() && s.getChannel() == channel; 
+                }
+            );
+        }
+    }
+
+    _channelsOneSecTick();
+}
+
+// ----- Channels ---------------------------------------------------------------
+
+void Bridge::setChannels(unsigned maxChannel, unsigned idleSec) {
+    _maxChannel = std::min(maxChannel, (unsigned)MAX_CHANNELS);
+    _channelIdleMs = idleSec * 1000;
+    if (_maxChannel > 0)
+        _log.info("Channels 1 to %u (*0N to go to one, *00 to get back), idle %u s", 
+            _maxChannel, idleSec);
+}
+
+unsigned Bridge::_othersInChannel(const BridgeCall& call) const {
+    unsigned n = 0;
+    for (unsigned i = 0; i < _calls.size(); i++) {
+        const BridgeCall& c = _calls[i];
+        if (&c != &call && c.isActive() && c.isNormal() && c.getChannel() == call.getChannel())
+            n++;
+    }
+    return n;
+}
+
+std::string Bridge::_hereText(const BridgeCall& call) const {
+    const unsigned n = _othersInChannel(call);
+    if (n == 0)
+        return "You are the only node here.";
+    if (n == 1)
+        return "There is 1 other node here.";
+    return "There are " + std::to_string(n) + " other nodes here.";
+}
+
+/**
+ * Called when a call asks (DTMF) to go to a channel.
+ */
+void Bridge::_moveToChannel(BridgeCall& call, unsigned channel) {
+
+    if (_maxChannel == 0) {
+        call.requestTTS("Channels are not turned on.");
+        return;
+    }
+    if (channel > _maxChannel) {
+        call.requestTTS(("Channel " + std::to_string(channel) + " is not available. The channels are 1 to " + 
+            std::to_string(_maxChannel) + ".").c_str());
+        return;
+    }
+    const std::string name = channel == 0 ? "the main channel" : "channel " + std::to_string(channel);
+    if (call._channel == channel) {
+        call.requestTTS(("You are already in " + name + ". " + _hereText(call)).c_str());
+        return;
+    }
+    _log.info("Call %u/%d (%s) moves from channel %u to %u", call._lineId, call._callId, 
+        call._remoteNodeNumber.c_str(), call._channel, channel);
+    call._channel = channel;
+    // The idle time is counted from now
+    _channelActiveMs[channel] = _clock.timeMs();
+    // (the call is in the channel now, so the others here are the others of the channel)
+    call.requestTTS(("You are now in " + name + ". " + _hereText(call)).c_str());
+}
+
+/**
+ * A channel that nobody has talked in for a while sends everyone in it back to
+ * the main channel.
+ */
+void Bridge::_channelsOneSecTick() {
+    if (_maxChannel == 0 || _channelIdleMs == 0)
+        return;
+    const uint64_t now = _clock.timeMs();
+    for (unsigned channel = 1; channel <= _maxChannel; channel++) {
+        bool any = false, active = false;
+        for (unsigned i = 0; i < _calls.size(); i++) {
+            const BridgeCall& c = _calls[i];
+            if (c.isActive() && c.isNormal() && c.getChannel() == channel) {
+                any = true;
+                if (c.isInputActiveRecently())
+                    active = true;
+            }
+        }
+        if (!any)
+            continue;
+        if (active) {
+            _channelActiveMs[channel] = now;
+            continue;
+        }
+        if (now - _channelActiveMs[channel] < _channelIdleMs)
+            continue;
+        _log.info("Channel %u is idle, sending its calls back to the main channel", channel);
+        // Everyone goes first, and then each is told who is in the main channel
+        std::vector<unsigned> returned;
+        for (unsigned i = 0; i < _calls.size(); i++) {
+            if (_calls[i].isActive() && _calls[i].isNormal() && _calls[i].getChannel() == channel) {
+                _calls[i]._channel = 0;
+                returned.push_back(i);
+            }
+        }
+        for (unsigned i : returned)
+            _calls[i].requestTTS(("Channel " + std::to_string(channel) + 
+                " has been idle. You are now back in the main channel. " + 
+                _hereText(_calls[i])).c_str());
     }
 }
 

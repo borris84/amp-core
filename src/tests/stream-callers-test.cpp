@@ -50,6 +50,12 @@
  *   STREAM_CALLERS_CODEC=name     The CODEC to ask for: ulaw, slin8, slin16 (default), g722,
  *                               slin48 or opus (the node has to have it turned on).
  *   STREAM_CALLERS_TALK_REPEAT=n  Talk n times (STREAM_CALLERS_TALK_SEC each, 3 s apart).
+ *   STREAM_CALLERS_SCRIPT="sec:call:action,..."  Things that happen at times (seconds after 
+ *                               all calls are up) to calls (1, 2, 3...): talk=on, talk=off
+ *                               and dtmf=<keys>. All calls talk (their own tone) from the 
+ *                               start, unless a talk=off is at 0. Prints "RX <sec> <call>
+ *                               <dB of each call's tone>..." lines for what each call 
+ *                               hears, for each second, when it's done.
  *   STREAM_CALLERS_USER/_SECRET  Call as this user with this password (default: the
  *                               public user "radio").
  *   STREAM_CALLERS_SILENT=1     The calls never talk.
@@ -65,6 +71,8 @@
 #include <memory>
 #include <string>
 #include <sstream>
+#include <deque>
+#include <map>
 
 #include "kc1fsz-tools/linux/StdClock.h"
 #include "kc1fsz-tools/linux/MTLog.h"
@@ -102,6 +110,22 @@ public:
             _repeat = max(1, atoi(getenv("STREAM_CALLERS_TALK_REPEAT")));
         _waitGreeting = getenv("STREAM_CALLERS_WAIT_GREETING") != nullptr;
         _timeline = getenv("STREAM_CALLERS_RX_TIMELINE") != nullptr;
+        if (getenv("STREAM_CALLERS_SCRIPT")) {
+            _scriptMode = true;
+            stringstream ss(getenv("STREAM_CALLERS_SCRIPT"));
+            string item;
+            while (getline(ss, item, ',')) {
+                // sec:call:action
+                const size_t a = item.find(':'), b = item.find(':', a + 1);
+                if (a == string::npos || b == string::npos)
+                    continue;
+                ScriptEvent e;
+                e.ms = (uint64_t)(atof(item.substr(0, a).c_str()) * 1000);
+                e.call = atoi(item.substr(a + 1, b - a - 1).c_str()) - 1;
+                e.action = item.substr(b + 1);
+                _script.push_back(e);
+            }
+        }
         if (getenv("STREAM_CALLERS_PL"))
             _plHz = atof(getenv("STREAM_CALLERS_PL"));
         if (getenv("STREAM_CALLERS_DCS")) {
@@ -135,6 +159,8 @@ public:
         else if (msg.getType() == Message::Type::AUDIO) {
             // What the node sends us (the parrot's greeting, for one)
             _lastRxMs = _clock.timeMs();
+            if (_scriptMode && msg.size() == 640)
+                _analyzeRx(side, msg);
             if (_timeline && side == 0 && _talkStartMs != 0 && _lastRxMs > _talkStartMs + _talkMs &&
                 msg.size() == 640)
                 _classifyRx(msg);
@@ -162,6 +188,37 @@ public:
         if (allUp() && _allUpMs == 0) {
             _allUpMs = _clock.timeMs();
             _log.info("All calls up");
+        }
+        if (_scriptMode && _allUpMs != 0) {
+            const uint64_t now = _clock.timeMs();
+            for (ScriptEvent& e : _script) {
+                if (e.done || now < _allUpMs + e.ms || e.call < 0 || (unsigned)e.call >= _n)
+                    continue;
+                e.done = true;
+                if (e.action == "talk=on") _talkOn[e.call] = true;
+                else if (e.action == "talk=off") _talkOn[e.call] = false;
+                else if (e.action.rfind("dtmf=", 0) == 0)
+                    for (char c : e.action.substr(5))
+                        _pendingKeys[e.call].push_back(c);
+            }
+            // One key every 200 ms
+            for (unsigned side = 0; side < _n; side++) {
+                if (_pendingKeys[side].empty() || now < _nextKeyMs[side])
+                    continue;
+                PayloadDtmfGen p;
+                p.symbol = _pendingKeys[side].front();
+                _pendingKeys[side].pop_front();
+                _nextKeyMs[side] = now + 200;
+                MessageWrapper m(Message::Type::SIGNAL, Message::SignalType::DTMF_GEN,
+                    sizeof(p), (const uint8_t*)&p, 0, 0);
+                m.setSource(LINE_ID_TEST, 0);
+                m.setDest(LINE_ID_BASE + side, _s[side].callId);
+                _s[side].line->consume(m);
+            }
+            for (unsigned side = 0; side < _n; side++)
+                if (_talkOn[side])
+                    _talk(side, tickMs);
+            return;
         }
         // Key presses from the first call
         if (_allUpMs != 0 && _dtmfIx < _dtmf.length() && 
@@ -213,6 +270,19 @@ public:
     }
     void setHoldMs(unsigned ms) { _holdMs = ms; }
 
+    void printRx() const {
+        if (!_scriptMode)
+            return;
+        for (const auto& b : _rxPower) {
+            cout << "RX " << b.first.first << " " << b.first.second + 1;
+            for (unsigned f = 0; f < _hz.size(); f++) {
+                const double p = b.second[f] / max(1u, _rxCount.at(b.first));
+                cout << " " << (p > 1e-12 ? 10 * log10(p) : -120.0);
+            }
+            cout << endl;
+        }
+    }
+
     void printTimeline() const {
         if (!_timeline)
             return;
@@ -233,6 +303,32 @@ private:
         uint64_t sampleIx = 0;
         double dcsLp = 0;
     };
+
+    // How much of each of the calls' tones this call is hearing, by the second
+    void _analyzeRx(unsigned side, const Message& msg) {
+        if (_allUpMs == 0)
+            return;
+        int16_t pcm[320];
+        Transcoder_SLIN_16K dec;
+        dec.decode(msg.body(), msg.size(), pcm, 320);
+        const unsigned sec = (unsigned)((_clock.timeMs() - _allUpMs) / 1000);
+        auto key = make_pair(sec, side);
+        auto& powers = _rxPower[key];
+        if (powers.empty())
+            powers.assign(_hz.size(), 0.0);
+        _rxCount[key]++;
+        for (unsigned f = 0; f < _hz.size(); f++) {
+            double re = 0, im = 0;
+            for (unsigned i = 0; i < 320; i++) {
+                const double x = pcm[i] / 32768.0;
+                re += x * cos(2 * M_PI * _hz[f] * i / 16000.0);
+                im += x * sin(2 * M_PI * _hz[f] * i / 16000.0);
+            }
+            // The mean square of the part that is this tone (a sine of amplitude A 
+            // is A^2 / 2)
+            powers[f] += 2.0 * (re * re + im * im) / (320.0 * 320.0);
+        }
+    }
 
     // Quiet, speech or the 500 Hz tone? Kept as runs of the same thing; a gap in the 
     // arrival of audio is a G.
@@ -308,6 +404,14 @@ private:
     uint64_t _lastStartMs = 0, _allUpMs = 0;
     unsigned _holdMs = 10000;
     uint64_t _talkMs = 0;
+    struct ScriptEvent { uint64_t ms; int call; string action; bool done = false; };
+    bool _scriptMode = false;
+    vector<ScriptEvent> _script;
+    bool _talkOn[MAX_SIDES] = { true, true, true, true, true, true, true, true };
+    deque<char> _pendingKeys[MAX_SIDES];
+    uint64_t _nextKeyMs[MAX_SIDES] = { 0 };
+    map<pair<unsigned, unsigned>, vector<double>> _rxPower;
+    map<pair<unsigned, unsigned>, unsigned> _rxCount;
     unsigned _repeat = 1;
     bool _timeline = false;
     vector<pair<char, unsigned>> _runs;
@@ -414,6 +518,7 @@ int main(int argc, const char** argv) {
         return 1;
     }
     tester.printTimeline();
+    tester.printRx();
     cout << "callers done" << endl;
     return 0;
 }

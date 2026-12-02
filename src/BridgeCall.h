@@ -122,6 +122,13 @@ public:
     bool isPermanent() const { return _permanent; }
 
     /**
+     * @returns The channel that this call is in: 0 is the main channel, and 
+     * the calls that are in the same channel are the ones that hear each other. 
+     * (See Bridge::setChannels().)
+     */
+    unsigned getChannel() const { return _channel; }
+
+    /**
      * @returns true if this call has had input audio in the past few
      * seconds.
      */
@@ -293,6 +300,7 @@ private:
     // #### TODO: MOVE TO BRIDGE
 
     bool _echo = false;
+    unsigned _channel = 0;
     // Default to 1 in q11 format
     int16_t _echoScale = 2048;
     bool _sourceAddrValidated = false;

@@ -257,6 +257,7 @@ void BridgeCall::reset() {
     }
 
     _active = false;
+    _channel = 0;
     _mode = Mode::NORMAL;
     _lineId = 0;  
     _callId = 0; 
@@ -396,6 +397,7 @@ json BridgeCall::getStatusDoc() const {
     o2["callId"] = _callId;
     o2["remoteNode"] = _remoteNodeNumber;
     o2["permanent"] = _permanent;
+    o2["channel"] = _channel;
 
     // Dynamic
     o2["rxActive"] = _bridgeIn.isActiveRecently();
@@ -679,6 +681,15 @@ void BridgeCall::_processDtmfCommand(const string& cmd) {
                 _bridge->_bus.consume(msg);
             }
         }
+    }
+    // *0N moves this call to channel N (1 and up) and *00 back to the main channel
+    else if (cmd.starts_with("*0") && cmd.length() > 2 && 
+        cmd.find_first_not_of("0123456789", 2) == string::npos) {
+        // (a long run of digits isn't a channel)
+        const unsigned channel = cmd.length() > 5 ? 99999 : (unsigned)atoi(cmd.c_str() + 2);
+        _countCommand(cmd);
+        _log->info("DTMF request for channel %u", channel);
+        _bridge->_moveToChannel(*this, channel);
     }
     // *71 drop all outbound calls
     else if (cmd.starts_with("*71")) {
