@@ -430,7 +430,8 @@ public:
         // Here is where outbound frames are stored in case
         // they are needed for retransmission later.
         // #### TODO: CENTRALIZE THIS SO IT CAN BE SHARED ACROSS LINES
-        uint8_t reTxSpace[2048];
+        // Room for a full SLIN_48K voice frame plus control traffic
+        uint8_t reTxSpace[4096];
         TaggedBuffer reTx;
 
         // Used to track which DNS response ID we are waiting for

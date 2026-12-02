@@ -856,6 +856,8 @@ void BridgeCall::_parrotAudioRateTick(uint32_t tickMs) {
                 prompt += "CODEC is G 722. ";
             else if (_bridgeIn.getCodec() == CODECType::IAX2_CODEC_OPUS)
                 prompt += "CODEC is Opus. ";
+            else if (_bridgeIn.getCodec() == CODECType::IAX2_CODEC_SLIN_48K) 
+                prompt += "CODEC is 48K linear. ";
 
             prompt += "Ready to record.";
 

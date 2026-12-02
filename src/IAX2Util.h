@@ -93,13 +93,14 @@ enum CODECType : uint64_t {
     // (16k 16-bit SLIN, little endian)
     IAX2_CODEC_SLIN_16K   = 0x00008000,
     // (48k 16-bit SLIN, little endian)
-    // NOT OFFICIAL!
+    // NOT OFFICIAL! Asterisk has no IAX2 bit (or CODEC_PREFS letter) for
+    // slin48, so on the wire this only works between Ampersand nodes. 
+    // Asterisk doesn't use bit 29 and ignores it in a capability.
     IAX2_CODEC_SLIN_48K   = 0x20000000,
     // 16-bit PCM audio in native format
     // NOT OFFICIAL!
     IAX2_CODEC_PCM_48K    = 0x40000000,
     // 48k Opus, one raw Opus packet per voice frame (Asterisk AST_FORMAT_OPUS).
-    // Defined for negotiation only; not supported yet.
     IAX2_CODEC_OPUS       = 0x0000000400000000ULL
 };
 
@@ -128,10 +129,14 @@ unsigned getCodecPrefs(uint64_t* codecs, unsigned codecsCapacity);
 /**
  * The largest voice frame payload (in bytes) of any CODEC. This must fit
  * in the body of a full frame (IAX2FrameFull::MAX_BODY_LEN) since a voice
- * frame can be sent either way. 1275 is the largest Opus frame (RFC 6716
- * Section 3.2.1).
+ * frame can be sent either way. This is 20ms of SLIN_48K. (The largest 
+ * Opus frame is 1275, RFC 6716 Section 3.2.1.)
+ *
+ * NOTE: This is bigger than a 1500 byte Ethernet MTU, so SLIN_48K frames
+ * are IP-fragmented.
  */
-static constexpr unsigned MAX_VOICE_FRAME_SIZE = 1275;
+static constexpr unsigned MAX_VOICE_FRAME_SIZE = 960 * 2;
+static constexpr unsigned MAX_OPUS_FRAME_SIZE = 1275;
 
 /**
  * @returns Frame size in bytes, or 0 for an unknown CODEC. For a

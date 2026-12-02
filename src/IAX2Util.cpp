@@ -139,7 +139,8 @@ static const uint64_t BASE_CODECS = CODECType::IAX2_CODEC_G711_ULAW |
 /**
  * The CODECs that can be turned on/off via setCodecEnabled().
  */
-static const uint64_t OPTIONAL_CODECS = CODECType::IAX2_CODEC_G722;
+static const uint64_t OPTIONAL_CODECS = CODECType::IAX2_CODEC_G722 |
+    CODECType::IAX2_CODEC_OPUS | CODECType::IAX2_CODEC_SLIN_48K;
 
 static uint64_t enabledCodecs = BASE_CODECS;
 
@@ -175,9 +176,12 @@ unsigned maxVoiceFrameSize(CODECType type) {
         return 160;
     else if (type == CODECType::IAX2_CODEC_SLIN_16K)
         return 160 * 2 * 2;
+    else if (type == CODECType::IAX2_CODEC_SLIN_48K)
+        // 20ms of 48k 16-bit
+        return 960 * 2;
     else if (type == CODECType::IAX2_CODEC_OPUS)
         // Variable, this is the largest Opus frame
-        return MAX_VOICE_FRAME_SIZE;
+        return MAX_OPUS_FRAME_SIZE;
     else
         return 0;
 }
@@ -224,8 +228,10 @@ unsigned codecSampleRate(CODECType type) {
  * @returns The number of CODECs currently supported.
  */
 unsigned getCodecPrefs(uint64_t* codecs, unsigned codecsCapacity) {
-    // Wideband first, lossless before lossy
+    // Widest band first. Within a band, lossless before lossy. 
     static const uint64_t order[] = {
+        CODECType::IAX2_CODEC_SLIN_48K,
+        CODECType::IAX2_CODEC_OPUS,
         CODECType::IAX2_CODEC_SLIN_16K,
         CODECType::IAX2_CODEC_G722,
         CODECType::IAX2_CODEC_SLIN_8K,

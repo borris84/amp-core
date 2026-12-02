@@ -25,7 +25,8 @@ class fixedstring;
 class IAX2FrameFull {
 public:
 
-    static constexpr unsigned MAX_BUF_LEN = 1500;
+    // Big enough for a 20ms SLIN_48K voice frame (1920 + 12)
+    static constexpr unsigned MAX_BUF_LEN = 2048;
     static constexpr unsigned MAX_BODY_LEN = MAX_BUF_LEN - 12;
 
     IAX2FrameFull();

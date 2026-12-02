@@ -4,6 +4,7 @@
 #include <cmath>
 
 #include "IAX2Util.h"
+#include "IAX2FrameFull.h"
 #include "Transcoder_G722.h"
 #include "Transcoder_Opus.h"
 
@@ -190,6 +191,9 @@ static void testResolveIEs() {
 }
 
 static void testPrefsAndOptional() {
+    const uint64_t BASE_LOW32 = CODECType::IAX2_CODEC_G711_ULAW | 
+        CODECType::IAX2_CODEC_SLIN_8K | CODECType::IAX2_CODEC_SLIN_16K | 
+        CODECType::IAX2_CODEC_G726_AAL2;
     char p[16];
     // G.722 is optional and off by default
     assert(!isCodecSupported(CODECType::IAX2_CODEC_G722));
@@ -215,9 +219,79 @@ static void testPrefsAndOptional() {
     setCodecEnabled(CODECType::IAX2_CODEC_G722, false);
     assert(!isCodecSupported(CODECType::IAX2_CODEC_G722));
 
-    // OPUS is defined but not supported yet, and can't be turned on
+    // Opus is optional and off by default
     assert(!isCodecSupported(CODECType::IAX2_CODEC_OPUS));
+    assert((getSupportedCodecs() >> 32) == 0);
+
     setCodecEnabled(CODECType::IAX2_CODEC_OPUS, true);
+    assert(isCodecSupported(CODECType::IAX2_CODEC_OPUS));
+    assert(getSupportedCodecs() & CODECType::IAX2_CODEC_OPUS);
+    makeCodecPrefString(p, sizeof(p));
+    // Ahead of SLIN16
+    assert(strcmp(p, "fPHDN") == 0);
+
+    // Both optional CODECs on
+    setCodecEnabled(CODECType::IAX2_CODEC_G722, true);
+    makeCodecPrefString(p, sizeof(p));
+    assert(strcmp(p, "fPOHDN") == 0);
+    setCodecEnabled(CODECType::IAX2_CODEC_G722, false);
+
+    // The capability goes out in the wide IE only; the narrow one is the
+    // low 32 bits, so an old peer never sees the Opus bit
+    char wide[9];
+    fillCodecWide(getSupportedCodecs(), wide);
+    uint64_t back = 0;
+    assert(parseCodecWide((const uint8_t*)wide, 9, &back));
+    assert(back == getSupportedCodecs());
+    assert(((uint32_t)(back & 0xffffffffULL)) == (uint32_t)BASE_LOW32);
+
+    oursLen = getCodecPrefs(ours, 8);
+    // rpt_advanced style: ulaw desired, Opus capable. Caller's desire wins.
+    assert(assignCodec(CODECType::IAX2_CODEC_OPUS | CODECType::IAX2_CODEC_G711_ULAW,
+        CODECType::IAX2_CODEC_G711_ULAW, 0, 0, getSupportedCodecs(), ours, oursLen) ==
+        CODECType::IAX2_CODEC_G711_ULAW);
+    // Asks for Opus
+    assert(assignCodec(CODECType::IAX2_CODEC_OPUS | CODECType::IAX2_CODEC_G711_ULAW,
+        CODECType::IAX2_CODEC_OPUS, 0, 0, getSupportedCodecs(), ours, oursLen) ==
+        CODECType::IAX2_CODEC_OPUS);
+    // No desire/prefs: our preference puts Opus ahead of the 8K CODECs
+    assert(assignCodec(CODECType::IAX2_CODEC_OPUS | CODECType::IAX2_CODEC_G711_ULAW,
+        0, 0, 0, getSupportedCodecs(), ours, oursLen) ==
+        CODECType::IAX2_CODEC_OPUS);
+    // ... and of 16K linear
+    assert(assignCodec(CODECType::IAX2_CODEC_OPUS | CODECType::IAX2_CODEC_SLIN_16K,
+        0, 0, 0, getSupportedCodecs(), ours, oursLen) ==
+        CODECType::IAX2_CODEC_OPUS);
+
+    // 48K linear is optional, off by default, and first when on. It has 
+    // no CODEC_PREFS letter, so it doesn't appear in the string.
+    assert(!isCodecSupported(CODECType::IAX2_CODEC_SLIN_48K));
+    setCodecEnabled(CODECType::IAX2_CODEC_SLIN_48K, true);
+    assert(isCodecSupported(CODECType::IAX2_CODEC_SLIN_48K));
+    oursLen = getCodecPrefs(ours, 8);
+    assert(oursLen == 6);
+    assert(ours[0] == CODECType::IAX2_CODEC_SLIN_48K);
+    assert(ours[1] == CODECType::IAX2_CODEC_OPUS);
+    assert(ours[2] == CODECType::IAX2_CODEC_SLIN_16K);
+    makeCodecPrefString(p, sizeof(p));
+    assert(strcmp(p, "fPHDN") == 0);
+    // It's in the low 32 bits, so the narrow IE carries it too
+    assert((uint32_t)(getSupportedCodecs() & 0xffffffffULL) & CODECType::IAX2_CODEC_SLIN_48K);
+    // Another Ampersand node with everything: SLIN48 wins
+    const uint64_t ampAll = CODECType::IAX2_CODEC_SLIN_48K | CODECType::IAX2_CODEC_OPUS | 
+        CODECType::IAX2_CODEC_SLIN_16K | CODECType::IAX2_CODEC_G711_ULAW;
+    assert(assignCodec(ampAll, 0, 0, 0, getSupportedCodecs(), ours, oursLen) ==
+        CODECType::IAX2_CODEC_SLIN_48K);
+    // Asterisk/rpt_advanced never offer it, so Opus is the best they get
+    assert(assignCodec(ampAll & ~(uint64_t)CODECType::IAX2_CODEC_SLIN_48K, 0, 0, 0, 
+        getSupportedCodecs(), ours, oursLen) == CODECType::IAX2_CODEC_OPUS);
+    // Subclass byte for a full voice frame
+    assert(compressCodecSubclass(CODECType::IAX2_CODEC_SLIN_48K) == 0x9d);
+    assert(uncompressCodecSubclass(0x9d) == CODECType::IAX2_CODEC_SLIN_48K);
+    setCodecEnabled(CODECType::IAX2_CODEC_SLIN_48K, false);
+    assert(!isCodecSupported(CODECType::IAX2_CODEC_SLIN_48K));
+
+    setCodecEnabled(CODECType::IAX2_CODEC_OPUS, false);
     assert(!isCodecSupported(CODECType::IAX2_CODEC_OPUS));
     assert((getSupportedCodecs() >> 32) == 0);
     makeCodecPrefString(p, sizeof(p));
@@ -263,6 +337,7 @@ static void testFrameSizes() {
         { CODECType::IAX2_CODEC_SLIN_8K, 320 },
         { CODECType::IAX2_CODEC_G722, 160 },
         { CODECType::IAX2_CODEC_SLIN_16K, 640 },
+        { CODECType::IAX2_CODEC_SLIN_48K, 1920 },
     };
     for (const auto& f : fixed) {
         assert(!isVariableFrameSize(f.c));
@@ -288,7 +363,10 @@ static void testFrameSizes() {
     // Unknown/unnegotiable CODECs never have a valid size
     assert(!isValidVoiceFrameSize(CODECType::IAX2_CODEC_UNKNOWN, 0));
     assert(!isValidVoiceFrameSize(CODECType::IAX2_CODEC_UNKNOWN, 160));
-    assert(!isValidVoiceFrameSize(CODECType::IAX2_CODEC_SLIN_48K, 1920));
+    assert(!isValidVoiceFrameSize(CODECType::IAX2_CODEC_PCM_48K, 1920));
+    // The largest frame (SLIN_48K) fits in a full frame
+    assert(MAX_VOICE_FRAME_SIZE == 1920);
+    assert(MAX_VOICE_FRAME_SIZE <= IAX2FrameFull::MAX_BODY_LEN);
 
     // The default Transcoder::encodeFrame() (fixed-size CODECs) reports 
     // the frame size, or 0 if encode() fails
