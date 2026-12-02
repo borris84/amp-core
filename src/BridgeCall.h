@@ -34,6 +34,7 @@
 #include "BridgeIn.h"
 #include "BridgeOut.h"
 #include "Poker.h"
+#include "StatsCounters.h"
 
 using json = nlohmann::json;
 
@@ -99,6 +100,13 @@ public:
         unsigned kerchunkFilterEvaluationIntervalMs);
 
     void reset();
+
+    /**
+     * Called every audio tick by the Bridge. Watches for this call starting 
+     * and stopping a transmission and reports it (keyups, TX time, kerchunks).
+     * Each call is counted on its own, so overlapping calls add up.
+     */
+    void statsTick(StatsCounters& stats);
         
     bool isActive() const { return _active; }
 
@@ -427,6 +435,14 @@ private:
     ParrotState _parrotState = ParrotState::NONE;
     uint32_t _parrotStateStartMs = 0;
     uint32_t _lastUnkeyProcessedMs = 0;
+
+    // Stats: is a transmission from this call in progress, when did it start, 
+    // and up to what time has it been counted.
+    bool _statsKeyed = false;
+    uint64_t _statsKeyStartMs = 0;
+    uint64_t _statsAccountedMs = 0;
+    void _statsEnd(StatsCounters& stats);
+    void _countCommand();
     Poker::Result _netTestResult;
     static constexpr const char* PARROT_TALKER_ID = "ASL Parrot";
     // The talker ID is captured at the end of the recording period

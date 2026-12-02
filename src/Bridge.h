@@ -32,6 +32,7 @@
 #include "Message.h"
 #include "BridgeCall.h"
 #include "BridgeTap.h"
+#include "StatsCounters.h"
 
 using json = nlohmann::json;
 
@@ -131,6 +132,15 @@ public:
      */
     void setTap(BridgeTap* tap) { _tap = tap; }
 
+    /**
+     * The counters that go to the ASL stats server (keyups, TX time, 
+     * kerchunks, time outs, commands, keyed state and the connected nodes).
+     * Every call is counted separately, so two callers transmitting at the same
+     * time for 10 seconds each add 20 seconds. Must be set before the Bridge 
+     * is running.
+     */
+    void setStats(StatsCounters* stats) { _stats = stats; }
+
     unsigned getCallCount() const;
 
     std::vector<std::string> getConnectedNodes() const;
@@ -200,6 +210,7 @@ private:
     void _runTap();
 
     BridgeTap* _tap = nullptr;
+    StatsCounters* _stats = nullptr;
     std::vector<std::string> _kerchunkFilterNodes;
     unsigned _kerchunkFilterDelayMs;
 

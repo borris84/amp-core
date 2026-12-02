@@ -113,7 +113,7 @@ public:
     /**
      * @returns The last time any audio was processed
      */
-    //uint64_t getLastAudioMs() const { return _lastAudioMs; }
+    uint64_t getLastAudioMs() const { return _lastAudioMs; }
 
     /**
      * @returns True if audio is actively being received.

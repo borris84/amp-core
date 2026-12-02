@@ -39,6 +39,7 @@ On an Apple Silicon Mac Docker runs arm64 Linux natively. Set `E2E_PLATFORM`
 | `app-greeting` | The sound file played to app callers after `AMP_APP_GREETING_DELAY_MS`: when it starts, how long, level. |
 | `listen` | The parrot listen channel (DTMF 0): hears parrot sessions live and in playback, ducking by the set amount, the session limit, `AMP_PARROT_SESSION_LIMIT_SEC=0`, and the channel off. |
 | `stream` | Icecast streaming from the parrot and the hub, against a real Icecast server: 48 kHz stereo/mono and 8 kHz 16 kbps streams at once (MP3 format checked), stereo placement of 7 calls, the -0.1 dBFS limiter, a server that isn't up yet, one that dies and returns (quiet logging, automatic reconnect), a wrong password, bad settings. |
+| `stats` | What is reported to the ASL stats server (a stand-in server records it): every field app_rpt sends, key-ups and TX time counted per caller (two callers talking at once for 10 s = 20 s), kerchunks, time outs from the session limit, DTMF commands, keyed/keytime reports at key and unkey, and the node list, for the parrot and the hub. |
 | `opus-fec` | Opus with lost frames through a hub with and without FEC (`-DAMP_DISABLE_OPUS_FEC`). |
 
 ## Known results

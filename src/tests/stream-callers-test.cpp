@@ -24,6 +24,19 @@
  *
  * holdSec is how long all of the calls are up together. amplitude is a 
  * fraction of full scale for each tone (default 0.2).
+ *
+ * For checking the stats that a node reports, these environment variables 
+ * change what the calls do:
+ *   STREAM_CALLERS_TALK_SEC=n   Instead of talking from the moment each call is up,
+ *                               all calls talk for exactly n seconds (may be a 
+ *                               fraction), starting 2 seconds after all are up.
+ *   STREAM_CALLERS_DTMF=digits  The first call presses these keys, 1 second after 
+ *                               all are up.
+ *   STREAM_CALLERS_PORT_BASE=n  First local UDP port (default 4620). Use a different one for
+ *                               each run against the same node while earlier calls are still up.
+ *   STREAM_CALLERS_SILENT=1     The calls never talk.
+ *   STREAM_CALLERS_ALLOW_END=1  It isn't a failure if the node ends the calls
+ *                               (ex: the parrot session limit).
  */
 #include <sys/socket.h>
 #include <cmath>
@@ -61,7 +74,13 @@ class Tester : public MessageConsumer, public Runnable2 {
 public:
 
     Tester(Log& log, Clock& clock, const vector<double>& hz, double amp) 
-    :   _log(log), _clock(clock), _hz(hz), _amp(amp), _n(hz.size()) { }
+    :   _log(log), _clock(clock), _hz(hz), _amp(amp), _n(hz.size()) { 
+        if (getenv("STREAM_CALLERS_TALK_SEC"))
+            _talkMs = (uint64_t)(atof(getenv("STREAM_CALLERS_TALK_SEC")) * 1000);
+        _silent = getenv("STREAM_CALLERS_SILENT") != nullptr;
+        if (getenv("STREAM_CALLERS_DTMF"))
+            _dtmf = getenv("STREAM_CALLERS_DTMF");
+    }
 
     void setLine(unsigned side, LineIAX2* l) { _s[side].line = l; }
 
@@ -103,6 +122,25 @@ public:
         if (allUp() && _allUpMs == 0) {
             _allUpMs = _clock.timeMs();
             _log.info("All calls up");
+        }
+        // Key presses from the first call
+        if (_allUpMs != 0 && _dtmfIx < _dtmf.length() && 
+            _clock.timeMs() >= _allUpMs + 1000 + 200 * _dtmfIx) {
+            PayloadDtmfGen p;
+            p.symbol = _dtmf[_dtmfIx++];
+            MessageWrapper m(Message::Type::SIGNAL, Message::SignalType::DTMF_GEN,
+                sizeof(p), (const uint8_t*)&p, 0, 0);
+            m.setSource(LINE_ID_TEST, 0);
+            m.setDest(LINE_ID_BASE, _s[0].callId);
+            _s[0].line->consume(m);
+        }
+        if (_silent)
+            return;
+        // In the timed mode everyone talks together in the window
+        if (_talkMs != 0) {
+            const uint64_t now = _clock.timeMs();
+            if (_allUpMs == 0 || now < _allUpMs + 2000 || now >= _allUpMs + 2000 + _talkMs)
+                return;
         }
         for (unsigned side = 0; side < _n; side++)
             _talk(side, tickMs);
@@ -160,6 +198,10 @@ private:
     unsigned _started = 0;
     uint64_t _lastStartMs = 0, _allUpMs = 0;
     unsigned _holdMs = 10000;
+    uint64_t _talkMs = 0;
+    bool _silent = false;
+    string _dtmf;
+    unsigned _dtmfIx = 0;
 };
 
 int main(int argc, const char** argv) {
@@ -177,6 +219,7 @@ int main(int argc, const char** argv) {
             hz.push_back(atof(item.c_str()));
     }
     const double amp = argc > 4 ? atof(argv[4]) : 0.2;
+    const unsigned portBase = getenv("STREAM_CALLERS_PORT_BASE") ? atoi(getenv("STREAM_CALLERS_PORT_BASE")) : 4620;
     if (hz.empty() || hz.size() > MAX_SIDES) {
         cerr << "1 to " << MAX_SIDES << " tones" << endl;
         return 2;
@@ -196,7 +239,7 @@ int main(int argc, const char** argv) {
         lines[i]->setAuthenticationRequired(false);
         lines[i]->setAuthenticationChecked(false);
         tester.setLine(i, lines[i].get());
-        if (lines[i]->open(AF_INET, 4620 + i) != 0) {
+        if (lines[i]->open(AF_INET, portBase + i) != 0) {
             log.error("Unable to open line");
             return 3;
         }
@@ -229,7 +272,7 @@ int main(int argc, const char** argv) {
         cout << "FAIL: calls did not come up" << endl;
         return 1;
     }
-    if (tester.anyEnded()) {
+    if (tester.anyEnded() && getenv("STREAM_CALLERS_ALLOW_END") == nullptr) {
         cout << "FAIL: a call ended early" << endl;
         return 1;
     }

@@ -61,6 +61,7 @@ cc_test() {  # name sources...
 cc_test stream-callers-test $C/tests/stream-callers-test.cpp $IAX $TRANS $TOOLS itu-g711-codec/src/codec.cpp $CMSIS
 cc_test stream-test $C/tests/stream-test.cpp $C/StreamMixer.cpp $C/StreamConfig.cpp $C/Mp3Encoder.cpp \
     $C/Resampler.cpp $CMSIS -lmp3lame
+cc_test stats-counters-test $C/tests/stats-counters-test.cpp $C/StatsTask.cpp $TOOLS
 cc_test call-test $C/tests/call-test.cpp $IAX $TRANS $TOOLS itu-g711-codec/src/codec.cpp $CMSIS
 cc_test parrot-listen-test $C/tests/parrot-listen-test.cpp $IAX $TRANS $TOOLS itu-g711-codec/src/codec.cpp $CMSIS
 cc_test codec-assignment-test $C/tests/codec-assignment-test.cpp $C/IAX2Util.cpp \

@@ -148,7 +148,60 @@ void BridgeCall::init(Bridge* bridge, Log* log, Log* traceLog, Clock* clock,
     _bridgeOut.init(_log, _clock);
 }
 
+// A transmission with no explicit unkey is over after this long without audio
+#define STATS_HANG_MS (300)
+
+void BridgeCall::statsTick(StatsCounters& stats) {
+    // Transmitting means audio is arriving, and the far end hasn't said that
+    // it unkeyed (ASL nodes do, others just stop sending).
+    const uint64_t lastAudio = _bridgeIn.getLastAudioMs();
+    const bool active = lastAudio != 0 &&
+        !_clock->isPastWindow(lastAudio, STATS_HANG_MS) &&
+        lastAudio > _bridgeIn.getLastUnkeyMs();
+    if (active && !_statsKeyed) {
+        _statsKeyed = true;
+        _statsKeyStartMs = lastAudio;
+        // The first frame
+        _statsAccountedMs = _statsKeyStartMs;
+        stats.keyup(time(nullptr));
+        stats.addTxMs(BLOCK_PERIOD_MS);
+    } 
+    else if (active) {
+        // Count the time as it goes so a long transmission shows up while 
+        // it is happening
+        if (lastAudio > _statsAccountedMs) {
+            stats.addTxMs(lastAudio - _statsAccountedMs);
+            _statsAccountedMs = lastAudio;
+        }
+    }
+    else if (_statsKeyed) {
+        _statsEnd(stats);
+    }
+}
+
+void BridgeCall::_statsEnd(StatsCounters& stats) {
+    const uint64_t last = _bridgeIn.getLastAudioMs();
+    if (last > _statsAccountedMs)
+        stats.addTxMs(last - _statsAccountedMs);
+    const uint64_t duration = (last > _statsKeyStartMs ? last - _statsKeyStartMs : 0) 
+        + BLOCK_PERIOD_MS;
+    stats.unkey(time(nullptr), duration);
+    _statsKeyed = false;
+}
+
+void BridgeCall::_countCommand() {
+    if (_bridge && _bridge->_stats)
+        _bridge->_stats->addExecdCommand();
+}
+
 void BridgeCall::reset() {
+
+    // A call that ends in mid-transmission still counts
+    if (_statsKeyed) {
+        if (_bridge && _bridge->_stats)
+            _statsEnd(*_bridge->_stats);
+        _statsKeyed = false;
+    }
 
     _active = false;
     _mode = Mode::NORMAL;
@@ -388,21 +441,25 @@ void BridgeCall::consume(const Message& frame) {
         if (_mode == Mode::PARROT) {
             if (symbol == '0') {
                 if (_bridge->_parrotListenEnabled) {
+                    _countCommand();
                     _log->info("Call %u/%d entering the listen channel", _lineId, _callId);
                     _enterListenMode();
                 } else {
                     _log->info("Listen channel requested, but it is not enabled");
                 }
             } else if (symbol == '1') {
+                _countCommand();
                 _log->info("Starting sweep");
                 _loadSweep(_playQueue);
                 _parrotState = ParrotState::PLAYING_AFTER_RECORD;            
             } else if (symbol == '2') {
+                _countCommand();
                 _log->info("Starting tone");
                 // A 5 second tone at 440 Hz
                 _loadCw(0.5, 440, 50 * 5, _playQueue);
                 _parrotState = ParrotState::PLAYING_AFTER_RECORD;            
             } else if (symbol == '3') {
+                _countCommand();
                 _log->info("Generating white noise");
                 for (auto it = whiteNoise.begin(); it != whiteNoise.end(); it++)
                     _playQueue.push(PCM16Frame(*it));
@@ -411,6 +468,7 @@ void BridgeCall::consume(const Message& frame) {
             }
         } else if (_mode == Mode::PROGRAM) {
             if (symbol == '6') {
+                _countCommand();
                 _playQueue = std::queue<PCM16Frame>();
             }
         } else {
@@ -477,6 +535,8 @@ void BridgeCall::_normalOneSecTick() {
     if (_callMaxDurationMs != 0 && 
         _clock->isPastWindow(_callStartMs, _callMaxDurationMs)) {
         _log->info("Timing out call %u/%d", _lineId, _callId);
+        if (_bridge->_stats)
+            _bridge->_stats->addTimeout();
         _forceEnd();
     }
 }
@@ -514,6 +574,11 @@ void BridgeCall::_processTTSAudio(const Message& frame) {
 }
 
 void BridgeCall::_processDtmfCommand(const string& cmd) {
+
+    // Anything that isn't unrecognized counts as a command that was run
+    if ((cmd.starts_with("*3") && cmd.length() > 2) || cmd.starts_with("*71") || 
+        cmd.starts_with("*70") || cmd == "*76")
+        _countCommand();
 
     // *3xxxx connect to node
     if (cmd.starts_with("*3")) {
@@ -1007,6 +1072,8 @@ void BridgeCall::_parrotOneSecTick() {
             _clock->isPastWindow(_callStartMs, _callMaxDurationMs)) {
 
             _log->info("Timing out call %u/%d", _lineId, _callId);
+            if (_bridge->_stats)
+                _bridge->_stats->addTimeout();
 
             requestTTS("Parrot session ended. Goodbye!");
 

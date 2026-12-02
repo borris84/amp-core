@@ -437,6 +437,9 @@ void Bridge::audioRateTick(uint32_t tickMs) {
         }
     );
 
+    if (_stats)
+        _visitActiveCalls([this](BridgeCall& call) { call.statsTick(*_stats); return true; });
+
     // Perform mixing and create a mixed output for each active call
     for (unsigned i = 0; i < _calls.size(); i++) {
        
@@ -699,6 +702,19 @@ void Bridge::tenSecTick() {
             return true;
         }
     );
+
+    // The stats thread reads the node list directly. An empty list is 
+    // reported too so that nodes that have left go away.
+    if (_stats) {
+        string nodes;
+        for (const string& s : connectList) {
+            if (!nodes.empty())
+                nodes += ",";
+            nodes += "T";
+            nodes += s;
+        }
+        _stats->setNodeList(nodes);
+    }
 
     if (!connectList.empty()) {
 

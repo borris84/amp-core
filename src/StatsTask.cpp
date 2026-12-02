@@ -42,6 +42,46 @@ void StatsTask::configure(const char* url, const char* nodeNumber) {
     _nodeNumber = nodeNumber;
 }
 
+// The most often that a key/unkey report goes out
+static const uint32_t KEY_POST_MIN_INTERVAL_MS = 1000;
+
+std::string StatsTask::formatReport(const char* url, const char* node, 
+    time_t now, unsigned seq, const char* nodes, const char* version, 
+    long uptimeSec, const amp::StatsCounters::Snapshot& s) {
+    char msg[2048];
+    snprintf(msg, sizeof(msg), 
+        "%s?node=%s&time=%ld&seqno=%u&nodes=%s&apprptvers=%s&apprptuptime=%ld"
+        "&totalkerchunks=%u&totalkeyups=%u&totaltxtime=%llu&timeouts=%u"
+        "&totalexecdcommands=%u&keyed=%d&keytime=%u",
+        url, node, (long)now, seq, nodes, version, uptimeSec,
+        s.totalKerchunks, s.totalKeyups, (unsigned long long)(s.totalTxMs / 1000), 
+        s.timeouts, s.totalExecdCommands, s.keyed ? 1 : 0, s.keyTimeSec);
+    return msg;
+}
+
+std::string StatsTask::formatKeyReport(const char* url, const char* node,
+    time_t now, unsigned seq, const amp::StatsCounters::Snapshot& s) {
+    char msg[1024];
+    snprintf(msg, sizeof(msg), "%s?node=%s&time=%ld&seqno=%u&keyed=%d&keytime=%u",
+        url, node, (long)now, seq, s.keyed ? 1 : 0, s.keyTimeSec);
+    return msg;
+}
+
+void StatsTask::quarterSecTick() {
+    // Like app_rpt, a key or unkey is reported right away (but not more than 
+    // once a second, however busy it gets)
+    if (!_counters || _url.empty() || _nodeNumber.empty())
+        return;
+    const amp::StatsCounters::Snapshot s = _counters->snapshot(time(0));
+    if (s.keyEventSeq == _lastKeyEventSeq)
+        return;
+    if (_lastKeyPostMs != 0 && !_clock.isPast(_lastKeyPostMs + KEY_POST_MIN_INTERVAL_MS))
+        return;
+    _lastKeyEventSeq = s.keyEventSeq;
+    _lastKeyPostMs = _clock.time();
+    _post(formatKeyReport(_url.c_str(), _nodeNumber.c_str(), time(0), _seqCounter++, s));
+}
+
 void StatsTask::tenSecTick() {
     if (_clock.isPast(_lastAttemptMs + _intervalMs)) {
         _lastAttemptMs = _clock.time();
@@ -52,26 +92,30 @@ void StatsTask::tenSecTick() {
 
 void StatsTask::_doStats() {  
     
-    char msg[2048];
-    snprintf(msg, sizeof(msg), 
-        "%s?node=%s&time=%ld&seqno=%u&nodes=%s&apprptvers=%s&apprptuptime=%ld&totalkerchunks=0&totalkeyups=0&totaltxtime=0&timeouts=0&totalexecdcommands=0&keyed=0&keytime=0",
-        _url.c_str(),
-        _nodeNumber.c_str(),
-        time(0),
-        _seqCounter++,
-        _nodeList.c_str(),
-        _version.c_str(),
-        time(0) - _startTime);
+    amp::StatsCounters::Snapshot s = { 0 };
+    std::string nodes = _nodeList;
+    if (_counters) {
+        s = _counters->snapshot(time(0));
+        nodes = _counters->getNodeList();
+        // This report includes the key state, so a key report isn't needed
+        _lastKeyEventSeq = s.keyEventSeq;
+    }
+    _post(formatReport(_url.c_str(), _nodeNumber.c_str(), time(0), _seqCounter++,
+        nodes.c_str(), _version.c_str(), time(0) - _startTime, s));
+}
 
-    //_log.info("Stats URL: %s", msg);
-    
+void StatsTask::_post(const std::string& msg) {
+
     CURL* curl = curl_easy_init();
 
     curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
+    // Don't let a stats server that isn't answering hold up this thread
+    curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 5L);
+    curl_easy_setopt(curl, CURLOPT_TIMEOUT, 10L);
     curl_easy_setopt(curl, CURLOPT_USERAGENT, AST_CURL_USER_AGENT);
     curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, _writeCallback);
     curl_easy_setopt(curl, CURLOPT_WRITEDATA, this);
-    curl_easy_setopt(curl, CURLOPT_URL, msg);    
+    curl_easy_setopt(curl, CURLOPT_URL, msg.c_str());    
     // cache the CA cert bundle in memory for a week 
     curl_easy_setopt(curl, CURLOPT_CA_CACHE_TIMEOUT, 604800L);
 

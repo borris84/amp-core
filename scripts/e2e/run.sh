@@ -3,7 +3,7 @@
 #
 #   run.sh [--build-only] [suite ...]
 #
-# Suites: unit codecs auth app-greeting listen opus-fec stream  (default: all)
+# Suites: unit codecs auth app-greeting listen opus-fec stream stats  (default: all)
 #
 # Environment:
 #   PARROT_DIR  asl-parrot checkout    (default: two levels above amp-core's parent)
@@ -22,7 +22,7 @@ PLATFORM=()
 BUILD_ONLY=0
 if [ "${1:-}" = "--build-only" ]; then BUILD_ONLY=1; shift; fi
 SUITES=("$@")
-[ ${#SUITES[@]} -eq 0 ] && SUITES=(unit codecs auth app-greeting listen opus-fec stream)
+[ ${#SUITES[@]} -eq 0 ] && SUITES=(unit codecs auth app-greeting listen opus-fec stream stats)
 
 MOUNTS=(-v "$HUB_DIR":/hub:ro -v "$PARROT_DIR":/parrot:ro -v "$CORE":/core:ro -v "$HERE":/e2e:ro -v "$VOLUME":/work)
 

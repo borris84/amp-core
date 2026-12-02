@@ -17,10 +17,12 @@
 #pragma once
 
 #include <curl/curl.h>
+#include <string>
 
 #include "kc1fsz-tools/fixedstring.h"
 
 #include "Runnable2.h"
+#include "StatsCounters.h"
 
 namespace kc1fsz {
 
@@ -46,13 +48,44 @@ public:
      */
     void setNodeList(const char* nodeList) { _nodeList = nodeList; }
 
+    /**
+     * The activity counters (keyups, TX time, etc.) and the connected node
+     * list. They are read here from a different thread than the one that 
+     * updates them. If these are set then they provide the node list too.
+     */
+    void setCounters(const amp::StatsCounters* counters) { _counters = counters; }
+
+    /**
+     * @param ms How often the full report is sent. ASL's own default is 60 
+     * seconds (30 minimum), this one 180.
+     */
+    void setIntervalMs(uint32_t ms) { _intervalMs = ms; }
+
+    /**
+     * Builds the query string for the periodic report, in the form that 
+     * app_rpt uses.
+     *
+     * @param txMs Total TX time in ms (reported in seconds).
+     */
+    static std::string formatReport(const char* url, const char* node, 
+        time_t now, unsigned seq, const char* nodes, const char* version, 
+        long uptimeSec, const amp::StatsCounters::Snapshot& s);
+
+    /**
+     * Builds the short report sent right after a key/unkey event.
+     */
+    static std::string formatKeyReport(const char* url, const char* node,
+        time_t now, unsigned seq, const amp::StatsCounters::Snapshot& s);
+
     // ----- Runnable -----------------------------------------------------------
 
+    void quarterSecTick();
     void tenSecTick();
 
 private:
 
     void _doStats();
+    void _post(const std::string& url);
 
     static size_t _writeCallback(void* contents, size_t size, size_t nmemb, void* userp);
     void _writeCallback2(const char* contents, size_t size);
@@ -64,6 +97,9 @@ private:
     fixedstring _url;
     fixedstring _nodeNumber;
     std::string _nodeList;
+    const amp::StatsCounters* _counters = nullptr;
+    uint32_t _lastKeyEventSeq = 0;
+    uint32_t _lastKeyPostMs = 0;
 
     // Here is were we accumulate the received data
     static const unsigned RESULT_AREA_SIZE = 128;
