@@ -668,6 +668,19 @@ target_include_directories(voter-test PRIVATE src)
 target_include_directories(voter-test PRIVATE include)
 target_include_directories(voter-test PRIVATE kc1fsz-tools-cpp/include)
 
+# ----- audio-file-test
+
+add_executable(audio-file-test
+  src/tests/audio-file-test.cpp
+  src/AudioFile.cpp
+  src/Resampler.cpp
+  itu-g711-codec/src/codec.cpp
+  cmsis-dsp-mock/src/main.cpp
+  cmsis-dsp-mock/src/main-float.cpp
+)
+target_include_directories(audio-file-test PRIVATE src include kc1fsz-tools-cpp/include
+  itu-g711-codec/src cmsis-dsp-mock/include)
+
 # ----- call-test (end-to-end call test against a conference node, see the file)
 
 add_executable(call-test

@@ -17,6 +17,7 @@
 #pragma once
 
 #include <queue>
+#include <vector>
 #include <string>
 
 // 3rd party
@@ -163,6 +164,16 @@ public:
         unsigned postSilenceMs = 0);
 
     /**
+     * Plays pre-loaded 48K audio to this caller only, once delayMs has 
+     * passed. Nothing is sent to the caller during the delay. Replaces any
+     * audio that was scheduled and hasn't started yet.
+     *
+     * @param frames Must stay valid for the life of the call (ex: loaded 
+     *   once at startup).
+     */
+    void scheduleAudio(const std::vector<PCM16Frame>* frames, uint32_t delayMs);
+
+    /**
      * This extracts the call's contribution (if any) to the audio frame for the 
      * designated tick interval.
      * 
@@ -274,6 +285,9 @@ private:
 
     // The audio waiting to be sent to the caller in PCM16 48K format.
     std::queue<PCM16Frame> _playQueue;
+    // Audio waiting to be put on the play queue (see scheduleAudio())
+    const std::vector<PCM16Frame>* _scheduledAudio = nullptr;
+    uint64_t _scheduledAudioMs = 0;
 
     // Used to gather DTMF symbols from the peer
     std::string _dtmfAccumulator;

@@ -173,6 +173,8 @@ void BridgeCall::reset() {
     _captureQueue = std::queue<PCM16Frame>();
     _captureQueueDepth = 0;
     _playQueue = std::queue<PCM16Frame>();
+    _scheduledAudio = nullptr;
+    _scheduledAudioMs = 0;
     _parrotState = ParrotState::NONE;
     _parrotStateStartMs = 0;
     _lastUnkeyProcessedMs = 0;
@@ -419,6 +421,14 @@ void BridgeCall::consume(const Message& frame) {
 void BridgeCall::audioRateTick(uint32_t tickMs) {
 
     _bridgeIn.audioRateTick(tickMs);
+
+    // Is scheduled audio due? It all goes on the play queue at once so that 
+    // it stays in one piece if other audio (ex: TTS) is queued later.
+    if (_scheduledAudio && _clock->timeMs() >= _scheduledAudioMs) {
+        for (const PCM16Frame& f : *_scheduledAudio)
+            _playQueue.push(f);
+        _scheduledAudio = nullptr;
+    }
 
     if (_mode == Mode::TONE) {
         _toneAudioRateTick(tickMs);
@@ -1001,6 +1011,11 @@ void BridgeCall::_processParrotTTS_END(const Message& frame) {
 void BridgeCall::requestTTS(const char* prompt, 
     unsigned preSilenceMs, unsigned postSilenceMs) {
     _requestTTS(Message::Type::TTS_REQ, prompt, preSilenceMs, postSilenceMs);
+}
+
+void BridgeCall::scheduleAudio(const std::vector<PCM16Frame>* frames, uint32_t delayMs) {
+    _scheduledAudio = (frames && !frames->empty()) ? frames : nullptr;
+    _scheduledAudioMs = _clock->timeMs() + delayMs;
 }
 
 void BridgeCall::requestPlayFile(const char* fullFileName, 

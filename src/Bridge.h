@@ -89,6 +89,17 @@ public:
      */
     void setGreeting(const char* greeting);
 
+    /**
+     * Sets optional audio that is played to each new app caller (ASL App
+     * Authentication) after a delay, like the "connected to node" playback
+     * in the ASL3 [allstar-public] dialplan (which waits 3 seconds). Only 
+     * the app caller hears it.
+     *
+     * @param frames 48K audio (see loadAudioFile48K()). Must stay valid while 
+     *   the Bridge is running. Null or empty turns this off.
+     */
+    void setAppGreetingAudio(const std::vector<PCM16Frame>* frames, unsigned delayMs);
+
     void setParrotLevelThresholds(std::vector<int>& thresholds);
 
     unsigned getCallCount() const;
@@ -144,6 +155,8 @@ private:
 
     std::string _nodeNumber;
     std::string _greetingText;
+    const std::vector<PCM16Frame>* _appGreetingAudio = nullptr;
+    unsigned _appGreetingDelayMs = 3000;
     std::vector<std::string> _kerchunkFilterNodes;
     unsigned _kerchunkFilterDelayMs;
 

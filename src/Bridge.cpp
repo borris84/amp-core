@@ -91,6 +91,11 @@ void Bridge::setGreeting(const char* greeting) {
         _greetingText.clear();
 }
 
+void Bridge::setAppGreetingAudio(const std::vector<PCM16Frame>* frames, unsigned delayMs) {
+    _appGreetingAudio = (frames && !frames->empty()) ? frames : nullptr;
+    _appGreetingDelayMs = delayMs;
+}
+
 void Bridge::setParrotLevelThresholds(std::vector<int>& thresholds) {
     _parrotLevelThresholds = thresholds;
 }
@@ -302,6 +307,9 @@ void Bridge::consume(const Message& msg) {
             if (!payload.originated && call.isNormal()) {
                 if (!_greetingText.empty())       
                     call.requestTTS(_greetingText.c_str());
+                // App callers can get a sound file after a delay (like ASL3)
+                if (payload.appClient && _appGreetingAudio) 
+                    call.scheduleAudio(_appGreetingAudio, _appGreetingDelayMs);
             } 
 
             // Announce the new connection to all of the *other* active calls
