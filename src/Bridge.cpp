@@ -104,6 +104,20 @@ void Bridge::setParrotListen(bool enabled, const char* prompt, float duckDb) {
     _parrotListenDuckGain = std::pow(10.0f, -duckDb / 20.0f);
 }
 
+bool Bridge::setParrotArchive(const char* dir) {
+    if (dir == nullptr || dir[0] == 0)
+        return false;
+    auto archive = std::make_unique<WavArchive>(_log);
+    std::string err;
+    if (!archive->start(dir, err)) {
+        _log.error("Not archiving: %s", err.c_str());
+        return false;
+    }
+    _archive = std::move(archive);
+    _log.info("Archiving what callers send to the parrot in %s", dir);
+    return true;
+}
+
 void Bridge::setParrotSummaryFile(const char* fileName) {
     if (fileName == nullptr || fileName[0] == 0)
         return;

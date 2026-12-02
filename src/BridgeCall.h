@@ -431,6 +431,15 @@ private:
     void _assembleSummary();
     void _loadSilenceMs(unsigned ms, std::queue<PCM16Frame>& queue) const;
 
+    // The archive of what this caller sends to the parrot (see Bridge::setParrotArchive)
+    void _archiveFrame(const int16_t* pcm, unsigned samples, unsigned sampleRate, bool silent);
+    void _archiveTick();
+    void _archiveClose();
+    uint32_t _archiveId = 0;
+    uint64_t _archiveStartMs = 0;
+    uint64_t _archiveLastMs = 0;
+    unsigned _archiveSilentBlocks = 0;
+
     enum ParrotState {
         NONE,
         ACTIVE,

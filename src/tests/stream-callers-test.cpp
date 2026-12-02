@@ -47,6 +47,9 @@
  *                               (anything that isn't the 500 Hz tone), T the caller's own 
  *                               tone being played back (call 1 must talk at 500 Hz), G a
  *                               gap with nothing sent (not keyed).
+ *   STREAM_CALLERS_CODEC=name     The CODEC to ask for: ulaw, slin8, slin16 (default), g722,
+ *                               slin48 or opus (the node has to have it turned on).
+ *   STREAM_CALLERS_TALK_REPEAT=n  Talk n times (STREAM_CALLERS_TALK_SEC each, 3 s apart).
  *   STREAM_CALLERS_USER/_SECRET  Call as this user with this password (default: the
  *                               public user "radio").
  *   STREAM_CALLERS_SILENT=1     The calls never talk.
@@ -82,7 +85,7 @@ using namespace kc1fsz;
 static const unsigned MAX_SIDES = 8;
 static const unsigned LINE_ID_BASE = 1;
 static const unsigned LINE_ID_TEST = 20;
-static const CODECType CODEC = CODECType::IAX2_CODEC_SLIN_16K;
+static CODECType CODEC = CODECType::IAX2_CODEC_SLIN_16K;
 static const unsigned STAGGER_MS = 1500;
 
 static LineIAX2::Call callSpace[MAX_SIDES][2];
@@ -95,6 +98,8 @@ public:
         if (getenv("STREAM_CALLERS_TALK_SEC"))
             _talkMs = (uint64_t)(atof(getenv("STREAM_CALLERS_TALK_SEC")) * 1000);
         _silent = getenv("STREAM_CALLERS_SILENT") != nullptr;
+        if (getenv("STREAM_CALLERS_TALK_REPEAT"))
+            _repeat = max(1, atoi(getenv("STREAM_CALLERS_TALK_REPEAT")));
         _waitGreeting = getenv("STREAM_CALLERS_WAIT_GREETING") != nullptr;
         _timeline = getenv("STREAM_CALLERS_RX_TIMELINE") != nullptr;
         if (getenv("STREAM_CALLERS_PL"))
@@ -185,7 +190,8 @@ public:
                 return;
             }
             const uint64_t start = _waitGreeting ? _talkStartMs : _allUpMs + 2000;
-            if (now < start || now >= start + _talkMs)
+            const uint64_t period = _talkMs + 3000;
+            if (now < start || now >= start + _repeat * period || (now - start) % period >= _talkMs)
                 return;
         }
         for (unsigned side = 0; side < _n; side++)
@@ -302,6 +308,7 @@ private:
     uint64_t _lastStartMs = 0, _allUpMs = 0;
     unsigned _holdMs = 10000;
     uint64_t _talkMs = 0;
+    unsigned _repeat = 1;
     bool _timeline = false;
     vector<pair<char, unsigned>> _runs;
     char _runKind = 0;
@@ -335,6 +342,16 @@ int main(int argc, const char** argv) {
             hz.push_back(atof(item.c_str()));
     }
     const double amp = argc > 4 ? atof(argv[4]) : 0.2;
+    if (getenv("STREAM_CALLERS_CODEC")) {
+        const string c = getenv("STREAM_CALLERS_CODEC");
+        if (c == "ulaw") CODEC = CODECType::IAX2_CODEC_G711_ULAW;
+        else if (c == "slin8") CODEC = CODECType::IAX2_CODEC_SLIN_8K;
+        else if (c == "slin16") CODEC = CODECType::IAX2_CODEC_SLIN_16K;
+        else if (c == "g722") CODEC = CODECType::IAX2_CODEC_G722;
+        else if (c == "slin48") CODEC = CODECType::IAX2_CODEC_SLIN_48K;
+        else if (c == "opus") CODEC = CODECType::IAX2_CODEC_OPUS;
+        else { cerr << "Unknown CODEC " << c << endl; return 2; }
+    }
     const unsigned portBase = getenv("STREAM_CALLERS_PORT_BASE") ? atoi(getenv("STREAM_CALLERS_PORT_BASE")) : 4620;
     if (hz.empty() || hz.size() > MAX_SIDES) {
         cerr << "1 to " << MAX_SIDES << " tones" << endl;
@@ -344,6 +361,10 @@ int main(int argc, const char** argv) {
     MTLog log;
     NullLog traceLog;
     StdClock clock;
+    // Allowed to ask for these (they are off unless they are turned on)
+    setCodecEnabled(CODECType::IAX2_CODEC_G722, true);
+    setCodecEnabled(CODECType::IAX2_CODEC_OPUS, true);
+    setCodecEnabled(CODECType::IAX2_CODEC_SLIN_48K, true);
     Tester tester(log, clock, hz, amp);
     tester.setHoldMs(holdMs);
 

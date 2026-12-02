@@ -145,6 +145,9 @@ void BridgeCall::init(Bridge* bridge, Log* log, Log* traceLog, Clock* clock,
     else 
         _netTestBindAddr.clear();
     _bridgeIn.init(_log, _traceLog, _clock);
+    _bridgeIn.setNativeTap([this](const int16_t* pcm, unsigned n, unsigned rate, bool silent) {
+        _archiveFrame(pcm, n, rate, silent);
+    });
     _bridgeOut.init(_log, _clock);
 }
 
@@ -194,7 +197,57 @@ void BridgeCall::_countCommand(const std::string& command) {
         _bridge->_stats->addExecdCommand(command.c_str());
 }
 
+// The archive: a file for each transmission to the parrot, ended after this long 
+// without any audio (the far end stops sending when it unkeys), after this many 
+// blocks of nothing but digital silence (some stations send those all the time), 
+// or when it reaches this length (so that nothing grows forever).
+#define ARCHIVE_HANG_MS (300)
+#define ARCHIVE_MAX_SILENT_BLOCKS (50)
+#define ARCHIVE_MAX_FILE_MS (10 * 60 * 1000)
+
+void BridgeCall::_archiveFrame(const int16_t* pcm, unsigned samples, unsigned sampleRate, 
+    bool silent) {
+    // Only what is sent to the parrot, not what the parrot plays back
+    if (!_bridge || !_bridge->_archive || !_active || _mode != Mode::PARROT)
+        return;
+    const uint64_t now = _clock->timeMs();
+    if (_archiveId != 0 && now - _archiveStartMs >= ARCHIVE_MAX_FILE_MS)
+        _archiveClose();
+    if (_archiveId == 0) {
+        // A file starts with sound
+        if (silent)
+            return;
+        // The node number, or the call sign if this is an app
+        _archiveId = _bridge->_archive->open(_remoteNodeNumber, sampleRate);
+        _archiveStartMs = now;
+        _archiveSilentBlocks = 0;
+    }
+    if (silent) {
+        if (++_archiveSilentBlocks > ARCHIVE_MAX_SILENT_BLOCKS) {
+            _archiveClose();
+            return;
+        }
+    } else {
+        _archiveSilentBlocks = 0;
+    }
+    _bridge->_archive->write(_archiveId, pcm, samples);
+    _archiveLastMs = now;
+}
+
+void BridgeCall::_archiveTick() {
+    if (_archiveId != 0 && _clock->timeMs() > _archiveLastMs + ARCHIVE_HANG_MS)
+        _archiveClose();
+}
+
+void BridgeCall::_archiveClose() {
+    if (_archiveId != 0 && _bridge && _bridge->_archive)
+        _bridge->_archive->close(_archiveId);
+    _archiveId = 0;
+}
+
 void BridgeCall::reset() {
+
+    _archiveClose();
 
     // A call that ends in mid-transmission still counts
     if (_statsKeyed) {
@@ -495,6 +548,8 @@ void BridgeCall::consume(const Message& frame) {
 }
 
 void BridgeCall::audioRateTick(uint32_t tickMs) {
+
+    _archiveTick();
 
     _bridgeIn.audioRateTick(tickMs);
 

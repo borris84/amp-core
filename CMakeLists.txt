@@ -592,6 +592,7 @@ add_executable(unit-test
   src/LineParrot.cpp
   src/SubAudibleDetector.cpp
   src/ParrotSummary.cpp
+  src/WavArchive.cpp
   src/LineRadio.cpp
   src/IAX2FrameFull.cpp
   src/IAX2Util.cpp

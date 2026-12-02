@@ -66,6 +66,17 @@ public:
 
     void setSink(std::function<void(const Message& msg)> sink) { _sink = sink; }
 
+    /**
+     * Called with every block of audio that this call sends us, as the CODEC delivers it: 
+     * at the CODEC's own sampling rate (8000, 16000 or 48000), after the 
+     * decoding and the loss concealment and before it is resampled to the 48K
+     * that is used inside. Used to archive what callers send.
+     * @param silent True if every sample in the block is zero.
+     */
+    using NativeTap = std::function<void(const int16_t* pcm, unsigned samples, 
+        unsigned sampleRate, bool silent)>;
+    void setNativeTap(NativeTap tap) { _nativeTap = tap; }
+
     void setJitterBufferInitialMargin(unsigned ms);
 
     void setCodec(CODECType codecType);
@@ -164,7 +175,8 @@ private:
     CODECType _codecType = CODECType::IAX2_CODEC_UNKNOWN;
 
     // Last time audio was processed 
-    uint64_t _lastAudioMs = 0; 
+    uint64_t _lastAudioMs = 0;
+    NativeTap _nativeTap = nullptr; 
 
     // Current status, used to detect transitions  
     bool _activeStatus = false;

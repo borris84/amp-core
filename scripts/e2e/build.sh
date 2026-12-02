@@ -68,6 +68,7 @@ cc_test node-commands-test $C/tests/node-commands-test.cpp $C/NodeCommands.cpp $
 c++ -std=c++23 -O2 -Wall -Wpedantic -o $W/bin/amp-rx $C/tools/amp-rx.cpp || { echo "amp-rx build failed"; exit 1; }
 cc_test tone-detect-test $C/tests/tone-detect-test.cpp $C/SubAudibleDetector.cpp
 cc_test parrot-summary-test $C/tests/parrot-summary-test.cpp $C/ParrotSummary.cpp
+cc_test wav-archive-test $C/tests/wav-archive-test.cpp $C/WavArchive.cpp $TOOLS
 cc_test call-test $C/tests/call-test.cpp $IAX $TRANS $TOOLS itu-g711-codec/src/codec.cpp $CMSIS
 cc_test parrot-listen-test $C/tests/parrot-listen-test.cpp $IAX $TRANS $TOOLS itu-g711-codec/src/codec.cpp $CMSIS
 cc_test codec-assignment-test $C/tests/codec-assignment-test.cpp $C/IAX2Util.cpp \

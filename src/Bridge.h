@@ -16,6 +16,7 @@
  */
 #pragma once
 
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -34,6 +35,7 @@
 #include "BridgeTap.h"
 #include "StatsCounters.h"
 #include "ParrotSummary.h"
+#include "WavArchive.h"
 
 using json = nlohmann::json;
 
@@ -146,6 +148,15 @@ public:
     void setParrotSpeakDelayMs(unsigned ms) { _parrotSpeakDelayMs = ms; }
 
     /**
+     * Turns on archiving of the audio that callers send to the parrot (not what the
+     * parrot plays back): a WAV file in this folder for each transmission, at the 
+     * CODEC's own sampling rate (8000, 16000 or 48000), named 
+     * YYYY-MM-DD-HH-MM-SS-<node number or call sign>.wav. Off unless this is called.
+     * @returns False (and says why in the log) if the folder can't be used.
+     */
+    bool setParrotArchive(const char* dir);
+
+    /**
      * Gives the tap a copy of the audio of every call, every tick (see 
      * BridgeTap). Parrot sessions contribute what the parrot sends the caller 
      * plus the caller's live audio, other calls contribute what they say.
@@ -223,6 +234,7 @@ private:
     bool _parrotToneDetect = true;
     unsigned _parrotSpeakDelayMs = 500;
     ParrotSummary _parrotSummary;
+    std::unique_ptr<WavArchive> _archive;
     void _reloadParrotSummary();
     bool _parrotListenEnabled = false;
     std::string _parrotListenPrompt;

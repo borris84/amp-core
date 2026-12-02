@@ -257,6 +257,16 @@ void BridgeIn::_handleJitBufOut(const Message& frame) {
             }
         }
 
+        // The audio as it came from the CODEC, for the archive
+        if (_nativeTap) {
+            const unsigned n = codecBlockSize(_codecType);
+            bool silent = true;
+            for (unsigned i = 0; i < n && silent; i++)
+                if (pcm2[i] != 0)
+                    silent = false;
+            _nativeTap(pcm2, n, n * (1000 / BLOCK_PERIOD_MS), silent);
+        }
+
         // Resample PCM data up to 48K
         int16_t pcm48k[BLOCK_SIZE_48K];
         _resampler.resample(pcm2, codecBlockSize(_codecType), 
