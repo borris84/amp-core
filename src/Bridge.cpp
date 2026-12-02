@@ -437,8 +437,10 @@ void Bridge::audioRateTick(uint32_t tickMs) {
         }
     );
 
-    if (_stats)
+    if (_stats) {
         _visitActiveCalls([this](BridgeCall& call) { call.statsTick(*_stats); return true; });
+        _publishStatus();
+    }
 
     // Perform mixing and create a mixed output for each active call
     for (unsigned i = 0; i < _calls.size(); i++) {
@@ -616,6 +618,36 @@ void Bridge::_mixListenChannel(uint32_t tickMs) {
 }
 
 /**
+ * Publishes what the node is doing right now for the local status commands.
+ * Only touches the shared state when something changed.
+ */
+void Bridge::_publishStatus() {
+    StatsCounters::NodeStatus s;
+    s.parrotMode = (_defaultMode == BridgeCall::Mode::PARROT);
+    s.timeoutTimer = s.parrotMode && _parrotSessionLimitMs != 0;
+    for (unsigned i = 0; i < _calls.size(); i++) {
+        const BridgeCall& c = _calls[i];
+        if (!c.isActive())
+            continue;
+        if (c.isTransmitting())
+            s.rxKeyed = true;
+        if (c.isOutputActiveRecently())
+            s.txKeyed = true;
+        if (!c.isPermanent()) {
+            StatsCounters::Link l;
+            l.name = c.getRemoteNodeNumber();
+            l.keyed = c.isTransmitting();
+            s.links.push_back(l);
+        }
+    }
+    if (!_lastStatusSet || !(s == _lastStatus)) {
+        _stats->setNodeStatus(s);
+        _lastStatus = s;
+        _lastStatusSet = true;
+    }
+}
+
+/**
  * Hands the tap this tick's audio. This has to happen after the mixing, since
  * the parrot output is only known then, and before the audio is cleared.
  */
@@ -642,6 +674,14 @@ void Bridge::_runTap() {
 }
 
 void Bridge::oneSecTick() {
+
+    if (_stats) {
+        time_t now = time(nullptr);
+        struct tm t;
+        localtime_r(&now, &t);
+        _stats->rollDay((t.tm_year + 1900) * 1000 + t.tm_yday + 1);
+    }
+
 
     // Tick each call
     _visitActiveCalls(

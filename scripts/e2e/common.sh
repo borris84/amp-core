@@ -2,6 +2,7 @@
 W=/work
 HUB=$W/hub-build/amp-hub
 PARROT=$W/parrot-build/asl-parrot
+SERVER=$W/server-build/amp-server
 CALL=$W/bin/call-test
 LISTEN=$W/bin/parrot-listen-test
 export LD_LIBRARY_PATH=$W/hub-build/libpiper:$W/hub-build/libpiper/lib

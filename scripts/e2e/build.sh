@@ -13,7 +13,8 @@ SYNC="rsync -a --delete --exclude=.git --exclude=.DS_Store"
 echo "--- sources"
 $SYNC /hub/ $W/hub/
 $SYNC /parrot/ $W/parrot/
-for d in $W/hub/amp-core $W/parrot/amp-core; do
+[ -d /server ] && $SYNC /server/ $W/server/
+for d in $W/hub/amp-core $W/parrot/amp-core $( [ -d /server ] && echo $W/server/amp-core ); do
     $SYNC /core/src/ $d/src/
     $SYNC /core/include/ $d/include/
 done
@@ -28,6 +29,7 @@ build() {  # name dir builddir target [extra cmake args]
 }
 build hub $W/hub $W/hub-build "amp-hub piper_voice"
 build parrot $W/parrot $W/parrot-build asl-parrot
+[ -d /server ] && build server $W/server $W/server-build "amp-server amp-server-rx"
 # A hub without the Opus FEC branch, for the opus-fec suite
 build hub-nofec $W/hub $W/hub-build-nofec amp-hub -DCMAKE_CXX_FLAGS=-DAMP_DISABLE_OPUS_FEC
 
@@ -62,6 +64,8 @@ cc_test stream-callers-test $C/tests/stream-callers-test.cpp $IAX $TRANS $TOOLS 
 cc_test stream-test $C/tests/stream-test.cpp $C/StreamMixer.cpp $C/StreamConfig.cpp $C/Mp3Encoder.cpp \
     $C/Resampler.cpp $CMSIS -lmp3lame
 cc_test stats-counters-test $C/tests/stats-counters-test.cpp $C/StatsTask.cpp $TOOLS
+cc_test node-commands-test $C/tests/node-commands-test.cpp $C/NodeCommands.cpp $C/ControlServer.cpp $C/NodeControl.cpp $TOOLS
+c++ -std=c++23 -O2 -Wall -Wpedantic -o $W/bin/amp-rx $C/tools/amp-rx.cpp || { echo "amp-rx build failed"; exit 1; }
 cc_test call-test $C/tests/call-test.cpp $IAX $TRANS $TOOLS itu-g711-codec/src/codec.cpp $CMSIS
 cc_test parrot-listen-test $C/tests/parrot-listen-test.cpp $IAX $TRANS $TOOLS itu-g711-codec/src/codec.cpp $CMSIS
 cc_test codec-assignment-test $C/tests/codec-assignment-test.cpp $C/IAX2Util.cpp \

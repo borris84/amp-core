@@ -1,0 +1,70 @@
+/**
+ * Copyright (C) 2026, Ampersand project contributors
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+#pragma once
+
+#include <ctime>
+#include <memory>
+#include <string>
+
+#include "ControlServer.h"
+#include "NodeCommands.h"
+#include "StatsCounters.h"
+
+namespace kc1fsz {
+
+class Log;
+
+    namespace amp {
+
+/**
+ * The local command socket of a node (what scripts use instead of 
+ * "asterisk -rx"), set up from the environment:
+ *
+ *   AMP_CONTROL_SOCKET       Where the socket is. OFF turns it off. The default 
+ *                            is the one passed to startFromEnv().
+ *   AMP_CONTROL_SOCKET_MODE  Permissions in octal (default 660). Use 666 to let
+ *                            any user on the machine query the node.
+ */
+class NodeControl {
+public:
+
+    NodeControl(Log& log, const std::string& nodeNumber, const StatsCounters& counters);
+    ~NodeControl();
+
+    /**
+     * @param defaultPath Used when neither overridePath nor AMP_CONTROL_SOCKET 
+     *   is set.
+     * @param overridePath For example from a command line argument. It wins over
+     *   AMP_CONTROL_SOCKET (OFF still turns it off).
+     * @returns True if the socket is up. A failure is logged once and is
+     *   not fatal.
+     */
+    bool startFromEnv(const std::string& defaultPath, const std::string& overridePath = "");
+
+    bool start(const std::string& path, unsigned mode);
+
+    void stop();
+
+private:
+
+    Log& _log;
+    NodeCommands _commands;
+    std::unique_ptr<ControlServer> _server;
+};
+
+    }
+}

@@ -208,6 +208,9 @@ private:
 
     void _mixListenChannel(uint32_t tickMs);
     void _runTap();
+    void _publishStatus();
+    StatsCounters::NodeStatus _lastStatus;
+    bool _lastStatusSet = false;
 
     BridgeTap* _tap = nullptr;
     StatsCounters* _stats = nullptr;

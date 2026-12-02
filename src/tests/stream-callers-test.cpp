@@ -34,6 +34,8 @@
  *                               all are up.
  *   STREAM_CALLERS_PORT_BASE=n  First local UDP port (default 4620). Use a different one for
  *                               each run against the same node while earlier calls are still up.
+ *   STREAM_CALLERS_USER/_SECRET  Call as this user with this password (default: the
+ *                               public user "radio").
  *   STREAM_CALLERS_SILENT=1     The calls never talk.
  *   STREAM_CALLERS_ALLOW_END=1  It isn't a failure if the node ends the calls
  *                               (ex: the parrot session limit).
@@ -209,7 +211,10 @@ int main(int argc, const char** argv) {
         cerr << "Usage: stream-callers-test <host:port/node> <holdSec> <hz,hz,...> [amplitude]" << endl;
         return 2;
     }
-    const string target = string("iax:radio@") + argv[1] + ",none";
+    // A node that only takes private callers needs a user and password
+    const string user = getenv("STREAM_CALLERS_USER") ? getenv("STREAM_CALLERS_USER") : "radio";
+    const string secret = getenv("STREAM_CALLERS_SECRET") ? getenv("STREAM_CALLERS_SECRET") : "none";
+    const string target = "iax:" + user + "@" + argv[1] + "," + secret;
     const unsigned holdMs = (unsigned)(atof(argv[2]) * 1000);
     vector<double> hz;
     {

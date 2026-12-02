@@ -125,6 +125,10 @@ public:
      * seconds.
      */
     bool isInputActiveRecently() const { return _bridgeIn.isActiveRecently(); }
+    /** @returns True if audio is being sent to the far end. */
+    bool isOutputActiveRecently() const { return _bridgeOut.isActiveRecently(); }
+    /** @returns True if the far end is transmitting to us (see statsTick()). */
+    bool isTransmitting() const { return _statsKeyed; }
 
     bool equals(const BridgeCall& other) const { 
         return _active && _lineId == other._lineId && _callId == other._callId; 
@@ -442,7 +446,7 @@ private:
     uint64_t _statsKeyStartMs = 0;
     uint64_t _statsAccountedMs = 0;
     void _statsEnd(StatsCounters& stats);
-    void _countCommand();
+    void _countCommand(const std::string& command);
     Poker::Result _netTestResult;
     static constexpr const char* PARROT_TALKER_ID = "ASL Parrot";
     // The talker ID is captured at the end of the recording period

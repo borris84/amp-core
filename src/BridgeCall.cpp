@@ -189,9 +189,9 @@ void BridgeCall::_statsEnd(StatsCounters& stats) {
     _statsKeyed = false;
 }
 
-void BridgeCall::_countCommand() {
+void BridgeCall::_countCommand(const std::string& command) {
     if (_bridge && _bridge->_stats)
-        _bridge->_stats->addExecdCommand();
+        _bridge->_stats->addExecdCommand(command.c_str());
 }
 
 void BridgeCall::reset() {
@@ -441,25 +441,25 @@ void BridgeCall::consume(const Message& frame) {
         if (_mode == Mode::PARROT) {
             if (symbol == '0') {
                 if (_bridge->_parrotListenEnabled) {
-                    _countCommand();
+                    _countCommand("0");
                     _log->info("Call %u/%d entering the listen channel", _lineId, _callId);
                     _enterListenMode();
                 } else {
                     _log->info("Listen channel requested, but it is not enabled");
                 }
             } else if (symbol == '1') {
-                _countCommand();
+                _countCommand("1");
                 _log->info("Starting sweep");
                 _loadSweep(_playQueue);
                 _parrotState = ParrotState::PLAYING_AFTER_RECORD;            
             } else if (symbol == '2') {
-                _countCommand();
+                _countCommand("2");
                 _log->info("Starting tone");
                 // A 5 second tone at 440 Hz
                 _loadCw(0.5, 440, 50 * 5, _playQueue);
                 _parrotState = ParrotState::PLAYING_AFTER_RECORD;            
             } else if (symbol == '3') {
-                _countCommand();
+                _countCommand("3");
                 _log->info("Generating white noise");
                 for (auto it = whiteNoise.begin(); it != whiteNoise.end(); it++)
                     _playQueue.push(PCM16Frame(*it));
@@ -468,7 +468,7 @@ void BridgeCall::consume(const Message& frame) {
             }
         } else if (_mode == Mode::PROGRAM) {
             if (symbol == '6') {
-                _countCommand();
+                _countCommand("6");
                 _playQueue = std::queue<PCM16Frame>();
             }
         } else {
@@ -578,7 +578,7 @@ void BridgeCall::_processDtmfCommand(const string& cmd) {
     // Anything that isn't unrecognized counts as a command that was run
     if ((cmd.starts_with("*3") && cmd.length() > 2) || cmd.starts_with("*71") || 
         cmd.starts_with("*70") || cmd == "*76")
-        _countCommand();
+        _countCommand(cmd);
 
     // *3xxxx connect to node
     if (cmd.starts_with("*3")) {
