@@ -3,7 +3,7 @@
 	url = https://github.com/brucemack/kc1fsz-tools-cpp.git
 [submodule "itu-g711-codec"]
 	path = itu-g711-codec
-	url = https://github.com/brucemack/itu-g711-codec.git
+	url = https://github.com/borris84/itu-g711-codec.git
 [submodule "ed25519"]
 	path = ed25519
 	url = https://github.com/orlp/ed25519.git

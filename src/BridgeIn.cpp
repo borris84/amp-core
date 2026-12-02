@@ -51,9 +51,9 @@ void BridgeIn::setCodec(CODECType codecType) {
         _plc.setSampleRate(8000);
     else if (rate == 16000)
         _plc.setSampleRate(16000);
-    else if (rate == 48000) {
-        // #### TODO: SETUP THE PLC FOR THIS CASE
-    }
+    else if (rate == 48000)
+        // Used by SLIN_48K. Opus does its own concealment.
+        _plc.setSampleRate(48000);
     else assert(false);
 }
 
@@ -206,14 +206,19 @@ void BridgeIn::_handleJitBufOut(const Message& frame) {
         }
         else if (_codecType == CODECType::IAX2_CODEC_SLIN_48K) {
             if (frame.getType() == Message::Type::AUDIO) {
+                int16_t pcm1[BLOCK_SIZE_48K];
                 // Transcode
                 _transcoder0d.decode(frame.body(), frame.size(), 
-                    pcm2, codecBlockSize(_codecType));            
+                    pcm1, codecBlockSize(_codecType));            
+                // Pass audio through the PLC mechanism
+                // PLC operates on 10ms blocks so there are two calls
+                _plc.goodFrame(pcm1, pcm2, BLOCK_SIZE_48K / 2);
+                _plc.goodFrame(pcm1 + BLOCK_SIZE_48K / 2, pcm2 + BLOCK_SIZE_48K / 2, 
+                    BLOCK_SIZE_48K / 2);
             } else {
-                // There is no PLC at the moment, so we just
-                // create a frame of silence
-                for (unsigned i = 0; i < BLOCK_SIZE_48K; i++)
-                    pcm2[i] = 0;
+                // Ask PLC to fill in the missing frame (in two 10ms sections).  
+                _plc.badFrame(pcm2, BLOCK_SIZE_48K / 2);
+                _plc.badFrame(pcm2 + BLOCK_SIZE_48K / 2, BLOCK_SIZE_48K / 2);
             }
         }
         else if (_codecType == CODECType::IAX2_CODEC_PCM_48K) {
