@@ -3,6 +3,13 @@
         <title>Ampersand Configuration</title>
         <link rel="stylesheet" href="main.css">
         <style>
+.section-heading, .section-note {
+    grid-column: 1 / -1;
+    margin: 0.5em 0;
+}
+.section-heading {
+    font-size: 1.1em;
+}
 .form2 {
     width: 800px;
     display: grid;
@@ -185,6 +192,45 @@
                     <label for="config_courtesyTone">Courtesy Tone (f1,f2,dur,amp):</label>
                     <input type="text" id="config_courtesyTone" name="courtesyTone"/>
 
+                </div>
+                <!-- EchoLink -->
+                <div class="form2" role="group" aria-labelledby="echolink-heading">
+                    <h2 id="echolink-heading" class="section-heading">EchoLink</h2>
+                    <p class="section-note" id="echolink-note">EchoLink stations connect to a node
+                    of their own, which is always linked to this node. The call sign and password
+                    are the ones EchoLink validated for you. Your router needs UDP ports 5198 and
+                    5199 forwarded to this machine. Turning EchoLink on or off, or another node
+                    number, takes a restart; the rest takes effect when you save.</p>
+
+                    <label for="config_echolinkEnable">EchoLink:</label>
+                    <select id="config_echolinkEnable" name="echolinkEnable" aria-describedby="echolink-note">
+                        <option value="OFF">Off</option>
+                        <option value="ON">On</option>
+                    </select>
+
+                    <label for="config_echolinkNode">EchoLink's Node Number (a private node, ex: 1999):</label>
+                    <input type="text" name="echolinkNode" maxlength="15" id="config_echolinkNode"/>
+
+                    <label for="config_echolinkCall">EchoLink Call Sign (ex: N0CALL-L):</label>
+                    <input type="text" name="echolinkCall" maxlength="15" id="config_echolinkCall"/>
+
+                    <label for="config_echolinkPassword">EchoLink Password:</label>
+                    <input type="password" name="echolinkPassword" maxlength="64" id="config_echolinkPassword" autocomplete="off"/>
+
+                    <label for="config_echolinkLocation">Location (shown in the directory):</label>
+                    <input type="text" name="echolinkLocation" maxlength="27" id="config_echolinkLocation"/>
+
+                    <label for="config_echolinkInfo">Information (shown to stations when they connect):</label>
+                    <textarea name="echolinkInfo" rows="3" id="config_echolinkInfo"></textarea>
+
+                    <label for="config_echolinkMax">Most Stations At Once (1 to 15):</label>
+                    <input type="number" name="echolinkMax" min="1" max="15" id="config_echolinkMax"/>
+
+                    <label for="config_echolinkPort">UDP Port (5198; the next one is used too):</label>
+                    <input type="number" name="echolinkPort" id="config_echolinkPort"/>
+
+                    <label for="config_echolinkServers">Directory Servers (blank: EchoLink's own):</label>
+                    <input type="text" name="echolinkServers" id="config_echolinkServers"/>
                 </div>
                 <!-- SA818 Radio 1-->
                 <div class="form2">

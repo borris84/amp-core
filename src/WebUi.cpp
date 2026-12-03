@@ -339,10 +339,25 @@ void WebUi::uiThread(WebUi* ui, MessageConsumer* bus, CircularBuffer2Locked* log
             return true;
         });
         json jBody = json::parse(body);
-        jBody["lastUpdateMs"] = ui->_clock.timeUs() / 1000;
-        jBody["version"] = ui->_version;
+        // The page's settings go over what is in the file; the settings that
+        // aren't on the page (set by hand) stay
+        json merged = json::object();
+        {
+            ifstream in(ui->_configFileName);
+            try {
+                if (in.is_open())
+                    merged = json::parse(in);
+            } catch (const std::exception&) {
+            }
+            if (!merged.is_object())
+                merged = json::object();
+        }
+        for (auto it = jBody.begin(); it != jBody.end(); ++it)
+            merged[it.key()] = it.value();
+        merged["lastUpdateMs"] = ui->_clock.timeUs() / 1000;
+        merged["version"] = ui->_version;
         ofstream cf(ui->_configFileName);
-        cf << jBody.dump(4) << endl;
+        cf << merged.dump(4) << endl;
     });
 
     // This is the end-point that supplies choices for the dynamic select/option

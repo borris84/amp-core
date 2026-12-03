@@ -26,15 +26,22 @@ K3CCC|333333|127.0.0.4|Denied station
 K9OUT|444444|127.0.0.5|Called station
 K6FUL|666666|127.0.0.7|One too many
 TXT
+# EchoLink's node (1999) has lists of its own, with the allowlist policy; the
+# conference's (999999) are for its IAX callers, and deny K1AAA's number (no matter)
 cat > /tmp/e2e/el-lists.json <<JSON
-{"denylist": {"3333333": "test"}}
+{"denylist": {"3333333": "test"},
+ "allowlist": {"K1AAA": "t", "K2BBB": "t", "3666666": "t"}}
+JSON
+cat > /tmp/e2e/el-iax-lists.json <<JSON
+{"denylist": {"3111111": "the IAX lists"}}
 JSON
 python3 /e2e/echolink-dir-stub.py 5200 /tmp/e2e/el-stations.txt /tmp/e2e/el-dir.log &
 STUB_PID=$!
 sleep 0.5
 
 start_node $HUB AMP_IAX_PORT=4570 AMP_CONTROL_SOCKET=$SOCK AMP_LINKS_FILE=/tmp/e2e/el-links.json \
-    AMP_NODE1_NUMBER=1999 AMP_NODE1_LISTS_FILE=/tmp/e2e/el-lists.json \
+    AMP_LISTS_FILE=/tmp/e2e/el-iax-lists.json \
+    AMP_NODE1_NUMBER=1999 AMP_NODE1_LISTS_FILE=/tmp/e2e/el-lists.json AMP_NODE1_NODE_POLICY=allowlist \
     AMP_ECHOLINK_NODE=1999 AMP_ECHOLINK_CALL=N0HUB-L AMP_ECHOLINK_PASSWORD=pw \
     AMP_ECHOLINK_LOCATION="Test hub" AMP_ECHOLINK_INFO="Test hub, node 999999" \
     AMP_ECHOLINK_SERVERS=127.0.0.1 AMP_ECHOLINK_BIND=127.0.0.1 AMP_ECHOLINK_MAX=3
@@ -46,7 +53,10 @@ grep -q "lN0HUB-L||pw/ONLINE3.38(..:..)/Test hub \[0/3\]/" /tmp/e2e/el-dir.log \
 echo "==== The EchoLink node is linked to the conference (permanent, by its number alone)"
 $RX "rpt cmd 999999 ilink 13 1999" > /dev/null
 wait_up() { for i in $(seq 1 50); do $RX "node 999999 calls" | grep -q "^1999 " && return 0; sleep 0.2; done; return 1; }
-wait_up && echo "  ok   999999 - 1999" || { echo "  FAIL not linked"; $RX calls; fail; }
+wait_up && echo "  ok   999999 - 1999 (EchoLink's allowlist is for stations, not the hub's own node)" || { echo "  FAIL not linked"; $RX calls; fail; }
+$RX "database show denylist/1999" | grep -q "/denylist/1999/3333333" && ! $RX "database show denylist/1999" | grep -q 3111111 \
+    && $RX "database show denylist/999999" | grep -q "/denylist/999999/3111111" \
+    && echo "  ok   each node has its own lists" || { echo "  FAIL"; $RX "database show denylist/1999"; $RX "database show denylist/999999"; fail; }
 
 STREAM_CALLERS_RX_BUCKET_MS=500 STREAM_CALLERS_ALLOW_END=1 STREAM_CALLERS_SCRIPT="0:1:talk=off,0:2:talk=off,0:3:talk=off,7:1:talk=on,7.33:1:talk=off,9:1:talk=on,12:1:talk=off" \
     $CALLERS 127.0.0.1:4570/999999 26 1000,500,700 0.2 > $LOG/iax.log 2>&1 &
@@ -66,7 +76,7 @@ at 2.5
 echo "==== Who got in"
 $RX "echolink status" | tee $LOG/out.log
 grep -q "^3111111 K1AAA 127.0.0.2" $LOG/out.log && grep -q "^3222222 K2BBB 127.0.0.3" $LOG/out.log \
-    && echo "  ok   K1AAA (3111111) and K2BBB (3222222) are connected" || { echo "  FAIL"; fail; }
+    && echo "  ok   K1AAA (3111111) and K2BBB (3222222) are connected (the conference's IAX denylist has 3111111: no matter)" || { echo "  FAIL"; fail; }
 $RX "node 1999 calls" | grep -cE "^3(111111|222222) " | grep -q 2 && echo "  ok   both are calls on node 1999" || { echo "  FAIL"; $RX "node 1999 calls"; fail; }
 grep -q "BYE" $LOG/k3.log && grep -q "K3CCC (3333333) refused: on the denylist" $LOG/node.log \
     && echo "  ok   K3CCC refused (denylist)" || { echo "  FAIL"; fail; }
