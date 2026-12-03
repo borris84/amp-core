@@ -42,6 +42,7 @@
 #include "PlaybackQueue.h"
 #include "LinksFile.h"
 #include "NodeLists.h"
+#include "NodeDatabase.h"
 #include "HubActions.h"
 
 using json = nlohmann::json;
@@ -254,6 +255,28 @@ public:
      * @param message / beep Sound to play (48K frames); when empty the text is 
      *   spoken instead; when both are empty a short tone is used for the beep.
      */
+    /**
+     * Bridging check: a connected node whose link report (the "L" list that ASL
+     * nodes send) has nodes in it other than ours (this node, the other local
+     * nodes, the nodes connected here) is bringing them into this node. It is 
+     * told so (a spoken warning to that call only, from the template) and 
+     * dropped graceSec later unless its link report is clean by then. Not 
+     * checked: nodes on the bridgeignore list, our permanent links, trunks, apps.
+     *
+     * The template's $node, $call (from the node list), $nodes, $our_node and 
+     * $seconds are filled in.
+     */
+    void setBridgeCheck(bool on, unsigned graceSec, const std::string& warningTemplate,
+        const NodeDatabase* nodeDb, const std::vector<std::string>& localNodes);
+
+    /** The node numbers in a link report that aren't in `ours` (public for tests). */
+    static std::vector<std::string> bridgedNodes(const std::string& linkReport,
+        const std::vector<std::string>& ours);
+    /** Fills in a bridging warning (public for tests). */
+    static std::string fillBridgeWarning(const std::string& text, const std::string& node,
+        const std::string& call, const std::vector<std::string>& nodes, const std::string& ourNode,
+        unsigned seconds);
+
     void setRxTimeout(unsigned limitSec, unsigned dropSec,
         const std::vector<PCM16Frame>& messageAudio, const std::string& messageText,
         const std::vector<PCM16Frame>& beepAudio, const std::string& beepText);
@@ -400,6 +423,14 @@ private:
     void _refreshPermanent();
     bool _isPermanentLink(const std::string& node) const;
     bool _dtmfLinkAllowed(const BridgeCall& call) const;
+    // ----- Bridging check (BridgeBridging.cpp)
+    void _bridgeCheckTick();
+    bool _bridgeCheck = false;
+    unsigned _bridgeGraceSec = 60;
+    std::string _bridgeWarning;
+    const NodeDatabase* _nodeDb = nullptr;
+    std::vector<std::string> _localNodes;
+
     // ----- RX timeout (BridgeRxTimeout.cpp)
     void _rxTimeoutTick();
     void _rxTimeoutMessage(BridgeCall& call);

@@ -269,6 +269,8 @@ add_executable(bridge-test
   src/BridgeLinks.cpp
   src/BridgeTrunks.cpp
   src/BridgeRxTimeout.cpp
+  src/BridgeBridging.cpp
+  src/NodeDatabase.cpp
   src/LinksFile.cpp
   src/HubActions.cpp
   src/BridgeCall.cpp
@@ -463,6 +465,8 @@ add_executable(load-server-1
   src/BridgeLinks.cpp
   src/BridgeTrunks.cpp
   src/BridgeRxTimeout.cpp
+  src/BridgeBridging.cpp
+  src/NodeDatabase.cpp
   src/LinksFile.cpp
   src/HubActions.cpp
   src/BridgeCall.cpp
@@ -530,6 +534,8 @@ add_executable(load-client-1
   src/BridgeLinks.cpp
   src/BridgeTrunks.cpp
   src/BridgeRxTimeout.cpp
+  src/BridgeBridging.cpp
+  src/NodeDatabase.cpp
   src/LinksFile.cpp
   src/HubActions.cpp
   src/BridgeCall.cpp
@@ -623,6 +629,8 @@ add_executable(unit-test
   src/BridgeLinks.cpp
   src/BridgeTrunks.cpp
   src/BridgeRxTimeout.cpp
+  src/BridgeBridging.cpp
+  src/NodeDatabase.cpp
   src/LinksFile.cpp
   src/HubActions.cpp
   src/BridgeCall.cpp
@@ -874,3 +882,8 @@ add_executable(voter-test-2
 target_include_directories(voter-test-2 PRIVATE src)
 target_include_directories(voter-test-2 PRIVATE include)
 target_include_directories(voter-test-2 PRIVATE kc1fsz-tools-cpp/include)
+
+# The node list (NodeDatabase, used by the Bridge) is fetched with libcurl
+foreach(t bridge-test load-server-1 load-client-1 unit-test)
+  target_link_libraries(${t} -lcurl)
+endforeach()

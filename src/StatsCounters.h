@@ -77,12 +77,15 @@ public:
         unsigned trunkChannel = 0;
         // Muted for an RX timeout
         bool timedOut = false;
+        // The nodes it is bridging to us (warned, about to be dropped), if any
+        std::string bridging;
         bool operator==(const Link& o) const { 
             return name == o.name && mode == o.mode && keyed == o.keyed && ip == o.ip &&
                 port == o.port && outbound == o.outbound && connectedAt == o.connectedAt &&
                 keyAt == o.keyAt && unkeyAt == o.unkeyAt && channel == o.channel && 
                 app == o.app && permanent == o.permanent && talker == o.talker &&
-                trunk == o.trunk && trunkChannel == o.trunkChannel && timedOut == o.timedOut; }
+                trunk == o.trunk && trunkChannel == o.trunkChannel && timedOut == o.timedOut &&
+                bridging == o.bridging; }
     };
 
     /**

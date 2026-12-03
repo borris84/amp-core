@@ -56,7 +56,8 @@ def check(ok, msg):
     global failed
     print(("  ok   " if ok else "  FAIL ") + msg); failed |= not ok
 l = level(2, 500, 4, 7.5);   check(l > -30, "1002 hears 1001 before the limit (%.0f dB)" % l)
-l = level(2, 500, 9, 15);    check(l < -60, "and not after it (%.0f dB)" % l)
+# (the check runs once a second, so the mute can come up to 1 s after the limit)
+l = level(2, 500, 10, 15);   check(l < -60, "and not after it (%.0f dB)" % l)
 l = level(4, 1000, 7.5, 10); check(l > -40, "the others get the beep (1004: %.0f dB at 1 kHz)" % l)
 # (after the spoken message, whose speech has some 700 Hz in it)
 l = level(1, 700, 11.5, 14); check(l < -60, "1001 hears nothing while muted (1002 talking: %.0f dB)" % l)

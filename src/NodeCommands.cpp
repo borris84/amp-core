@@ -498,7 +498,7 @@ string NodeCommands::formatCalls(const StatsCounters::NodeStatus& st, time_t now
         return "No calls.\n";
     string r = "NODE            MODE         CH  KEYED  PEER                   DIR  CONNECTED  LAST KEYED\n";
     for (const auto& l : st.links) {
-        const string modeStr = l.timedOut ? string("timed out") : l.trunkChannel ? "trunk ch " + to_string(l.trunkChannel) : 
+        const string modeStr = !l.bridging.empty() ? string("bridging") : l.timedOut ? string("timed out") : l.trunkChannel ? "trunk ch " + to_string(l.trunkChannel) : 
             l.trunk ? string("trunk") : l.mode == 'C' ? "connecting" : l.mode == 'R' ? "monitor" : "transceive";
         const char* mode = modeStr.c_str();
         char b[200];

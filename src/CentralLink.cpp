@@ -81,6 +81,7 @@ string CentralLink::statusJson(const string& node, const StatsCounters::NodeStat
         c["trunk"] = l.trunk;
         c["trunkChannel"] = l.trunkChannel;
         c["timedOut"] = l.timedOut;
+        c["bridging"] = l.bridging;
         j["calls"].push_back(c);
     }
     j["channels"] = json::array();

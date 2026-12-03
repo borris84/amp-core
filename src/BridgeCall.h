@@ -533,6 +533,9 @@ private:
     bool _statsKeyed = false;
     uint64_t _statsKeyStartMs = 0;
     RxTimeout _rxTimeout = RxTimeout::NONE;
+    // Bridging check: when it was warned (0: not) and what it is bringing in
+    uint64_t _bridgeWarnedMs = 0;
+    std::string _bridgeNodes;
     bool _rxMuted = false;
     uint64_t _rxTimeoutMs = 0;
     // TTS requests whose end hasn't come back yet

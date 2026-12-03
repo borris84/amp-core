@@ -276,6 +276,8 @@ void BridgeCall::reset() {
     _rxTimeout = RxTimeout::NONE;
     _rxMuted = false;
     _rxTimeoutMs = 0;
+    _bridgeWarnedMs = 0;
+    _bridgeNodes.clear();
     _ttsOutstanding = 0;
     _trunk = false;
     _trunkChannel = 0;

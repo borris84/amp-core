@@ -56,7 +56,9 @@
  *                               start, unless a talk=off is at 0. Prints "RX <sec> <call>
  *                               <dB of each call's tone>..." lines for what each call 
  *                               hears, for each second (STREAM_CALLERS_RX_BUCKET_MS), when it's
- *                               done. Also freq=<hz> changes the tone that a call sends.
+ *                               done (then a last column: all of the audio). Also freq=<hz>
+ *                               changes the tone that a call sends, and links=<a>/<b>/... sends
+ *                               "L a,b,..." (what an ASL node says it is linked to).
  *   STREAM_CALLERS_USER/_SECRET  Call as this user with this password (default: the
  *                               public user "radio").
  *   STREAM_CALLERS_SILENT=1     The calls never talk.
@@ -212,6 +214,12 @@ public:
                     _talkOn[e.call] = false;
                 }
                 else if (e.action.rfind("freq=", 0) == 0) _toneHz[e.call] = atof(e.action.c_str() + 5);
+                // What this call says it is linked to, as an ASL node does ("links=" alone: nothing)
+                else if (e.action.rfind("links=", 0) == 0 && _s[e.call].up) {
+                    string list = e.action.substr(6);
+                    for (auto& c : list) if (c == '/') c = ',';
+                    _s[e.call].line->sendText(_s[e.call].callId, ("L " + list).c_str());
+                }
                 else if (e.action.rfind("dtmf=", 0) == 0)
                     for (char c : e.action.substr(5))
                         _pendingKeys[e.call].push_back(c);
@@ -291,7 +299,8 @@ public:
         for (const auto& b : _rxPower) {
             // (the time that the bucket starts at, in ms after all the calls were up)
             cout << "RX " << b.first.first * _rxBucketMs << " " << b.first.second + 1;
-            for (unsigned f = 0; f < _hz.size(); f++) {
+            // (one column per tone, then all of the audio)
+            for (unsigned f = 0; f <= _hz.size(); f++) {
                 const double p = b.second[f] / max(1u, _rxCount.at(b.first));
                 cout << " " << (p > 1e-12 ? 10 * log10(p) : -120.0);
             }
@@ -332,7 +341,7 @@ private:
         auto key = make_pair(sec, side);
         auto& powers = _rxPower[key];
         if (powers.empty())
-            powers.assign(_hz.size(), 0.0);
+            powers.assign(_hz.size() + 1, 0.0);
         _rxCount[key]++;
         for (unsigned f = 0; f < _hz.size(); f++) {
             double re = 0, im = 0;
@@ -345,6 +354,11 @@ private:
             // is A^2 / 2)
             powers[f] += 2.0 * (re * re + im * im) / (320.0 * 320.0);
         }
+        // All of the audio (mean square), ex: to tell whether speech was heard
+        double sq = 0;
+        for (unsigned i = 0; i < 320; i++)
+            sq += (pcm[i] / 32768.0) * (pcm[i] / 32768.0);
+        powers[_hz.size()] += sq / 320.0;
     }
 
     // Quiet, speech or the 500 Hz tone? Kept as runs of the same thing; a gap in the 
@@ -501,6 +515,9 @@ int main(int argc, const char** argv) {
             tester, nullptr, nullptr, nullptr, nullptr, LINE_ID_TEST, "radio", callSpace[i], 2);
         lines[i]->setAuthenticationRequired(false);
         lines[i]->setAuthenticationChecked(false);
+        // A script that says what the calls are linked to (links=) says it itself
+        if (getenv("STREAM_CALLERS_SCRIPT") && strstr(getenv("STREAM_CALLERS_SCRIPT"), "links="))
+            lines[i]->setLinkReports(false);
         tester.setLine(i, lines[i].get());
         if (lines[i]->open(AF_INET, portBase + i) != 0) {
             log.error("Unable to open line");

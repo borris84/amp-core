@@ -491,6 +491,23 @@ void LineIAX2::dropAllOutbound() {
     );
 }
 
+bool LineIAX2::sendText(unsigned localCallId, const char* text) {
+    for (unsigned i = 0; i < _maxCalls; i++) {
+        Call& call = _calls[i];
+        if (!call.active || call.localCallId != localCallId)
+            continue;
+        IAX2FrameFull frame;
+        frame.setHeader(call.localCallId, call.remoteCallId, call.dispenseElapsedMs(_clock), 
+            call.outSeqNo, call.expectedInSeqNo, FrameType::IAX2_TYPE_TEXT, 0);
+        // (including the null, as app_rpt sends it)
+        frame.setBody((const uint8_t*)text, std::min((unsigned)strlen(text) + 1, 
+            (unsigned)IAX2FrameFull::MAX_BODY_LEN));
+        _sendFrameToPeer(frame, call);
+        return true;
+    }
+    return false;
+}
+
 unsigned LineIAX2::_destLineForNumber(const char* localNumber) const {
     if (localNumber && !_nodeLines.empty()) {
         auto it = _nodeLines.find(localNumber);
@@ -3715,7 +3732,7 @@ void LineIAX2::Call::tenSecTick(Log& log, Clock& clock, LineIAX2& line) {
     // Generate the L message with the list of linked nodes
     // #### TODO: CONSIDER WHETHER THIS SHOULD BE INITIATED IN BRIDGE?
 
-    if (state == Call::State::STATE_UP) {
+    if (state == Call::State::STATE_UP && line._linkReports) {
 
         // NOTE: There is a limit to the number of nodes that can be reported here.
         // Anything above the limit will be quietly dropped.
@@ -3736,13 +3753,20 @@ void LineIAX2::Call::tenSecTick(Log& log, Clock& clock, LineIAX2& line) {
                     textBufferLen += strlen(linkNode);
                 }
             },
-            // Predicate
-            [](const Call& call) {
-                return true;
+            // Predicate: as app_rpt does, the other links of the same node (not 
+            // the one it goes to, not another node's calls when several share the
+            // port, and not the channel calls between hubs)
+            [this](const Call& call) {
+                return call.localCallId != localCallId && call.localNumber == localNumber &&
+                    call.trunkChannel == 0;
             }
         );
-        // Add terminating null which will cover the last comma
-        textBuffer[textBufferLen - 1] = 0;   
+        // Add terminating null which will cover the last comma (or end the
+        // "L " of an empty list)
+        if (textBuffer[textBufferLen - 1] == ',')
+            textBuffer[textBufferLen - 1] = 0;
+        else
+            textBuffer[textBufferLen++] = 0;
 
         IAX2FrameFull respFrame2;
         respFrame2.setHeader(localCallId, remoteCallId, 

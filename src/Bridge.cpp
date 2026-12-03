@@ -751,6 +751,7 @@ void Bridge::_publishStatus() {
             l.trunk = c.isTrunk();
             l.trunkChannel = c.getTrunkChannel();
             l.timedOut = c.isRxMuted();
+            l.bridging = c._bridgeNodes;
             s.links.push_back(l);
         }
     }
@@ -884,6 +885,7 @@ void Bridge::oneSecTick() {
 
     _channelsOneSecTick();
     _rxTimeoutTick();
+    _bridgeCheckTick();
     _linksOneSecTick();
     _trunksOneSecTick();
 }

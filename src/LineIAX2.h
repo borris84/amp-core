@@ -243,6 +243,20 @@ public:
      * @param app An app user (who is its call sign), or a node (who is its number).
      * @returns False (and why) to refuse the call.
      */
+    /**
+     * Sends a TEXT message on a call (ex: "L T2000,T2001", what an ASL node 
+     * says it is linked to). Mostly for tests.
+     * @returns False if there is no such call.
+     */
+    bool sendText(unsigned localCallId, const char* text);
+
+    /**
+     * Whether each call is told what else the node is linked to every 10 s
+     * ("L" text, as app_rpt does). On by default; tests that say it 
+     * themselves turn it off.
+     */
+    void setLinkReports(bool on) { _linkReports = on; }
+
     using Admission = std::function<bool(const std::string& localNode, bool app, 
         const std::string& who, std::string& why)>;
     void setAdmission(Admission a) { _admission = a; }
@@ -572,6 +586,7 @@ private:
     // Used to authenticate incoming calls to private nodes
     LocalAuthenticator* _locAuth = 0;
     std::map<std::string, unsigned> _nodeLines;
+    bool _linkReports = true;
     Admission _admission;
     unsigned _destLineFor(const Call& call) const;
     unsigned _destLineForNumber(const char* localNumber) const;
