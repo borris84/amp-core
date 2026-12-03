@@ -375,6 +375,10 @@ void Bridge::consume(const Message& msg) {
                 // App callers can get a sound file after a delay (like ASL3)
                 if (payload.appClient && _appGreetingAudio) 
                     call.scheduleAudio(_appGreetingAudio, _appGreetingDelayMs);
+                // ... or words, when there's no sound file (filled in when spoken)
+                else if (payload.appClient && !_appGreetingText.empty())
+                    _pendingGreetings.push_back({ call._lineId, (unsigned)call._callId, 
+                        _clock.timeMs() + _appGreetingTextDelayMs });
             } 
 
             // Announce the new connection to all of the *other* active calls
@@ -488,6 +492,8 @@ void Bridge::audioRateTick(uint32_t tickMs) {
     // Commands from other threads (the control socket, AMI)
     if (_actions)
         _actions->runPending();
+    if (!_pendingGreetings.empty())
+        _greetingsTick();
     
     // Tick each call so that we have an input frame for each.
     _visitActiveCalls(
@@ -1056,6 +1062,54 @@ void Bridge::_visitActiveCalls(std::function<bool(BridgeCall&)> cb) {
 
 void Bridge::_visitActiveCalls(std::function<bool(const BridgeCall&)> cb) const {
     _calls.visitIf(cb, ACTIVE_PRED);
+}
+
+// ----- App greetings in words ----------------------------------------------
+
+string Bridge::fillAppGreeting(const string& text, unsigned links, const string& node,
+    const string& callsign) {
+    string out;
+    for (size_t i = 0; i < text.size(); ) {
+        if (text[i] == '$') {
+            if (text.compare(i, 6, "$links") == 0) { out += to_string(links); i += 6; continue; }
+            if (text.compare(i, 5, "$node") == 0) { out += addSpaces(node.c_str()); i += 5; continue; }
+            if (text.compare(i, 9, "$callsign") == 0) { out += callsign; i += 9; continue; }
+        }
+        out += text[i++];
+    }
+    return out;
+}
+
+unsigned Bridge::_connectionCount() const {
+    unsigned n = 0;
+    for (unsigned i = 0; i < _calls.size(); i++) {
+        const BridgeCall& c = _calls[i];
+        // (channel calls between hubs aren't connections of their own)
+        if (c.isActive() && !c.isPermanent() && !c.isTrunkChannel())
+            n++;
+    }
+    return n;
+}
+
+void Bridge::_greetingsTick() {
+    const uint64_t now = _clock.timeMs();
+    for (auto it = _pendingGreetings.begin(); it != _pendingGreetings.end(); ) {
+        if (now < it->dueMs) {
+            ++it;
+            continue;
+        }
+        for (unsigned i = 0; i < _calls.size(); i++) {
+            BridgeCall& c = _calls[i];
+            if (c.isActive() && c._lineId == it->lineId && (unsigned)c._callId == it->callId) {
+                const string text = fillAppGreeting(_appGreetingText, _connectionCount(), 
+                    _nodeNumber, c.getRemoteNodeNumber());
+                _log.info("App greeting to %s: %s", c.getRemoteNodeNumber().c_str(), text.c_str());
+                c.requestTTS(text.c_str());
+                break;
+            }
+        }
+        it = _pendingGreetings.erase(it);
+    }
 }
 
     }

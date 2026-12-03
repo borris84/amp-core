@@ -112,6 +112,23 @@ public:
     void setAppGreetingAudio(const std::vector<PCM16Frame>* frames, unsigned delayMs);
 
     /**
+     * When there is no greeting sound file: words spoken to each app caller 
+     * (only), delayMs after it connects. Filled in when it is spoken:
+     *   $links     how many connections this node has (the caller included)
+     *   $node      this node's number
+     *   $callsign  the app caller's call sign
+     * Ex: "This is the east coast hub. There are $links connected."
+     * Empty turns it off.
+     */
+    void setAppGreetingText(const std::string& text, unsigned delayMs) {
+        _appGreetingText = text; _appGreetingTextDelayMs = delayMs;
+    }
+
+    /** Fills in an app greeting (public for tests). */
+    static std::string fillAppGreeting(const std::string& text, unsigned links, 
+        const std::string& node, const std::string& callsign);
+
+    /**
      * Sets the maximum length of a parrot session. Zero means no limit.
      * Defaults to 120 seconds.
      */
@@ -301,6 +318,16 @@ private:
     std::string _greetingText;
     const std::vector<PCM16Frame>* _appGreetingAudio = nullptr;
     unsigned _appGreetingDelayMs = 3000;
+    std::string _appGreetingText;
+    unsigned _appGreetingTextDelayMs = 3000;
+    struct PendingGreeting {
+        unsigned lineId;
+        unsigned callId;
+        uint64_t dueMs;
+    };
+    std::vector<PendingGreeting> _pendingGreetings;
+    void _greetingsTick();
+    unsigned _connectionCount() const;
 
     unsigned _parrotSessionLimitMs = 120 * 1000;
     bool _parrotToneDetect = true;
