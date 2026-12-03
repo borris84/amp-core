@@ -24,6 +24,7 @@
 #include "SquelchTrim.h"
 #include "PlaybackQueue.h"
 #include "HubActions.h"
+#include "NodeLists.h"
 #include "StatsCounters.h"
 
 namespace kc1fsz {
@@ -60,6 +61,9 @@ namespace kc1fsz {
  *   links                       The permanent links and how they are doing
  *   channels                    Who is in each channel, network-wide (shared channels)
  *   core show version, core show uptime [seconds]
+ *   database put|del|get|show|deltree allowlist/<node> ...   ASL3's lists
+ *   database sync <list>/<node> {json}   Replaces a whole list (amp-central)
+ *   lists                       The policies and the lists (lists json: as JSON)
  * The hub's own commands (playback, squelch trim, calls, call, links) also 
  * work with "rpt " in front (some tools only let rpt commands through).
  *   help                        The commands
@@ -115,6 +119,12 @@ public:
         _allowActions = allowChanges;
     }
 
+    /**
+     * Turns on the allow/deny list commands (ASL3's "database ... allowlist/<node>").
+     * @param allowChanges If false the lists can be looked at but not changed.
+     */
+    void setLists(NodeLists* lists, bool allowChanges) { _lists = lists; _allowLists = allowChanges; }
+
     /** What "core show version" says. */
     void setVersion(const std::string& v) { _version = v; }
 
@@ -150,6 +160,10 @@ private:
     std::string _execute(const std::vector<std::string>& w, const std::string& line) const;
     std::string _hubCommand(const std::vector<std::string>& w) const;
     std::string _refused(const char* what) const;
+    std::string _database(const std::vector<std::string>& w, const std::string& line) const;
+    std::string _listsCommand(const std::vector<std::string>& w) const;
+    NodeLists* _lists = nullptr;
+    bool _allowLists = false;
     // From the socket the flags decide; from AMI the user does
     bool _changesAllowed(bool socketAllows) const { return _perUser ? _canChange : socketAllows; }
 

@@ -39,6 +39,7 @@
 #include "NodeCommands.h"
 #include "AmiServer.h"
 #include "NodeDirectory.h"
+#include "NodeLists.h"
 
 using namespace std;
 using namespace kc1fsz;
@@ -171,6 +172,71 @@ int main(int, const char**) {
         assert(LinksFile::channelTarget("iax:amptrunk@1.2.3.4:4569/506317", 3) ==
             "iax:amptrunk@1.2.3.4:4569/506317+ch3");
         assert(LinksFile::channelTarget("506317", 9) == "506317+ch9");
+    }
+
+    // ----- Allow/deny lists
+    {
+        const string path = DIR + "/lists.json";
+        remove(path.c_str());
+        NodeLists l;
+        string err, why;
+        assert(l.load(path, err));
+        // Open by default: anybody but the denylist
+        assert(l.admits(false, "2000", why) && l.admits(true, "W1AW", why));
+        assert(l.put("denylist", "w1aw", "bad", err));
+        assert(!l.admits(true, "W1AW", why));
+        cout << "Refused: " << why << endl;
+        // Nodes allowlist only, apps open (the user's core)
+        l.setPolicies(NodeLists::Policy::ALLOWLIST, NodeLists::Policy::OPEN);
+        assert(!l.admits(false, "2000", why) && has(why, "isn't on the allowlist"));
+        assert(l.put("allowlist", "2000", "spoke", err));
+        assert(l.admits(false, "2000", why));
+        assert(l.admits(true, "K1ABC", why));
+        // The denylist wins
+        assert(l.put("denylist", "2000", "", err) && !l.admits(false, "2000", why));
+        assert(l.del("denylist", "2000", err) && l.admits(false, "2000", why));
+        assert(!l.del("denylist", "2000", err));
+        assert(!l.put("nolist", "1", "", err) && !l.put("allowlist", "bad entry", "", err));
+        // Kept in the file, read back by another
+        NodeLists l2;
+        assert(l2.load(path, err));
+        assert(l2.get("allowlist").at("2000") == "spoke" && l2.has("denylist", "W1AW"));
+        // The fingerprint matches amp-central's (db.lists_fingerprint)
+        NodeLists l3;
+        assert(l3.load(DIR + "/lists3.json", err));
+        assert(l3.replace("allowlist", { { "506310", "spoke" } }, err));
+        assert(l3.replace("denylist", { { "W1AW", "" } }, err));
+        cout << "Fingerprint: " << l3.fingerprint() << endl;
+        assert(l3.fingerprint() == "952059edec304abd");
+        remove((DIR + "/lists3.json").c_str());
+
+        // ASL3's commands
+        StatsCounters counters;
+        NodeCommands cmds("61057", counters, time(nullptr));
+        assert(cmds.execute("database show") == "Database unavailable.\n");
+        cmds.setLists(&l, true);
+        assert(cmds.execute("database put allowlist/61057 63001 \"Reason Here\"") == "Updated database successfully\n");
+        string show = cmds.execute("database show allowlist/61057");
+        cout << show;
+        assert(has(show, "/allowlist/61057/63001") && has(show, ": Reason Here") && has(show, "results found."));
+        assert(cmds.execute("database get allowlist/61057 63001") == "Value: Reason Here\n");
+        assert(cmds.execute("database del allowlist/61057 63001") == "Database entry removed.\n");
+        assert(cmds.execute("database del allowlist/61057 63001") == "Database entry does not exist.\n");
+        assert(has(cmds.execute("database put allowlist/99 1 x"), "Unknown node number 99"));
+        assert(has(cmds.execute("database put blocklist/61057 1 x"), "Unknown list"));
+        assert(has(cmds.execute("database sync denylist/61057 {\"1999\":\"abuse\",\"K1XYZ\":\"\"}"), "denylist now has 2 entries"));
+        assert(l.has("denylist", "1999") && !l.has("denylist", "W1AW"));
+        assert(has(cmds.execute("database deltree denylist/61057"), "2 database entries removed"));
+        string lj = cmds.execute("lists json");
+        cout << lj;
+        assert(has(lj, "\"nodePolicy\":\"allowlist\"") && has(lj, "\"appPolicy\":\"open\""));
+        cout << cmds.execute("lists");
+        // Looking is fine for a user that may only look; changing isn't
+        assert(has(cmds.execute("database show", false), "results found"));
+        assert(has(cmds.execute("database put allowlist/61057 1 x", false), "may only look"));
+        // The node in the family is the node a command is for
+        vector<string> w = { "database", "put", "allowlist/506318", "1", "x" };
+        assert(NodeDirectory::nodeOf(w) == "506318");
     }
 
     // ----- Several nodes: a command goes to the node it names

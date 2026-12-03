@@ -40,7 +40,10 @@ ls -l $D/data/central.db | awk '{print "  db:", $1}'
 C_PID=""
 start_central() { $CENTRAL serve >> $LOG/central.log 2>&1 & C_PID=$!; sleep 1.5; }
 stop_central() { [ -n "$C_PID" ] && kill $C_PID 2>/dev/null; wait $C_PID 2>/dev/null; C_PID=""; }
-HUB_A="AMP_IAX_PORT=4570 AMP_CONTROL_SOCKET=/tmp/e2e/a.sock AMP_CENTRAL_URL=wss://127.0.0.1:8443/hub AMP_CENTRAL_TOKEN=$TA AMP_CENTRAL_CA_FILE=$D/ca.pem"
+cat > /tmp/e2e/la-lists.json <<JSON
+{"allowlist": {"1001": "seed", "1002": "seed"}}
+JSON
+HUB_A="AMP_LISTS_FILE=/tmp/e2e/la-lists.json AMP_NODE_POLICY=allowlist AMP_APP_POLICY=open AMP_IAX_PORT=4570 AMP_CONTROL_SOCKET=/tmp/e2e/a.sock AMP_CENTRAL_URL=wss://127.0.0.1:8443/hub AMP_CENTRAL_TOKEN=$TA AMP_CENTRAL_CA_FILE=$D/ca.pem"
 start_central
 start_node $HUB $HUB_A
 env AMP_IAX_PORT=4571 AMP_NODE0_NUMBER=999998 AMP_CONTROL_SOCKET=/tmp/e2e/b.sock AMP_LINKS_FILE=/tmp/e2e/lb.json \
@@ -76,6 +79,9 @@ kill $C2_PID $D_PID 2>/dev/null
 echo "==== Actions by role, tags, the audit log"
 $CHECK actions || fail
 
+echo "==== Allow/deny lists, the same on every hub"
+$CHECK lists || fail
+
 echo "==== The page in a browser (headless Chromium)"
 rm -rf $W/ui-shots
 python3 /e2e/ui-check.py https://127.0.0.1:8443 admin admin-pass-1 $W/ui-shots || fail
@@ -86,8 +92,10 @@ $CHECK readonly || fail
 echo "==== Hub A goes away and comes back"
 stop_node
 $CHECK offline || fail
+$CHECK lists-offline || fail
 start_node $HUB $HUB_A
 $CHECK online-a || fail
+$CHECK lists-back || fail
 
 echo "==== The server restarts: the hubs dial again"
 stop_central

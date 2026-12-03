@@ -180,9 +180,14 @@ async def main():
                 check(await p.js("document.activeElement.id === 'tags-title'"), "switching views moves the focus to the view's heading")
                 await p.shot("5-tags")
                 await audit(p, "tags")
+                await p.js("document.querySelector('nav button[data-view=lists]').click()")
+                check(await p.wait_js("[...document.querySelectorAll('#lists caption')].some(c => c.textContent.startsWith('denylist: 1 entry'))"),
+                      "the lists view shows the denylist")
+                await p.shot("6-lists")
+                await audit(p, "lists")
                 await p.js("document.querySelector('nav button[data-view=log]').click()")
                 check(await p.wait_js("document.querySelectorAll('#log tr').length > 1"), "the log view lists changes")
-                await p.shot("6-log")
+                await p.shot("7-log")
                 await audit(p, "log")
 
                 check(not p.errors, "no JavaScript errors" + ("" if not p.errors else ": " + "; ".join(p.errors[:5])))

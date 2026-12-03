@@ -43,6 +43,12 @@ string NodeDirectory::nodeOf(const vector<string>& w) {
             if (!w[i].empty() && w[i][0] != '-')
                 return w[i];
     }
+    // database put|del|get|show|deltree|sync allowlist/<node> ...
+    if (w.size() >= 3 && w[0] == "database") {
+        const size_t p = w[2].find('/');
+        if (p != string::npos)
+            return w[2].substr(p + 1);
+    }
     // playback [-h] <node> ...
     if (w.size() >= 2 && w[0] == "playback") {
         for (size_t i = 1; i < w.size(); i++)

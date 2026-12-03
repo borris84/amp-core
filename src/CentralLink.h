@@ -22,6 +22,7 @@
 #include <thread>
 
 #include "NodeCommands.h"
+#include "NodeLists.h"
 #include "StatsCounters.h"
 
 namespace kc1fsz {
@@ -70,6 +71,9 @@ public:
 
     bool isConnected() const { return _connected; }
 
+    /** The node's lists: their fingerprint and policies go in the status. */
+    void setLists(const NodeLists* lists) { _lists = lists; }
+
     /** The status message (also for tests). */
     static std::string statusJson(const std::string& node, const StatsCounters::NodeStatus& st,
         time_t now);
@@ -87,6 +91,7 @@ private:
     std::string _url, _token, _caFile;
     bool _allowChanges = true;
     const time_t _startTime;
+    const NodeLists* _lists = nullptr;
 
     std::atomic<bool> _running { false };
     std::atomic<bool> _connected { false };

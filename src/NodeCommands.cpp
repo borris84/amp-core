@@ -19,7 +19,11 @@
 #include <sstream>
 #include <vector>
 
+#include <nlohmann/json.hpp>
+
 #include "NodeCommands.h"
+
+using json = nlohmann::json;
 
 using namespace std;
 
@@ -159,6 +163,11 @@ string NodeCommands::_execute(const vector<string>& w, const string& line) const
         return _actions->ilink((unsigned)atoi(w[4].c_str()), w.size() == 6 ? w[5] : "");
     }
 
+    if (w[0] == "database" && w.size() >= 2)
+        return _database(w, line);
+    if (w[0] == "lists" || (w.size() >= 2 && w[0] == "rpt" && w[1] == "lists"))
+        return _listsCommand(w);
+
     const string r = _hubCommand(w);
     if (!r.empty())
         return r;
@@ -176,6 +185,165 @@ string NodeCommands::_refused(const char* what) const {
         return string(what) + " can't be changed from here: this user or connection may only look.\n";
     return string(what) + " can't be changed through a socket that anyone can write to "
         "(see AMP_CONTROL_SOCKET_MODE).\n";
+}
+
+// ----- Lists (ASL3's database commands) ---------------------------------------
+
+// "allowlist/506317" -> ("allowlist", "506317")
+static bool splitFamily(const string& s, string& family, string& node) {
+    const size_t p = s.find('/');
+    if (p == string::npos)
+        return false;
+    family = s.substr(0, p);
+    node = s.substr(p + 1);
+    return !family.empty() && !node.empty();
+}
+
+// The rest of the line after the n-th word
+static string restAfter(const string& line, const vector<string>& w, size_t n) {
+    size_t pos = 0;
+    for (size_t i = 0; i <= n && i < w.size(); i++) {
+        pos = line.find(w[i], pos);
+        if (pos == string::npos)
+            return "";
+        pos += w[i].size();
+    }
+    string r = line.substr(min(pos, line.size()));
+    size_t a = r.find_first_not_of(" \t");
+    if (a == string::npos)
+        return "";
+    r = r.substr(a);
+    while (!r.empty() && (r.back() == ' ' || r.back() == '\t'))
+        r.pop_back();
+    if (r.size() >= 2 && r.front() == '"' && r.back() == '"')
+        r = r.substr(1, r.size() - 2);
+    return r;
+}
+
+static string showLine(const string& family, const string& node, const string& entry, const string& reason) {
+    char b[256];
+    snprintf(b, sizeof(b), "%-50s: %-25s\n", ("/" + family + "/" + node + "/" + entry).c_str(), reason.c_str());
+    return b;
+}
+
+string NodeCommands::_database(const vector<string>& w, const string& line) const {
+    if (!_lists)
+        return "Database unavailable.\n";
+    const string node = _node();
+    const string& verb = w[1];
+    string family, fnode;
+    if (w.size() >= 3 && !splitFamily(w[2], family, fnode) && verb != "show")
+        return "The family is <list>/<node>, ex: allowlist/" + node + ".\n";
+    if (w.size() >= 3 && !family.empty()) {
+        if (!NodeLists::validFamily(family))
+            return "Unknown list " + family + " (allowlist, denylist, bridgeignore).\n";
+        if (fnode != node)
+            return "Unknown node number " + fnode + ".\n";
+    }
+    const bool change = verb == "put" || verb == "del" || verb == "deltree" || verb == "sync";
+    if (change && !_changesAllowed(_allowLists))
+        return _refused("The lists");
+    string err;
+    if (verb == "put") {
+        if (w.size() < 4)
+            return "Usage: database put <family> <key> <value>\n";
+        if (!_lists->put(family, w[3], restAfter(line, w, 3), err))
+            return "Failed to update entry: " + err + ".\n";
+        return "Updated database successfully\n";
+    }
+    if (verb == "del") {
+        if (w.size() != 4)
+            return "Usage: database del <family> <key>\n";
+        return _lists->del(family, w[3], err) ? "Database entry removed.\n" : "Database entry does not exist.\n";
+    }
+    if (verb == "get") {
+        if (w.size() != 4)
+            return "Usage: database get <family> <key>\n";
+        // (call signs without regard to case)
+        auto upper = [](string s) { for (auto& c : s) c = (char)toupper((unsigned char)c); return s; };
+        for (const auto& e : _lists->get(family))
+            if (upper(e.first) == upper(w[3]))
+                return "Value: " + e.second + "\n";
+        return "Database entry not found.\n";
+    }
+    if (verb == "deltree") {
+        if (w.size() < 3)
+            return "Usage: database deltree <family> [keytree]\n";
+        if (w.size() >= 4) {
+            const bool ok = _lists->del(family, w[3], err);
+            return to_string(ok ? 1 : 0) + " database entries removed.\n";
+        }
+        return to_string(_lists->deltree(family, err)) + " database entries removed.\n";
+    }
+    if (verb == "show") {
+        vector<string> fams;
+        if (w.size() >= 3) {
+            if (family.empty()) {
+                // "database show allowlist" (no node): this node's
+                if (!NodeLists::validFamily(w[2]))
+                    return "0 results found.\n";
+                family = w[2];
+            }
+            fams.push_back(family);
+        } else
+            fams = _lists->families();
+        string r;
+        unsigned n = 0;
+        for (const auto& f : fams)
+            for (const auto& e : _lists->get(f)) {
+                if (w.size() >= 4 && e.first != w[3])
+                    continue;
+                r += showLine(f, node, e.first, e.second);
+                n++;
+            }
+        return r + to_string(n) + " results found.\n";
+    }
+    if (verb == "sync") {
+        // database sync <family>/<node> {"entry": "reason", ...}
+        const string body = restAfter(line, w, 2);
+        map<string, string> entries;
+        try {
+            auto j = json::parse(body.empty() ? "{}" : body);
+            if (!j.is_object())
+                return "The list is a JSON object of entry: reason.\n";
+            for (auto& [k, v] : j.items())
+                entries[k] = v.is_string() ? v.get<string>() : "";
+        } catch (json::exception& ex) {
+            return string("The list isn't valid JSON: ") + ex.what() + "\n";
+        }
+        if (!_lists->replace(family, entries, err) && !err.empty())
+            return "Not replaced: " + err + ".\n";
+        return family + " now has " + to_string(entries.size()) + " entr" + (entries.size() == 1 ? "y" : "ies") + 
+            (err.empty() ? "" : " (warning: " + err + ")") + ".\n";
+    }
+    return "Usage: database put|del|get|show|deltree <family> ...\n";
+}
+
+string NodeCommands::_listsCommand(const vector<string>& w) const {
+    if (!_lists)
+        return "The lists aren't available here.\n";
+    const bool asJson = (w.back() == "json");
+    if (asJson) {
+        json j = json::object();
+        j["node"] = _node();
+        j["nodePolicy"] = NodeLists::policyName(_lists->getNodePolicy());
+        j["appPolicy"] = NodeLists::policyName(_lists->getAppPolicy());
+        j["fingerprint"] = _lists->fingerprint();
+        j["lists"] = json::object();
+        for (const auto& f : _lists->families())
+            j["lists"][f] = _lists->get(f);
+        return j.dump() + "\n";
+    }
+    string r = "Node " + _node() + ": nodes " + NodeLists::policyName(_lists->getNodePolicy()) + 
+        ", apps " + NodeLists::policyName(_lists->getAppPolicy()) + "\n";
+    for (const char* f : { "allowlist", "denylist", "bridgeignore" }) {
+        const auto l = _lists->get(f);
+        r += string(f) + " (" + to_string(l.size()) + "):";
+        for (const auto& e : l)
+            r += " " + e.first + (e.second.empty() ? "" : " (" + e.second + ")");
+        r += "\n";
+    }
+    return r;
 }
 
 string NodeCommands::_hubCommand(const vector<string>& w) const {

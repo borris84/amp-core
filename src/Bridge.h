@@ -41,6 +41,7 @@
 #include "SquelchTrim.h"
 #include "PlaybackQueue.h"
 #include "LinksFile.h"
+#include "NodeLists.h"
 #include "HubActions.h"
 
 using json = nlohmann::json;
@@ -217,6 +218,12 @@ public:
      * (the default) means no permanent links. Must stay valid while running.
      */
     void setLinks(LinksFile* links);
+
+    /**
+     * The node's allow/deny lists. Read again when the file changes; our own 
+     * links to a node on the denylist are refused. Null (the default): none.
+     */
+    void setLists(NodeLists* lists) { _lists = lists; }
 
     /**
      * Work handed over from other threads (see HubActions), run every tick.
@@ -404,6 +411,7 @@ private:
     bool _trunkWarned = false;
 
     LinksFile* _links = nullptr;
+    NodeLists* _lists = nullptr;
     HubActions* _actions = nullptr;
     std::vector<std::string> _dtmfLinkNodes;
     std::vector<PendingLink> _pending;

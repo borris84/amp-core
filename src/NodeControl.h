@@ -70,6 +70,9 @@ public:
     /** Turns on the link and call commands. Call before start(). */
     void setActions(NodeActions* actions) { _actions = actions; _commands.setActions(actions, false); }
 
+    /** Turns on the allow/deny list commands. Call before start(). */
+    void setLists(NodeLists* lists) { _lists = lists; _commands.setLists(lists, false); }
+
     void setVersion(const std::string& v) { _commands.setVersion(v); }
 
     /** The commands (thread-safe), for AMI. */
@@ -98,6 +101,7 @@ private:
     SquelchTrim* _trims = nullptr;
     PlaybackQueue* _playback = nullptr;
     NodeActions* _actions = nullptr;
+    NodeLists* _lists = nullptr;
     std::unique_ptr<ControlServer> _server;
     std::function<std::string(const std::string&)> _dispatcher;
 };

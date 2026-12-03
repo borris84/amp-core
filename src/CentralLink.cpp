@@ -227,9 +227,21 @@ bool CentralLink::_session() {
             const auto st = _counters.getNodeStatus();
             // (the time isn't part of what counts as a change)
             string s = statusJson(_nodeNumber, st, 0);
+            string listsInfo;
+            if (_lists) {
+                json l;
+                l["fingerprint"] = _lists->fingerprint();
+                l["nodePolicy"] = NodeLists::policyName(_lists->getNodePolicy());
+                l["appPolicy"] = NodeLists::policyName(_lists->getAppPolicy());
+                listsInfo = l.dump();
+            }
+            s += listsInfo;
             if (s != lastStatus) {
                 lastStatus = s;
-                ok = send(statusJson(_nodeNumber, st, time(nullptr)));
+                json full = json::parse(statusJson(_nodeNumber, st, time(nullptr)));
+                if (!listsInfo.empty())
+                    full["lists"] = json::parse(listsInfo);
+                ok = send(full.dump());
             }
             lastStatusMs = now;
         }

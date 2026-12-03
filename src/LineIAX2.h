@@ -236,6 +236,18 @@ public:
     void setNodeLine(const std::string& nodeNumber, unsigned lineId) { _nodeLines[nodeNumber] = lineId; }
 
     /**
+     * Who may connect to which node (allow/deny lists): asked for each 
+     * incoming call once the caller is authenticated, before it is accepted.
+     * Not asked for trunk calls.
+     * @param localNode Our node that was called.
+     * @param app An app user (who is its call sign), or a node (who is its number).
+     * @returns False (and why) to refuse the call.
+     */
+    using Admission = std::function<bool(const std::string& localNode, bool app, 
+        const std::string& who, std::string& why)>;
+    void setAdmission(Admission a) { _admission = a; }
+
+    /**
      * Enables AllStarLink "App Authentication" (ASL002) for inbound calls. 
      * Calls that arrive with the IAX USERNAME "allstar-public" are challenged 
      * with MD5 using the well-known secret "allstar" (same as the ASL3 
@@ -560,6 +572,7 @@ private:
     // Used to authenticate incoming calls to private nodes
     LocalAuthenticator* _locAuth = 0;
     std::map<std::string, unsigned> _nodeLines;
+    Admission _admission;
     unsigned _destLineFor(const Call& call) const;
     unsigned _destLineForNumber(const char* localNumber) const;
     std::string _trunkUser;

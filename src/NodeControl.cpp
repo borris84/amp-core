@@ -66,6 +66,7 @@ bool NodeControl::start(const string& path, unsigned mode) {
     _commands.setSquelchTrim(_trims, (mode & 0002) == 0);
     _commands.setPlayback(_playback, (mode & 0002) == 0);
     _commands.setActions(_actions, (mode & 0002) == 0);
+    _commands.setLists(_lists, (mode & 0002) == 0);
     _server = make_unique<ControlServer>(_log, path, mode, 
         [this](const string& line) { return _dispatcher ? _dispatcher(line) : _commands.execute(line); });
     string err;

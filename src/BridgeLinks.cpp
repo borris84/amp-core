@@ -128,6 +128,14 @@ void Bridge::_linkCallFailed(const string& target) {
 void Bridge::_linksOneSecTick() {
     const time_t now = time(nullptr);
 
+    if (_lists) {
+        string err;
+        if (_lists->reloadIfChanged(err))
+            _log.info("Lists read again from %s", _lists->getPath().c_str());
+        else if (!err.empty())
+            _log.error("Lists file not used, the lists stay as they were: %s", err.c_str());
+    }
+
     if (_links) {
         string err;
         if (_links->reloadIfChanged(err)) {
@@ -236,6 +244,9 @@ string Bridge::ilink(unsigned function, const string& arg) {
             r += "It is a permanent link, so it will be dialed again (ilink 11 takes it away).\n";
         return r;
     }
+
+    if (_lists && _lists->has("denylist", node))
+        return "Node " + node + " is on the denylist.\n";
 
     // Connect: 2 and 8 monitor (this hub has no local radio, so 8 is the
     // same as 2), 3 transceive

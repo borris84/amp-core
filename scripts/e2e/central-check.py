@@ -181,6 +181,69 @@ async def step_readonly():
     await s.close()
 
 
+async def lists_view(s):
+    r = await s.get(BASE + "/api/lists")
+    return await r.json()
+
+
+async def wait_lists(s, cond, secs=10):
+    for _ in range(secs * 4):
+        v = await lists_view(s)
+        if cond(v):
+            return v
+        await asyncio.sleep(0.25)
+    return await lists_view(s)
+
+
+async def step_lists():
+    admin = await login("admin", "admin-pass-1")
+    op = await login("net", "net-pass-12")
+    viewer = await login("look", "look-pass-1")
+    v = await lists_view(admin)
+    check(v["managed"] is False, "the lists aren't kept here yet: nothing is sent to the hubs")
+    code, text = await cmd(admin, A, "database show allowlist/" + A)
+    check("1001" in text, "hub A has its own list: " + text.strip().replace("\n", " | "))
+    # Import hub A's lists
+    r = await admin.post(BASE + "/api/lists/import", json={"hub": A}, headers=H)
+    res = await r.json()
+    check(r.status == 200 and res["added"] == 2 and res["managed"], "imported from hub A (2 new entries)")
+    v = await wait_lists(admin, lambda v: v["hubs"][A]["inSync"])
+    check(v["hubs"][A]["inSync"], "hub A is in sync")
+    check(v["hubs"][A]["nodePolicy"] == "allowlist" and v["hubs"][A]["appPolicy"] == "open",
+          "hub A's policies are shown: nodes %s, apps %s" % (v["hubs"][A]["nodePolicy"], v["hubs"][A]["appPolicy"]))
+    check(not v["hubs"][B]["inSync"], "hub B (read only) isn't, and is shown so")
+    # An operator adds an entry: every hub that can take it gets it
+    r = await op.post(BASE + "/api/lists", json={"family": "denylist", "entry": "1999", "reason": "e2e"}, headers=H)
+    check(r.status == 200, "operator adds 1999 to the denylist")
+    v = await wait_lists(admin, lambda v: v["hubs"][A]["inSync"])
+    code, text = await cmd(admin, A, "database show denylist/" + A)
+    check("1999" in text and ": e2e" in text, "hub A has it: " + text.strip().replace("\n", " | "))
+    r = await viewer.post(BASE + "/api/lists", json={"family": "denylist", "entry": "1", "reason": ""}, headers=H)
+    check(r.status == 403, "a viewer can't")
+    r = await op.post(BASE + "/api/lists", json={"family": "nolist", "entry": "1"}, headers=H)
+    check(r.status == 400, "a list that doesn't exist is refused")
+    r = await admin.get(BASE + "/api/audit")
+    check(any(x["action"].startswith("add 1999 to the denylist") for x in await r.json()), "logged")
+    for x in (admin, op, viewer):
+        await x.close()
+
+
+async def step_lists_offline():
+    s = await login("net", "net-pass-12")
+    r = await s.post(BASE + "/api/lists", json={"family": "allowlist", "entry": "W2XYZ", "reason": "while away"}, headers=H)
+    check(r.status == 200, "an entry is added while hub A is offline")
+    await s.close()
+
+
+async def step_lists_back():
+    s = await login("admin", "admin-pass-1")
+    v = await wait_lists(s, lambda v: v["hubs"][A]["online"] and v["hubs"][A]["inSync"], 20)
+    check(v["hubs"][A]["inSync"], "hub A is brought up to date when it comes back")
+    code, text = await cmd(s, A, "database show allowlist/" + A)
+    check("W2XYZ" in text, "it has the entry: " + text.strip().replace("\n", " | "))
+    await s.close()
+
+
 async def main():
     if STEP == "online":
         await step_online()
@@ -190,6 +253,12 @@ async def main():
         await step_offline("offline" if STEP == "offline" else "online")
     elif STEP == "readonly":
         await step_readonly()
+    elif STEP == "lists":
+        await step_lists()
+    elif STEP == "lists-offline":
+        await step_lists_offline()
+    elif STEP == "lists-back":
+        await step_lists_back()
     print("PASS" if not failed else "FAILED")
     sys.exit(1 if failed else 0)
 

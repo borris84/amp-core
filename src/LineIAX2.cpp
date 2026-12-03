@@ -2687,6 +2687,19 @@ void LineIAX2::_progressCallee(Call& call) {
     }
     else if (call.state == Call::State::STATE_CALLER_VALIDATED) {
 
+        // The node's allow/deny lists: the caller is who it says by now (a node
+        // number, or an app's validated call sign). Trunks between hubs are
+        // checked with their own secret instead.
+        if (_admission && call.side == Call::Side::SIDE_CALLED && !call.trunk) {
+            std::string why;
+            if (!_admission(call.localNumber.c_str(), call.appClient, call.remoteNumber.c_str(), why)) {
+                _log.info("Call %u to %s refused: %s", call.localCallId, call.localNumber.c_str(), 
+                    why.c_str());
+                _rejectCall(call, "Not allowed");
+                return;
+            }
+        }
+
         // Send the ACCEPT message
         IAX2FrameFull acceptFrame;
         acceptFrame.setHeader(call.localCallId, call.remoteCallId, 
