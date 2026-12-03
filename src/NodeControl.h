@@ -61,10 +61,18 @@ public:
      * Makes the squelch trim commands available (before start()). The trims
      * can only be changed if the socket isn't one that anybody can write to.
      */
-    void setSquelchTrim(SquelchTrim* trims) { _trims = trims; }
+    void setSquelchTrim(SquelchTrim* trims) { _trims = trims; _commands.setSquelchTrim(trims, false); }
 
     /** Turns on the playback commands. Call before start(). */
-    void setPlayback(PlaybackQueue* playback) { _playback = playback; }
+    void setPlayback(PlaybackQueue* playback) { _playback = playback; _commands.setPlayback(playback, false); }
+
+    /** Turns on the link and call commands. Call before start(). */
+    void setActions(NodeActions* actions) { _actions = actions; _commands.setActions(actions, false); }
+
+    void setVersion(const std::string& v) { _commands.setVersion(v); }
+
+    /** The commands (thread-safe), for AMI. */
+    const NodeCommands& commands() const { return _commands; }
 
     void stop();
 
@@ -74,6 +82,7 @@ private:
     NodeCommands _commands;
     SquelchTrim* _trims = nullptr;
     PlaybackQueue* _playback = nullptr;
+    NodeActions* _actions = nullptr;
     std::unique_ptr<ControlServer> _server;
 };
 

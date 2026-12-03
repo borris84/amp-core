@@ -1,0 +1,359 @@
+/**
+ * Copyright (C) 2026, Ampersand project contributors
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ *
+ * Tests for the links file, HubActions, the link/call commands and the
+ * AMI protocol (as allmon3 uses it).
+ */
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include <atomic>
+#include <cassert>
+#include <chrono>
+#include <cstdio>
+#include <fstream>
+#include <iostream>
+#include <regex>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "kc1fsz-tools/linux/MTLog.h"
+
+#include "LinksFile.h"
+#include "HubActions.h"
+#include "NodeCommands.h"
+#include "AmiServer.h"
+
+using namespace std;
+using namespace kc1fsz;
+using namespace kc1fsz::amp;
+
+static const string DIR = "/tmp/amp-hub-control-test";
+
+static void write(const string& path, const string& s) {
+    ofstream f(path);
+    f << s;
+}
+static string slurp(const string& path) {
+    ifstream f(path);
+    return string((istreambuf_iterator<char>(f)), istreambuf_iterator<char>());
+}
+static bool has(const string& s, const string& what) {
+    if (s.find(what) == string::npos) {
+        cout << "MISSING [" << what << "] IN:\n" << s << endl;
+        return false;
+    }
+    return true;
+}
+
+// Records what it is asked to do
+class FakeActions : public NodeActions {
+public:
+    vector<string> log;
+    string ilink(unsigned f, const string& node) override {
+        log.push_back("ilink " + to_string(f) + " " + node);
+        return "ok ilink\n";
+    }
+    string function(const string& d) override { log.push_back("fun " + d); return "ok fun\n"; }
+    string dropCall(const string& n) override { log.push_back("drop " + n); return "ok drop\n"; }
+    string moveToChannel(const string& n, unsigned c) override {
+        log.push_back("move " + n + " " + to_string(c)); return "ok move\n";
+    }
+    string listLinks() override { return "the links\n"; }
+};
+
+static StatsCounters::NodeStatus sampleStatus(time_t now) {
+    StatsCounters::NodeStatus st;
+    st.rxKeyed = true;
+    StatsCounters::Link a;
+    a.name = "2000"; a.mode = 'T'; a.keyed = true; a.ip = "10.0.0.2"; a.port = 4569;
+    a.outbound = true; a.connectedAt = now - 3723; a.keyAt = now - 5; a.unkeyAt = now - 9;
+    a.permanent = true;
+    StatsCounters::Link b;
+    b.name = "1999"; b.mode = 'R'; b.ip = "10.0.0.3"; b.connectedAt = now - 60;
+    b.unkeyAt = now - 30; b.keyAt = now - 40; b.channel = 2;
+    StatsCounters::Link c;
+    c.name = "3000"; c.mode = 'C'; c.outbound = true; c.connectedAt = now - 2;
+    StatsCounters::Link d;
+    d.name = "W1AW"; d.mode = 'T'; d.ip = "192.168.1.9"; d.connectedAt = now - 10; d.app = true;
+    st.links = { a, b, c, d };
+    return st;
+}
+
+int main(int, const char**) {
+    MTLog log;
+    mkdir(DIR.c_str(), 0755);
+
+    // ----- LinksFile
+    {
+        assert(LinksFile::nodeOf("2000") == "2000");
+        assert(LinksFile::nodeOf("iax:radio@1.2.3.4:4569/2000,NONE") == "2000");
+        assert(LinksFile::nodeOf("radio@1.2.3.4:4569/2001") == "2001");
+        const string path = DIR + "/links.json";
+        remove(path.c_str());
+        LinksFile lf;
+        string err;
+        assert(lf.load(path, err));
+        assert(lf.all().empty());
+        LinksFile::Link l;
+        l.node = "2000"; l.mode = 'T'; l.trunk = true; l.target = "iax:radio@1.2.3.4:4569/2000,NONE";
+        assert(lf.set(l, err) && err.empty());
+        l.node = "1999"; l.mode = 'R'; l.trunk = false; l.target = "";
+        assert(lf.set(l, err));
+        const string saved = slurp(path);
+        cout << saved;
+        assert(has(saved, "\"trunk\": true") && has(saved, "\"mode\": \"R\""));
+        // Our own save isn't read back
+        assert(!lf.reloadIfChanged(err) && err.empty());
+        // Another reader sees the same
+        LinksFile lf2;
+        assert(lf2.load(path, err));
+        assert(lf2.all() == lf.all());
+        // Hand edits
+        this_thread::sleep_for(chrono::milliseconds(20));
+        write(path, R"({"links": [{"node": "506317", "mode": "T", "trunk": true}, {"node": "W1AW"}]})");
+        assert(lf.reloadIfChanged(err));
+        assert(lf.all().size() == 2 && lf.all()[1].mode == 'T');
+        // Mistakes keep what there was
+        const char* bad[] = {
+            R"({"links": [{"node": "1", "mode": "X"}]})",
+            R"({"links": [{"mode": "T"}]})",
+            R"({"links": [{"node": "1"}, {"node": "1"}]})",
+            R"({"links": [{"node": "bad node"}]})",
+            R"({"links": {}})",
+            "nope",
+        };
+        for (const char* b : bad) {
+            this_thread::sleep_for(chrono::milliseconds(20));
+            write(path, b);
+            err.clear();
+            assert(!lf.reloadIfChanged(err));
+            cout << "Rejected: " << err << endl;
+            assert(!err.empty());
+            assert(lf.all().size() == 2);
+        }
+        assert(lf.remove("W1AW", err));
+        assert(!lf.remove("W1AW", err));
+        LinksFile::Link found;
+        assert(lf.find("506317", found) && found.trunk);
+    }
+
+    // ----- HubActions: work runs on the thread that calls runPending()
+    {
+        HubActions actions;
+        atomic<bool> stop { false };
+        thread::id loopId;
+        thread loop([&]() {
+            loopId = this_thread::get_id();
+            while (!stop) {
+                actions.runPending();
+                this_thread::sleep_for(chrono::milliseconds(5));
+            }
+        });
+        thread::id ranOn;
+        string r = actions.run([&]() { ranOn = this_thread::get_id(); return string("done"); });
+        assert(r == "done");
+        assert(ranOn == loopId);
+        stop = true;
+        loop.join();
+        // Nobody running the loop: a timeout, not a hang
+        r = actions.run([]() { return string("late"); }, 100);
+        assert(r.find("didn't answer") != string::npos);
+        actions.runPending();
+    }
+
+    // ----- The commands
+    {
+        StatsCounters counters;
+        const time_t now = time(nullptr);
+        counters.setNodeStatus(sampleStatus(now));
+        NodeCommands cmds("61057", counters, now - 100);
+        cmds.setVersion("Ampersand amp-hub test");
+        assert(has(cmds.execute("rpt cmd 61057 ilink 3 2000"), "isn't available") ||
+            has(cmds.execute("rpt cmd 61057 ilink 3 2000"), "aren't available"));
+        FakeActions fa;
+        cmds.setActions(&fa, true);
+        assert(cmds.execute("rpt cmd 61057 ilink 3 2000") == "ok ilink\n");
+        assert(cmds.execute("rpt cmd 61057 ilink 13 iax:radio@1.2.3.4:4569/2000,NONE") == "ok ilink\n");
+        assert(cmds.execute("rpt cmd 61057 ilink 6 0") == "ok ilink\n");
+        assert(cmds.execute("rpt cmd 61057 ilink 6") == "ok ilink\n");
+        assert(fa.log[0] == "ilink 3 2000" && fa.log[1] == "ilink 13 iax:radio@1.2.3.4:4569/2000,NONE");
+        assert(fa.log[2] == "ilink 6 0" && fa.log[3] == "ilink 6 ");
+        assert(has(cmds.execute("rpt cmd 999 ilink 3 2000"), "Unknown node number 999"));
+        assert(has(cmds.execute("rpt cmd 61057 ilink x 2000"), "is a number"));
+        assert(has(cmds.execute("rpt cmd 61057 status 12 0"), "Usage"));
+        assert(cmds.execute("rpt fun 61057 *32000") == "ok fun\n");
+        assert(cmds.execute("call drop 2000") == "ok drop\n");
+        assert(cmds.execute("rpt call channel 2000 3") == "ok move\n");
+        assert(fa.log.back() == "move 2000 3");
+        assert(has(cmds.execute("call channel 2000 x"), "is a number"));
+        assert(cmds.execute("links") == "the links\n");
+        assert(cmds.execute("rpt links") == "the links\n");
+        assert(cmds.execute("core show version") == "Ampersand amp-hub test\n");
+        string up = cmds.execute("core show uptime seconds");
+        assert(regex_search(up, regex("^System uptime: 10[0-9]\nLast reload: 10[0-9]\n")));
+        cout << cmds.execute("core show uptime");
+        string calls = cmds.execute("calls");
+        cout << calls;
+        assert(has(calls, "2000") && has(calls, "monitor") && has(calls, "connecting") &&
+            has(calls, "10.0.0.2:4569") && has(calls, "-- 4 calls"));
+        string lst = cmds.execute("rpt lstats 61057");
+        cout << lst;
+        assert(has(lst, "2000      10.0.0.2            0           OUT        01:02:03:000        ESTABLISHED"));
+        assert(has(lst, "3000      (none)              0           OUT        00:00:02:000        CONNECTING"));
+        string nodes = cmds.execute("rpt nodes 61057");
+        cout << nodes;
+        assert(has(nodes, "R1999, T2000, C3000, TW1AW"));
+        // A user (AMI) that may only look
+        const size_t before = fa.log.size();
+        assert(has(cmds.execute("rpt cmd 61057 ilink 3 2000", false), "may only look"));
+        assert(has(cmds.execute("call drop 2000", false), "may only look"));
+        assert(fa.log.size() == before);
+        assert(cmds.execute("rpt cmd 61057 ilink 3 2000", true) == "ok ilink\n");
+        // A socket that anybody can write to
+        cmds.setActions(&fa, false);
+        assert(has(cmds.execute("rpt cmd 61057 ilink 3 2000"), "anyone can write"));
+        // ... but a user that may write still can (the socket's mode is the socket's)
+        assert(cmds.execute("rpt cmd 61057 ilink 3 2000", true) == "ok ilink\n");
+    }
+
+    // ----- AMI, the way allmon3 talks to it
+    {
+        StatsCounters counters;
+        const time_t now = time(nullptr);
+        counters.setNodeStatus(sampleStatus(now));
+        NodeCommands cmds("61057", counters, now - 100);
+        FakeActions fa;
+        cmds.setActions(&fa, false);
+        AmiServer ami(log, cmds, counters, "61057");
+        AmiServer::User u;
+        u.name = "allmon"; u.secret = "s3cret";
+        ami.addUser(u);
+        AmiServer::User ro;
+        ro.name = "viewer"; ro.secret = "look"; ro.write = false;
+        string err;
+        assert(AmiServer::parsePermit("127.0.0.1", ro, err));
+        assert(AmiServer::parsePermit("192.168.1.0/24", ro, err));
+        assert(AmiServer::parsePermit("::1", ro, err));
+        assert(!AmiServer::parsePermit("10.0.0.0/33", ro, err));
+        assert(!AmiServer::parsePermit("fe80::/64", ro, err));
+        ro.anywhere = false;
+        ami.addUser(ro);
+        assert(AmiServer::permitted(ro, "192.168.1.77"));
+        assert(AmiServer::permitted(ro, "::ffff:192.168.1.77"));
+        assert(AmiServer::permitted(ro, "::1"));
+        assert(!AmiServer::permitted(ro, "192.168.2.1"));
+
+        AmiServer::Session s;
+        s.peerIp = "127.0.0.1";
+        // Exactly what allmon3 sends (note the space before ActionID)
+        auto h = AmiServer::parse("ACTION: COMMAND\r\nCOMMAND: core show version\r\n ActionID: x1\r\n");
+        assert(h["actionid"] == "x1" && h["command"] == "core show version");
+        string r = ami.handle(s, h);
+        assert(r == "Response: Error\r\nActionID: x1\r\nMessage: Permission denied\r\n\r\n");
+        r = ami.handle(s, AmiServer::parse("ACTION: LOGIN\r\nUSERNAME: allmon\r\nSECRET: s3cret\r\nEVENTS: 0\r\n ActionID: a\r\n"));
+        cout << r;
+        assert(regex_search(r, regex("^Response: Success\r\n")));
+        assert(s.loggedIn && r.size() >= 4 && r.substr(r.size() - 4) == "\r\n\r\n");
+
+        r = ami.handle(s, AmiServer::parse("ACTION: RptStatus\r\nCOMMAND: XStat\r\nNODE: 61057\r\n ActionID: b\r\n"));
+        cout << r;
+        assert(regex_search(r, regex("^Response: Success\r\nActionID: b\r\nNode: 61057\r\n")));
+        assert(has(r, "Conn: 2000      10.0.0.2            0           OUT        01:02:03            ESTABLISHED         \r\n"));
+        assert(has(r, "LinkedNodes: R1999, T2000, C3000, TW1AW\r\n"));
+        assert(has(r, "Var: RPT_RXKEYED=1\r\n"));
+        assert(r.substr(r.size() - 4) == "\r\n\r\n" && r.find("\r\n\r\n") == r.size() - 4);
+        // Parsed the way allmon3 does
+        {
+            int conns = 0;
+            regex split("[\n\r]+");
+            for (sregex_token_iterator it(r.begin(), r.end(), split, -1), e; it != e; ++it) {
+                string l = *it;
+                if (l.rfind("Conn", 0) != 0)
+                    continue;
+                l = l.substr(6);
+                // rsplit(maxsplit=6): 6 fields with an IP, 5 without
+                vector<string> f;
+                istringstream ss(l);
+                string t;
+                while (ss >> t) f.push_back(t);
+                assert(f.size() == 6);
+                conns++;
+            }
+            assert(conns == 4);
+        }
+
+        r = ami.handle(s, AmiServer::parse("ACTION: RptStatus\r\nCOMMAND: SawStat\r\nNODE: 61057\r\n ActionID: c\r\n"));
+        cout << r;
+        assert(has(r, "Conn: 2000 1 5 9\r\n") && has(r, "Conn: 1999 0 40 30\r\n") &&
+            has(r, "Conn: W1AW 0 -1 -1\r\n"));
+        assert(r.find("3000") == string::npos);
+
+        r = ami.handle(s, AmiServer::parse("ACTION: RptStatus\r\nCOMMAND: XStat\r\nNODE: 1\r\n"));
+        assert(r == "Response: Error\r\nMessage: RptStatus unknown or missing node\r\n\r\n");
+
+        r = ami.handle(s, AmiServer::parse("ACTION: COMMAND\r\nCOMMAND: core show uptime seconds\r\n ActionID: d\r\n"));
+        cout << r;
+        assert(regex_search(r, regex("Output: System uptime: [0-9]+\r\nOutput: Last reload: [0-9]+\r\n\r\n$")));
+        r = ami.handle(s, AmiServer::parse("ACTION: COMMAND\r\nCOMMAND: rpt cmd 61057 ilink 3 2000\r\n"));
+        assert(has(r, "Response: Success") && has(r, "Output: ok ilink"));
+        assert(fa.log.back() == "ilink 3 2000");
+        r = ami.handle(s, AmiServer::parse("ACTION: COMMAND\r\nCOMMAND: bogus\r\n"));
+        cout << r;
+        assert(regex_search(r, regex("^Response: Error\r\n")) && has(r, "Output: No such command"));
+        r = ami.handle(s, AmiServer::parse("Action: Ping\r\n"));
+        assert(has(r, "Ping: Pong"));
+        r = ami.handle(s, AmiServer::parse("Action: Originate\r\n"));
+        assert(has(r, "Invalid/unknown command"));
+        r = ami.handle(s, AmiServer::parse("ACTION: Logoff\r\n"));
+        assert(has(r, "Response: Goodbye") && s.close);
+
+        // The read-only user, from a permitted and a refused address
+        AmiServer::Session s2;
+        s2.peerIp = "10.9.9.9";
+        r = ami.handle(s2, AmiServer::parse("Action: Login\r\nUsername: viewer\r\nSecret: look\r\n"));
+        assert(has(r, "Authentication failed") && s2.close && !s2.loggedIn);
+        AmiServer::Session s3;
+        s3.peerIp = "192.168.1.5";
+        r = ami.handle(s3, AmiServer::parse("Action: Login\r\nUsername: viewer\r\nSecret: look\r\n"));
+        assert(s3.loggedIn);
+        const size_t before = fa.log.size();
+        r = ami.handle(s3, AmiServer::parse("ACTION: COMMAND\r\nCOMMAND: rpt cmd 61057 ilink 1 2000\r\n"));
+        assert(has(r, "may only look"));
+        assert(fa.log.size() == before);
+        r = ami.handle(s3, AmiServer::parse("ACTION: COMMAND\r\nCOMMAND: rpt stats 61057\r\n"));
+        assert(has(r, "Output: ************************ NODE 61057 STATISTICS"));
+        // A wrong secret
+        AmiServer::Session s4;
+        r = ami.handle(s4, AmiServer::parse("Action: Login\r\nUsername: allmon\r\nSecret: nope\r\n"));
+        assert(has(r, "Authentication failed") && s4.close);
+
+        // The users file
+        const string path = DIR + "/ami.json";
+        write(path, R"({"users": [{"username": "a", "secret": "b", "permit": ["127.0.0.1"], "write": false}]})");
+        assert(ami.loadUsers(path, err));
+        write(path, R"({"users": [{"username": "a"}]})");
+        assert(!ami.loadUsers(path, err));
+        cout << "Rejected: " << err << endl;
+        write(path, R"({"users": [{"username": "a", "secret": "b", "permit": ["nope"]}]})");
+        assert(!ami.loadUsers(path, err));
+        cout << "Rejected: " << err << endl;
+    }
+
+    cout << "All hub control tests passed" << endl;
+    return 0;
+}

@@ -613,6 +613,7 @@ private:
 
     void _sendACK(uint32_t timeStamp, Call& call); 
     void _sendREJECT(uint16_t destCall, const sockaddr& peerAddr, const char* cause);
+    void _peerInfo(const Call& call, PayloadCallStart& payload);
 
     /**
      * Sends a REJECT inside of an existing call and starts the termination.

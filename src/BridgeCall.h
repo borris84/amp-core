@@ -16,6 +16,7 @@
  */
 #pragma once
 
+#include <ctime>
 #include <queue>
 #include <vector>
 #include <string>
@@ -173,6 +174,26 @@ public:
     void setAppClient(bool a) { _appClient = a; }
     bool isAppClient() const { return _appClient; }
 
+    /** Where the far end is, and whether we made the call. */
+    void setPeer(const char* ip, unsigned port, bool originated) {
+        _peerIp = ip ? ip : ""; _peerPort = port; _originated = originated;
+    }
+    const std::string& getPeerIp() const { return _peerIp; }
+    unsigned getPeerPort() const { return _peerPort; }
+    bool isOriginated() const { return _originated; }
+
+    /**
+     * A monitor link (app_rpt ilink 2): we hear the far end, it hears 
+     * nothing from us.
+     */
+    void setMonitor(bool m) { _monitor = m; }
+    bool isMonitor() const { return _monitor; }
+
+    /** When the call started, and the far end last keyed/unkeyed (0 never). */
+    time_t getConnectedAt() const { return _connectedAt; }
+    time_t getKeyAt() const { return _keyAt; }
+    time_t getUnkeyAt() const { return _unkeyAt; }
+
     /**
      * @returns true if this call was recently the source of commands
      * such as DTMF, remote signaling, etc. This is often used to 
@@ -305,6 +326,13 @@ private:
     int16_t _echoScale = 2048;
     bool _sourceAddrValidated = false;
     bool _appClient = false;
+    std::string _peerIp;
+    unsigned _peerPort = 0;
+    bool _originated = false;
+    bool _monitor = false;
+    time_t _connectedAt = 0;
+    time_t _keyAt = 0;
+    time_t _unkeyAt = 0;
     Mode _mode = Mode::NORMAL;
     bool _permanent = false;
     uint64_t _callStartMs = 0;

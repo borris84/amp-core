@@ -479,6 +479,15 @@ void LineIAX2::dropAllOutbound() {
     );
 }
 
+void LineIAX2::_peerInfo(const Call& call, PayloadCallStart& payload) {
+    const sockaddr& a = (const sockaddr&)call.peerAddr;
+    formatIPAddr(a, payload.peerIp, sizeof(payload.peerIp));
+    if (a.sa_family == AF_INET)
+        payload.peerPort = ntohs(((const sockaddr_in&)a).sin_port);
+    else if (a.sa_family == AF_INET6)
+        payload.peerPort = ntohs(((const sockaddr_in6&)a).sin6_port);
+}
+
 void LineIAX2::processManagementCommand(const char* cmd) {  
     fixedstring tokensStore[8];
     fixedqueue<fixedstring> tokens(tokensStore, 8);
@@ -1218,6 +1227,20 @@ void LineIAX2::_processFullFrame(const uint8_t* potentiallyDangerousBuf,
             _invalidCallPacketCounter++;
             if (_trace)
                 _log.info("Call not recognized %d/%d, ignoring", frame.getSourceCallId(), destCallId);
+            // Like Asterisk, tell the peer that there is no such call (ex: we 
+            // restarted), so that it hangs up rather than waiting for its 
+            // call to time out. Not for the frames that end a call.
+            const bool ending = frame.getType() == FrameType::IAX2_TYPE_IAX &&
+                (frame.getSubclass() == IAXSubclass::IAX2_SUBCLASS_IAX_INVAL ||
+                 frame.getSubclass() == IAXSubclass::IAX2_SUBCLASS_IAX_ACK ||
+                 frame.getSubclass() == IAXSubclass::IAX2_SUBCLASS_IAX_HANGUP);
+            if (!ending && frame.getSourceCallId() != 0) {
+                IAX2FrameFull inval;
+                inval.setHeader(destCallId, frame.getSourceCallId(), frame.getTimeStamp(),
+                    frame.getISeqNo(), frame.getOSeqNo() + 1, FrameType::IAX2_TYPE_IAX, 
+                    IAXSubclass::IAX2_SUBCLASS_IAX_INVAL);
+                _sendFrameToPeer(inval, peerAddr);
+            }
             return;
         }
 
@@ -1229,6 +1252,14 @@ void LineIAX2::_processFullFrame(const uint8_t* potentiallyDangerousBuf,
             _invalidCallPacketCounter++;
             _log.info("Call %u address invalid", destCallId);
             // Just ignore, don't change state in case this is a DOS attack
+            return;
+        }
+
+        // The peer doesn't know this call (ex: it restarted): it's over
+        if (frame.isTypeClass(FrameType::IAX2_TYPE_IAX, IAXSubclass::IAX2_SUBCLASS_IAX_INVAL) &&
+            untrustedCall.state != Call::State::STATE_TERMINATE_REQUESTED) {
+            _log.info("Call %u got INVAL, the peer doesn't have it any more", destCallId);
+            untrustedCall.setState(Call::State::STATE_TERMINATE_REQUESTED);
             return;
         }
 
@@ -1696,6 +1727,7 @@ void LineIAX2::_processFullFrameInCall(const IAX2FrameFull& frame, Call& call,
         strcpyLimited(payload.localNumber, call.localNumber.c_str(), sizeof(payload.localNumber));
         strcpyLimited(payload.remoteNumber, call.remoteNumber.c_str(), sizeof(payload.remoteNumber));
         payload.originated = true;
+        _peerInfo(call, payload);
         MessageWrapper msg(Message::Type::SIGNAL, Message::SignalType::CALL_START, 
             sizeof(payload), (const uint8_t*)&payload, 0, rxStampMs);
         msg.setSource(_busId, call.localCallId);
@@ -2604,6 +2636,7 @@ void LineIAX2::_progressCallee(Call& call) {
         strcpyLimited(payload.localNumber, call.localNumber.c_str(), sizeof(payload.localNumber));
         strcpyLimited(payload.remoteNumber, call.remoteNumber.c_str(), sizeof(payload.remoteNumber));
         payload.originated = false;
+        _peerInfo(call, payload);
 
         MessageWrapper msg(Message::Type::SIGNAL, Message::SignalType::CALL_START, 
             sizeof(payload), (const uint8_t*)&payload, 0, _clock.time());

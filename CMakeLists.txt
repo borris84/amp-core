@@ -265,6 +265,9 @@ add_executable(bridge-test
   src/tests/TestUtil.cpp
   src/Message.cpp
   src/Bridge.cpp
+  src/BridgeLinks.cpp
+  src/LinksFile.cpp
+  src/HubActions.cpp
   src/BridgeCall.cpp
   src/BridgeIn.cpp
   src/BridgeOut.cpp
@@ -453,6 +456,9 @@ add_executable(load-server-1
   #src/Transcoder_G711_ULAW.cpp
   #src/NodeParrot.cpp
   src/Bridge.cpp
+  src/BridgeLinks.cpp
+  src/LinksFile.cpp
+  src/HubActions.cpp
   src/BridgeCall.cpp
   src/BridgeIn.cpp
   src/BridgeOut.cpp
@@ -514,6 +520,9 @@ add_executable(load-client-1
   #src/Transcoder_G711_ULAW.cpp
   #src/NodeParrot.cpp
   src/Bridge.cpp
+  src/BridgeLinks.cpp
+  src/LinksFile.cpp
+  src/HubActions.cpp
   src/BridgeCall.cpp
   src/BridgeIn.cpp
   src/BridgeOut.cpp
@@ -601,6 +610,9 @@ add_executable(unit-test
   src/IAX2Util.cpp
   src/Resampler.cpp
   src/Bridge.cpp
+  src/BridgeLinks.cpp
+  src/LinksFile.cpp
+  src/HubActions.cpp
   src/BridgeCall.cpp
   src/BridgeIn.cpp
   src/BridgeOut.cpp

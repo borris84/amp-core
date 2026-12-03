@@ -16,6 +16,8 @@
  */
 #pragma once
 
+#include <ctime>
+#include <map>
 #include <memory>
 #include <string>
 #include <vector>
@@ -38,6 +40,8 @@
 #include "WavArchive.h"
 #include "SquelchTrim.h"
 #include "PlaybackQueue.h"
+#include "LinksFile.h"
+#include "HubActions.h"
 
 using json = nlohmann::json;
 
@@ -191,6 +195,34 @@ public:
     void setPlayback(PlaybackQueue* playback) { _playback = playback; }
 
     /**
+     * Outbound links (app_rpt ilink). The links file holds the permanent ones,
+     * which are dialed when the hub starts and redialed when they drop. Null
+     * (the default) means no permanent links. Must stay valid while running.
+     */
+    void setLinks(LinksFile* links);
+
+    /**
+     * Work handed over from other threads (see HubActions), run every tick.
+     */
+    void setActions(HubActions* actions) { _actions = actions; }
+
+    /**
+     * Only these nodes (or call signs) may use the DTMF link functions (*1, 
+     * *2, *3, *71). Empty (the default) means anybody.
+     */
+    void setDtmfLinkNodes(const std::vector<std::string>& nodes) { _dtmfLinkNodes = nodes; }
+
+    // ----- Called on the loop thread (directly, or through HubActions) -----
+
+    /** app_rpt ilink 1, 2, 3, 6, 8, 11, 12, 13, 18. @returns What is displayed. */
+    std::string ilink(unsigned function, const std::string& node);
+    /** DTMF functions as if a caller pressed them (*1, *2, *3, *71). */
+    std::string runFunction(const std::string& digits);
+    std::string dropNode(const std::string& node);
+    std::string moveNode(const std::string& node, unsigned channel);
+    std::string listLinks();
+
+    /**
      * Gives the tap a copy of the audio of every call, every tick (see 
      * BridgeTap). Parrot sessions contribute what the parrot sends the caller 
      * plus the caller's live audio, other calls contribute what they say.
@@ -291,6 +323,33 @@ private:
     unsigned _othersInChannel(const BridgeCall& call) const;
     std::string _hereText(const BridgeCall& call) const;
     void _channelsOneSecTick();
+
+    // ----- Links (BridgeLinks.cpp)
+    struct PendingLink {
+        std::string node;
+        std::string target;
+        char mode = 'T';
+        time_t since = 0;
+    };
+    struct Redial {
+        time_t next = 0;
+        unsigned backoffSec = 5;
+    };
+    void _dial(const std::string& node, const std::string& target, char mode);
+    bool _connectedTo(const std::string& node) const;
+    void _dropCallOf(BridgeCall& call);
+    void _linksOneSecTick();
+    void _linkCallStarted(BridgeCall& call);
+    void _linkCallFailed(const std::string& target);
+    void _refreshPermanent();
+    bool _isPermanentLink(const std::string& node) const;
+    bool _dtmfLinkAllowed(const BridgeCall& call) const;
+    LinksFile* _links = nullptr;
+    HubActions* _actions = nullptr;
+    std::vector<std::string> _dtmfLinkNodes;
+    std::vector<PendingLink> _pending;
+    std::map<std::string, Redial> _redial;
+    std::vector<std::string> _permanentNodes;
     static constexpr unsigned MAX_CHANNELS = 99;
     unsigned _maxChannel = 0;
     unsigned _channelIdleMs = 0;

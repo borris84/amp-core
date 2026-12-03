@@ -14,6 +14,7 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
+#include <algorithm>
 #include <cstdio>
 #include <sstream>
 #include <vector>
@@ -39,15 +40,29 @@ string NodeCommands::_node() const {
     return _nodeConfigured.empty() ? _counters.getNodeNumber() : _nodeConfigured;
 }
 
-string NodeCommands::execute(const string& line) const {
-
+static vector<string> words(const string& line) {
     vector<string> w;
-    {
-        istringstream ss(line);
-        string t;
-        while (ss >> t)
-            w.push_back(t);
-    }
+    istringstream ss(line);
+    string t;
+    while (ss >> t)
+        w.push_back(t);
+    return w;
+}
+
+string NodeCommands::execute(const string& line) const {
+    lock_guard<mutex> g(_executeMutex);
+    _perUser = false;
+    return _execute(words(line), line);
+}
+
+string NodeCommands::execute(const string& line, bool canChange) const {
+    lock_guard<mutex> g(_executeMutex);
+    _perUser = true;
+    _canChange = canChange;
+    return _execute(words(line), line);
+}
+
+string NodeCommands::_execute(const vector<string>& w, const string& line) const {
     if (w.empty())
         return "";
     const string node = _node();
@@ -64,6 +79,15 @@ string NodeCommands::execute(const string& line) const {
                  "                                files after -h wait until nobody is transmitting.\n"
                  "                                No extension: .sln48, .wav, .sln16, .sln, .ulaw...\n"
                  "playback [stop]                 What is playing, or stop it all\n";
+        if (_actions)
+            h += "rpt cmd <node> ilink <n> [<node>]  Links: 1 disconnect, 2 monitor, 3 transceive,\n"
+                 "                                6 disconnect all, 8 local monitor, +10 permanent\n"
+                 "rpt fun <node> <digits>         *1, *2, *3 (and a node) or *71, as if pressed\n"
+                 "calls                           Every call: mode, channel, keyed, peer, time\n"
+                 "call drop <node>                Drop a node\n"
+                 "call channel <node> <n>         Move a node to a channel (0 is the main one)\n"
+                 "links                           The permanent links\n";
+        h += "rpt nodes <node>, rpt lstats <node>, core show version, core show uptime\n";
         return h + "help                            This list\n";
     }
 
@@ -93,7 +117,188 @@ string NodeCommands::execute(const string& line) const {
             _counters.getLastCommand(), (long)(now - _startTime));
     }
 
+    if (w.size() >= 3 && w[0] == "core" && w[1] == "show" && w[2] == "version")
+        return _version + "\n";
+    if (w.size() >= 3 && w[0] == "core" && w[1] == "show" && w[2] == "uptime") {
+        const long up = (long)(time(nullptr) - _startTime);
+        if (w.size() >= 4 && w[3] == "seconds")
+            return "System uptime: " + to_string(up) + "\nLast reload: " + to_string(up) + "\n";
+        char b[96];
+        snprintf(b, sizeof(b), "System uptime: %ld days, %ld hours, %ld minutes, %ld seconds\n",
+            up / 86400, up % 86400 / 3600, up % 3600 / 60, up % 60);
+        return b;
+    }
+
+    // rpt nodes/lstats <node>
+    if (w.size() >= 2 && w[0] == "rpt" && (w[1] == "nodes" || w[1] == "lstats")) {
+        if (w.size() != 3)
+            return "Usage: rpt " + w[1] + " <nodename>\n";
+        if (w[2] != node)
+            return "Unknown node number " + w[2] + ".\n";
+        const auto st = _counters.getNodeStatus();
+        return w[1] == "nodes" ? formatNodes(st) : formatLstats(st, time(nullptr));
+    }
+
+    // rpt cmd <node> ilink <n> [<node>], rpt fun <node> <digits>
+    if (w.size() >= 2 && w[0] == "rpt" && (w[1] == "cmd" || w[1] == "fun")) {
+        if (!_actions)
+            return "Links aren't available here.\n";
+        if (w[1] == "cmd" && (w.size() < 5 || w.size() > 6 || w[3] != "ilink"))
+            return "Usage: rpt cmd <node> ilink <function> [<node>]\n";
+        if (w[1] == "fun" && w.size() != 4)
+            return "Usage: rpt fun <node> <digits>\n";
+        if (w[2] != node)
+            return "Unknown node number " + w[2] + ".\n";
+        if (!_changesAllowed(_allowActions))
+            return "Links can't be changed through a socket that anyone can write to "
+                "(see AMP_CONTROL_SOCKET_MODE), or by a user that may only look.\n";
+        if (w[1] == "fun")
+            return _actions->function(w[3]);
+        if (w[4].empty() || w[4].find_first_not_of("0123456789") != string::npos || w[4].size() > 3)
+            return "The ilink function is a number.\n";
+        return _actions->ilink((unsigned)atoi(w[4].c_str()), w.size() == 6 ? w[5] : "");
+    }
+
+    const string r = _hubCommand(w);
+    if (!r.empty())
+        return r;
+
+    // The hub's own commands with rpt in front
+    if (w.size() >= 2 && w[0] == "rpt" && (w[1] == "squelch" || w[1] == "calls" || 
+        w[1] == "call" || w[1] == "links"))
+        return _execute(vector<string>(w.begin() + 1, w.end()), line);
+
     return "No such command '" + line + "' (type 'help' for the commands available).\n";
+}
+
+string NodeCommands::_hubCommand(const vector<string>& w) const {
+    if (w[0] == "calls" && w.size() == 1)
+        return formatCalls(_counters.getNodeStatus(), time(nullptr));
+    if (w[0] == "links" && w.size() == 1)
+        return _actions ? _actions->listLinks() : "Links aren't available here.\n";
+    if (w[0] != "call")
+        return "";
+    const char* USAGE = "Usage: call drop <node> | call channel <node> <channel>\n";
+    if (!_actions)
+        return "Calls can't be changed here.\n";
+    if (w.size() < 3)
+        return USAGE;
+    if (!_changesAllowed(_allowActions))
+        return "Calls can't be changed through a socket that anyone can write to "
+            "(see AMP_CONTROL_SOCKET_MODE), or by a user that may only look.\n";
+    if (w[1] == "drop" && w.size() == 3)
+        return _actions->dropCall(w[2]);
+    if (w[1] == "channel" && w.size() == 4) {
+        if (w[3].empty() || w[3].find_first_not_of("0123456789") != string::npos || w[3].size() > 3)
+            return "The channel is a number (0 is the main channel).\n";
+        return _actions->moveToChannel(w[2], (unsigned)atoi(w[3].c_str()));
+    }
+    return USAGE;
+}
+
+static string hms(long sec) {
+    if (sec < 0)
+        sec = 0;
+    char b[32];
+    snprintf(b, sizeof(b), "%02ld:%02ld:%02ld", sec / 3600, sec % 3600 / 60, sec % 60);
+    return b;
+}
+
+static string peerOf(const StatsCounters::Link& l) {
+    return l.ip.empty() ? string("(none)") : l.ip;
+}
+
+static string linkedNodes(const StatsCounters::NodeStatus& st, const char* sep) {
+    vector<string> v;
+    for (const auto& l : st.links)
+        v.push_back(string(1, l.mode) + l.name);
+    sort(v.begin(), v.end(), [](const string& a, const string& b) { 
+        return a.substr(1) < b.substr(1); });
+    if (v.empty())
+        return "<NONE>";
+    string r;
+    for (size_t i = 0; i < v.size(); i++)
+        r += (i ? sep : "") + v[i];
+    return r;
+}
+
+string NodeCommands::formatXStat(const string& node, const StatsCounters::NodeStatus& st, 
+    time_t now) {
+    string r = "Node: " + node + "\n";
+    for (const auto& l : st.links) {
+        char b[160];
+        snprintf(b, sizeof(b), "Conn: %-10s%-20s%-12d%-11s%-20s%-20s\n", l.name.c_str(), 
+            peerOf(l).c_str(), 0, l.outbound ? "OUT" : "IN", 
+            hms(l.connectedAt ? (long)(now - l.connectedAt) : 0).c_str(),
+            l.mode == 'C' ? "CONNECTING" : "ESTABLISHED");
+        r += b;
+    }
+    r += "LinkedNodes: " + linkedNodes(st, ", ") + "\n";
+    // The variables, as "Var: NAME=value"
+    const string vars = formatVariables(node, st);
+    istringstream ss(vars);
+    string line;
+    while (getline(ss, line)) {
+        const size_t p = line.find("RPT_");
+        if (p != string::npos)
+            r += "Var: " + line.substr(p) + "\n";
+    }
+    // The states that app_rpt shows (no transmitter, autopatch, scheduler or 
+    // ID here, so they are the "off"/"clean" values)
+    r += string("parrot_ena: ") + (st.parrotMode ? "1" : "0") + "\n";
+    r += "sys_ena: 0\ntot_ena: 0\nlink_ena: 0\npatch_ena: 1\npatch_state: 4\n"
+         "sch_ena: 0\nuser_funs: 0\ntail_type: 0\niconns: 0\ntot_state: 2\n"
+         "ider_state: 2\ntel_mode: 3\n";
+    return r;
+}
+
+string NodeCommands::formatSawStat(const string& node, const StatsCounters::NodeStatus& st, 
+    time_t now) {
+    string r = "Node: " + node + "\n";
+    for (const auto& l : st.links) {
+        if (l.mode == 'C')
+            continue;
+        r += "Conn: " + l.name + " " + (l.keyed ? "1" : "0") + " " + 
+            to_string(l.keyAt ? (long)(now - l.keyAt) : -1L) + " " +
+            to_string(l.unkeyAt ? (long)(now - l.unkeyAt) : -1L) + "\n";
+    }
+    return r;
+}
+
+string NodeCommands::formatLstats(const StatsCounters::NodeStatus& st, time_t now) {
+    string r = "NODE      PEER                RECONNECTS  DIRECTION  CONNECT TIME        CONNECT STATE\n"
+               "----      ----                ----------  ---------  ------------        -------------\n";
+    for (const auto& l : st.links) {
+        char b[160];
+        snprintf(b, sizeof(b), "%-10s%-20s%-12d%-11s%-20s%s\n", l.name.c_str(), peerOf(l).c_str(), 0,
+            l.outbound ? "OUT" : "IN", (hms(l.connectedAt ? (long)(now - l.connectedAt) : 0) + ":000").c_str(),
+            l.mode == 'C' ? "CONNECTING" : "ESTABLISHED");
+        r += b;
+    }
+    return r;
+}
+
+string NodeCommands::formatNodes(const StatsCounters::NodeStatus& st) {
+    return "\n************************* CONNECTED NODES *************************\n\n" + 
+        linkedNodes(st, ", ") + "\n\n";
+}
+
+string NodeCommands::formatCalls(const StatsCounters::NodeStatus& st, time_t now) {
+    if (st.links.empty())
+        return "No calls.\n";
+    string r = "NODE            MODE         CH  KEYED  PEER                   DIR  CONNECTED  LAST KEYED\n";
+    for (const auto& l : st.links) {
+        const char* mode = l.mode == 'C' ? "connecting" : l.mode == 'R' ? "monitor" : "transceive";
+        char b[200];
+        snprintf(b, sizeof(b), "%-15s %-11s%s %3u  %-5s  %-22s %-4s %-10s %s\n", l.name.c_str(), mode,
+            l.permanent ? "P" : " ", l.channel, l.keyed ? "yes" : "", 
+            l.ip.empty() ? "" : (l.ip + ":" + to_string(l.port)).c_str(),
+            l.outbound ? "out" : "in", hms(l.connectedAt ? (long)(now - l.connectedAt) : 0).c_str(),
+            l.keyAt ? (hms((long)(now - l.keyAt)) + " ago").c_str() : "never");
+        r += b;
+    }
+    return r + "    -- " + to_string(st.links.size()) + " call" + (st.links.size() == 1 ? "" : "s") + 
+        " (P: permanent link)\n";
 }
 
 string NodeCommands::_playbackCommand(const vector<string>& args) const {
@@ -105,7 +310,7 @@ string NodeCommands::_playbackCommand(const vector<string>& args) const {
         "\tlooked for as .sln48, .wav, .sln16, .sln, .ulaw and the other types.\n";
     if (args.empty() || (args.size() == 1 && args[0] == "status"))
         return _playback->status();
-    if (!_allowPlayback)
+    if (!_changesAllowed(_allowPlayback))
         return "Playback can't be used through a socket that anyone can write to "
             "(see AMP_CONTROL_SOCKET_MODE).\n";
     if (args.size() == 1 && args[0] == "stop") {
@@ -176,7 +381,7 @@ string NodeCommands::_squelchTrim(const vector<string>& w) const {
         const unsigned ms = _trims->get(node);
         return "Node " + node + ": " + (ms ? to_string(ms) + " ms" : string("no trim")) + "\n";
     }
-    if (!_allowTrimChanges)
+    if (!_changesAllowed(_allowTrimChanges))
         return "The squelch trim can't be changed through a socket that anyone can write to "
             "(see AMP_CONTROL_SOCKET_MODE).\n";
     unsigned ms = 0;

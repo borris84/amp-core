@@ -218,6 +218,9 @@ struct PayloadCallStart {
     // The caller is an app (ASL App Authentication) rather than a node. 
     // In this case remoteNumber is the callsign.
     bool appClient = false;
+    // Where the far end is (for the status displays)
+    char peerIp[48] = { 0 };
+    uint16_t peerPort = 0;
 };
 
 struct PayloadCallEnd {

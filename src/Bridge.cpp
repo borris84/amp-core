@@ -240,6 +240,7 @@ void Bridge::consume(const Message& msg) {
         PayloadCallFailed payload;
         assert(msg.size() == sizeof(payload));
         memcpy(&payload, msg.body(), sizeof(payload));
+        _linkCallFailed(payload.targetNumber);
 
         // Announce the failure connection to all of the *other* active calls
         // who may have commanded this connection.
@@ -341,6 +342,8 @@ void Bridge::consume(const Message& msg) {
                 payload.remoteNumber, payload.permanent, useKerchunkFilter,
                 _kerchunkFilterDelayMs);
             call.setAppClient(payload.appClient);
+            call.setPeer(payload.peerIp, payload.peerPort, payload.originated);
+            _linkCallStarted(call);
 
             // Play the greeting to the new caller, but not for calls that 
             // we originated in the first place
@@ -459,6 +462,10 @@ void Bridge::consume(const Message& msg) {
 void Bridge::audioRateTick(uint32_t tickMs) {
 
     uint64_t startUs = _clock.timeUs();
+
+    // Commands from other threads (the control socket, AMI)
+    if (_actions)
+        _actions->runPending();
     
     // Tick each call so that we have an input frame for each.
     _visitActiveCalls(
@@ -511,6 +518,13 @@ void Bridge::audioRateTick(uint32_t tickMs) {
                 continue;
             mixCount++;
         }
+        // A monitor link hears nothing from us
+        if (_calls[i].isMonitor()) {
+            int16_t silent[BLOCK_SIZE_48K] = { 0 };
+            _calls[i].setConferenceOutput(silent, BLOCK_SIZE_48K, tickMs, 0);
+            continue;
+        }
+
         // The playback is one more voice in the main channel
         const bool hearsPlayback = _playbackSet && _calls[i].isNormal() && 
             _calls[i].getChannel() == 0;
@@ -694,9 +708,34 @@ void Bridge::_publishStatus() {
         if (!c.isPermanent()) {
             StatsCounters::Link l;
             l.name = c.getRemoteNodeNumber();
+            l.mode = c.isMonitor() ? 'R' : 'T';
             l.keyed = c.isTransmitting();
+            l.ip = c.getPeerIp();
+            l.port = c.getPeerPort();
+            l.outbound = c.isOriginated();
+            l.connectedAt = c.getConnectedAt();
+            l.keyAt = c.getKeyAt();
+            l.unkeyAt = c.getUnkeyAt();
+            l.channel = c.getChannel();
+            l.app = c.isAppClient();
+            l.permanent = _isPermanentLink(l.name);
             s.links.push_back(l);
         }
+    }
+    // Links that were dialed and aren't up yet
+    for (const auto& p : _pending) {
+        bool up = false;
+        for (const auto& l : s.links)
+            up |= (l.name == p.node);
+        if (up)
+            continue;
+        StatsCounters::Link l;
+        l.name = p.node;
+        l.mode = 'C';
+        l.outbound = true;
+        l.connectedAt = p.since;
+        l.permanent = _isPermanentLink(p.node);
+        s.links.push_back(l);
     }
     if (!_lastStatusSet || !(s == _lastStatus)) {
         _stats->setNodeStatus(s);
@@ -807,6 +846,7 @@ void Bridge::oneSecTick() {
     }
 
     _channelsOneSecTick();
+    _linksOneSecTick();
 }
 
 // ----- Channels ---------------------------------------------------------------

@@ -163,6 +163,7 @@ void BridgeCall::statsTick(StatsCounters& stats) {
         lastAudio > _bridgeIn.getLastUnkeyMs();
     if (active && !_statsKeyed) {
         _statsKeyed = true;
+        _keyAt = time(nullptr);
         _statsKeyStartMs = lastAudio;
         // The first frame
         _statsAccountedMs = _statsKeyStartMs;
@@ -189,6 +190,7 @@ void BridgeCall::_statsEnd(StatsCounters& stats) {
     const uint64_t duration = (last > _statsKeyStartMs ? last - _statsKeyStartMs : 0) 
         + BLOCK_PERIOD_MS;
     stats.unkey(time(nullptr), duration);
+    _unkeyAt = time(nullptr);
     _statsKeyed = false;
 }
 
@@ -267,6 +269,12 @@ void BridgeCall::reset() {
     _echoScale = 2048;
     _sourceAddrValidated = false;
     _appClient = false;
+    _peerIp.clear();
+    _peerPort = 0;
+    _originated = false;
+    _monitor = false;
+    _keyAt = 0;
+    _unkeyAt = 0;
     _permanent = false;
     _callStartMs = 0;
     _callMaxDurationMs = 0;
@@ -344,6 +352,7 @@ void BridgeCall::setup(unsigned lineId, unsigned callId, uint32_t startMs, CODEC
     _echoScale = echoScaleQ11;
     _sourceAddrValidated = sourceAddrValidated;
     _permanent = permanent;
+    _connectedAt = time(nullptr);
 
     _bridgeIn.setKerchunkFilterEnabled(useKerchunkFilter);
     _bridgeIn.setKerchunkFilterEvaluationIntervalMs(kerchunkFilterEvaluationIntervalMs);
@@ -661,8 +670,21 @@ void BridgeCall::_processDtmfCommand(const string& cmd) {
         cmd.starts_with("*70") || cmd == "*76")
         _countCommand(cmd);
 
-    // *3xxxx connect to node
-    if (cmd.starts_with("*3")) {
+    // *1xxxx disconnect, *2xxxx monitor, *3xxxx connect to node (transceive)
+    const bool linkFunction = cmd.length() > 2 && (cmd[1] == '1' || cmd[1] == '2' || cmd[1] == '3') &&
+        cmd.find_first_not_of("0123456789", 2) == string::npos;
+    if ((linkFunction || cmd.starts_with("*71")) && !_bridge->_dtmfLinkAllowed(*this)) {
+        _log->info("DTMF link function %s from %s ignored (not in AMP_DTMF_LINK_NODES)", 
+            cmd.c_str(), _remoteNodeNumber.c_str());
+        requestTTS("Not allowed.");
+        return;
+    }
+    if (linkFunction && (cmd[1] == '1' || cmd[1] == '2')) {
+        _countCommand(cmd);
+        const string r = _bridge->ilink(cmd[1] - '0', cmd.substr(2));
+        _log->info("DTMF %s: %s", cmd.c_str(), r.c_str());
+    }
+    else if (cmd.starts_with("*3")) {
         // Parse off the node number
         string targetNode = cmd.substr(2);
         if (!targetNode.empty()) {
@@ -670,17 +692,8 @@ void BridgeCall::_processDtmfCommand(const string& cmd) {
             _log->info("DTMF request to call %s -> %s", 
                 _bridge->_nodeNumber.c_str(), targetNode.c_str());
 
-            // Create a signal and publish it to the LineIAX2 for processing
-            {
-                PayloadCall payload;
-                strcpyLimited(payload.localNumber, _bridge->_nodeNumber.c_str(), sizeof(payload.localNumber));
-                strcpyLimited(payload.targetNumber, targetNode.c_str(), sizeof(payload.targetNumber));
-                MessageWrapper msg(Message::Type::SIGNAL, Message::SignalType::CALL_NODE, 
-                    sizeof(payload), (const uint8_t*)&payload, 0, 0);
-                msg.setSource(_bridgeLineId, _bridgeCallId);
-                msg.setDest(_bridge->_networkDestLineId, Message::UNKNOWN_CALL_ID);
-                _bridge->_bus.consume(msg);
-            }
+            // The Bridge keeps track of the link (it shows as connecting)
+            _bridge->ilink(3, targetNode);
 
             // Enqueue a simple TTS prompt request
             {
@@ -707,11 +720,8 @@ void BridgeCall::_processDtmfCommand(const string& cmd) {
 
         _log->info("DTMF request to disconnect all");
 
-        // Create a signal and publish it to the LineIAX2 for processing
-        MessageEmpty msg(Message::Type::SIGNAL, Message::SignalType::DROP_ALL_CALLS_OUTBOUND, 
-            0, 0);
-        msg.setDest(_bridge->_networkDestLineId, Message::UNKNOWN_CALL_ID);
-        _bridge->_bus.consume(msg);
+        // Everything but the permanent links (app_rpt's ilink 6)
+        _bridge->ilink(6, "");
     }
     // *70 status
     else if (cmd.starts_with("*70")) {

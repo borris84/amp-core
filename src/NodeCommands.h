@@ -17,11 +17,13 @@
 #pragma once
 
 #include <ctime>
+#include <mutex>
 #include <string>
 #include <vector>
 
 #include "SquelchTrim.h"
 #include "PlaybackQueue.h"
+#include "HubActions.h"
 #include "StatsCounters.h"
 
 namespace kc1fsz {
@@ -48,6 +50,17 @@ namespace kc1fsz {
  *                               transmitting). "playback" works too.
  *   playback                    What is playing and waiting
  *   playback stop               Stops it and empties the queue
+ *   rpt cmd <node> ilink <n> [<node>]   app_rpt's link functions (with actions)
+ *   rpt fun <node> <digits>     DTMF functions (*1, *2, *3, *71) as if pressed
+ *   rpt nodes <node>            The connected nodes
+ *   rpt lstats <node>           The connections (peer, direction, time, state)
+ *   calls                       Every call: node, mode, channel, keyed, peer, time
+ *   call drop <node>            Drops a node's calls
+ *   call channel <node> <n>     Moves a node to a channel (0 is the main channel)
+ *   links                       The permanent links and how they are doing
+ *   core show version, core show uptime [seconds]
+ * The hub's own commands (playback, squelch trim, calls, call, links) also 
+ * work with "rpt " in front (some tools only let rpt commands through).
  *   help                        The commands
  *
  * RPT_RXKEYED is 1 while any connection is transmitting to us, RPT_TXKEYED 
@@ -92,6 +105,33 @@ public:
         _allowPlayback = allowChanges;
     }
 
+    /**
+     * Turns on the link and call commands (ilink, rpt fun, call drop/channel).
+     * @param allowChanges If false only what doesn't change anything works.
+     */
+    void setActions(NodeActions* actions, bool allowChanges) {
+        _actions = actions;
+        _allowActions = allowChanges;
+    }
+
+    /** What "core show version" says. */
+    void setVersion(const std::string& v) { _version = v; }
+
+    /**
+     * Same as execute(), for a caller that isn't the socket (AMI): changes 
+     * are allowed if canChange is true, whatever the socket's permissions.
+     */
+    std::string execute(const std::string& line, bool canChange) const;
+
+    // app_rpt's AMI RptStatus replies, without the Response/ActionID lines
+    static std::string formatXStat(const std::string& node, 
+        const StatsCounters::NodeStatus& status, time_t now);
+    static std::string formatSawStat(const std::string& node, 
+        const StatsCounters::NodeStatus& status, time_t now);
+    static std::string formatLstats(const StatsCounters::NodeStatus& status, time_t now);
+    static std::string formatNodes(const StatsCounters::NodeStatus& status);
+    static std::string formatCalls(const StatsCounters::NodeStatus& status, time_t now);
+
     static std::string formatVariables(const std::string& node, 
         const StatsCounters::NodeStatus& status);
 
@@ -105,6 +145,18 @@ private:
     std::string _squelchTrim(const std::vector<std::string>& w) const;
 
     std::string _playbackCommand(const std::vector<std::string>& args) const;
+    std::string _execute(const std::vector<std::string>& w, const std::string& line) const;
+    std::string _hubCommand(const std::vector<std::string>& w) const;
+    // From the socket the flags decide; from AMI the user does
+    bool _changesAllowed(bool socketAllows) const { return _perUser ? _canChange : socketAllows; }
+
+    NodeActions* _actions = nullptr;
+    bool _allowActions = false;
+    std::string _version = "Ampersand";
+    // Set for the length of one execute(line, canChange)
+    mutable bool _canChange = true;
+    mutable bool _perUser = false;
+    mutable std::mutex _executeMutex;
 
     SquelchTrim* _trims = nullptr;
     PlaybackQueue* _playback = nullptr;

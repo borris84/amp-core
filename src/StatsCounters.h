@@ -52,12 +52,29 @@ public:
     /** One connected node. */
     struct Link {
         std::string name;
-        // The ASL mode letter: T (transceive), R (receive only), ...
+        // The ASL mode letter: T (transceive), R (receive only/monitor), 
+        // C (connecting)
         char mode = 'T';
         // The node is transmitting to us right now
         bool keyed = false;
+        // Where it is (empty if not known)
+        std::string ip;
+        unsigned port = 0;
+        // We made the call
+        bool outbound = false;
+        // Times (time(), 0 if never)
+        time_t connectedAt = 0;
+        time_t keyAt = 0;
+        time_t unkeyAt = 0;
+        unsigned channel = 0;
+        bool app = false;
+        // A permanent link (it is redialed if it drops)
+        bool permanent = false;
         bool operator==(const Link& o) const { 
-            return name == o.name && mode == o.mode && keyed == o.keyed; }
+            return name == o.name && mode == o.mode && keyed == o.keyed && ip == o.ip &&
+                port == o.port && outbound == o.outbound && connectedAt == o.connectedAt &&
+                keyAt == o.keyAt && unkeyAt == o.unkeyAt && channel == o.channel && 
+                app == o.app && permanent == o.permanent; }
     };
 
     /**
