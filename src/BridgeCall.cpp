@@ -273,6 +273,8 @@ void BridgeCall::reset() {
     _peerPort = 0;
     _originated = false;
     _monitor = false;
+    _trunk = false;
+    _trunkChannel = 0;
     _keyAt = 0;
     _unkeyAt = 0;
     _permanent = false;
@@ -505,6 +507,9 @@ void BridgeCall::consume(const Message& frame) {
             _talkerIdChangeMs = _clock->timeMs();
         }
     } 
+    // DTMF doesn't come through from other hubs over a trunk
+    else if (frame.isSignal(Message::SignalType::DTMF_PRESS) && _trunk) {
+    }
     else if (frame.isSignal(Message::SignalType::DTMF_PRESS)) {
 
         assert(frame.size() == sizeof(PayloadDtmfPress));

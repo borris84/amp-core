@@ -189,6 +189,16 @@ public:
     void setMonitor(bool m) { _monitor = m; }
     bool isMonitor() const { return _monitor; }
 
+    /**
+     * A trunk call to/from another Ampersand hub. A channel call (channel > 0)
+     * carries one channel between hubs: it stays in that channel, and it
+     * isn't one of the nodes (it isn't counted, listed or moved).
+     */
+    void setTrunk(bool trunk, unsigned channel) { _trunk = trunk; _trunkChannel = channel; }
+    bool isTrunk() const { return _trunk; }
+    unsigned getTrunkChannel() const { return _trunkChannel; }
+    bool isTrunkChannel() const { return _trunk && _trunkChannel > 0; }
+
     /** When the call started, and the far end last keyed/unkeyed (0 never). */
     time_t getConnectedAt() const { return _connectedAt; }
     time_t getKeyAt() const { return _keyAt; }
@@ -330,6 +340,8 @@ private:
     unsigned _peerPort = 0;
     bool _originated = false;
     bool _monitor = false;
+    bool _trunk = false;
+    unsigned _trunkChannel = 0;
     time_t _connectedAt = 0;
     time_t _keyAt = 0;
     time_t _unkeyAt = 0;

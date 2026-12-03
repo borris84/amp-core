@@ -54,6 +54,7 @@ struct udphdr {
 #include "kc1fsz-tools/md5/md5.h"
 
 #include "LineIAX2.h"
+#include "LinksFile.h"
 #include "IAX2FrameFull.h"
 #include "IAX2Util.h"
 #include "MessageConsumer.h"
@@ -356,7 +357,15 @@ int LineIAX2::call(const char* localNumber, const char* targetNode,
     if (targetParams.username[0] == 0)
         strcpyLimited(targetParams.username, _publicUser.c_str(), sizeof(targetParams.username));
 
-    // Make sure we don't have an active call already to the same target number.
+    // A channel call to another hub ("<node>+ch<N>")
+    std::string targetNumber = targetParams.number;
+    const int trunkChannel = splitTrunkChannel(targetNumber);
+    if (trunkChannel < 0)
+        return -4;
+    strcpyLimited(targetParams.number, targetNumber.c_str(), sizeof(targetParams.number));
+
+    // Make sure we don't have an active call already to the same target number
+    // (a hub's channel calls are each their own)
     bool found = false;
 
     _visitActiveCallsIf(
@@ -367,8 +376,9 @@ int LineIAX2::call(const char* localNumber, const char* targetNode,
             found = true;
         },
         // Predicate
-        [&localNumber, &targetParams](const Call& call) {
-            return call.remoteNumber == targetParams.number && !call.terminateInProcess();
+        [&localNumber, &targetParams, trunkChannel](const Call& call) {
+            return call.remoteNumber == targetParams.number && 
+                call.trunkChannel == (unsigned)trunkChannel && !call.terminateInProcess();
         }
     );
 
@@ -389,6 +399,8 @@ int LineIAX2::call(const char* localNumber, const char* targetNode,
     call.remoteNumber = targetParams.number;
     call.callUser = targetParams.username;
     call.password = targetParams.password;
+    call.trunkChannel = trunkChannel;
+    call.trunk = !_trunkUser.empty() && call.callUser == _trunkUser.c_str();
     call.callingName = _callSign;
     call.desiredCodec = desiredCodec;
     call.side = Call::Side::SIDE_CALLER;
@@ -479,7 +491,13 @@ void LineIAX2::dropAllOutbound() {
     );
 }
 
+int LineIAX2::splitTrunkChannel(std::string& number) {
+    return amp::LinksFile::splitTrunkChannel(number);
+}
+
 void LineIAX2::_peerInfo(const Call& call, PayloadCallStart& payload) {
+    payload.trunk = call.trunk;
+    payload.trunkChannel = call.trunkChannel;
     const sockaddr& a = (const sockaddr&)call.peerAddr;
     formatIPAddr(a, payload.peerIp, sizeof(payload.peerIp));
     if (a.sa_family == AF_INET)
@@ -804,6 +822,18 @@ void LineIAX2::_processFullFrame(const uint8_t* potentiallyDangerousBuf,
                 return;
             }
 
+            // A channel call from another hub: "<node>+ch<N>"
+            int trunkChannel = 0;
+            {
+                std::string t = targetNumber.c_str();
+                trunkChannel = splitTrunkChannel(t);
+                if (trunkChannel < 0) {
+                    _sendREJECT(destCallId, peerAddr, "Wrong number");
+                    return;
+                }
+                targetNumber = t.c_str();
+            }
+
             fixedstring callingNumber;
             if (frame.getIE_str(IEType::IAX2_IE_CALLING_NUMBER, temp, 33))
                 callingNumber = temp;
@@ -987,6 +1017,8 @@ void LineIAX2::_processFullFrame(const uint8_t* potentiallyDangerousBuf,
             call.remoteNumber = callingNumber;
             call.callUser = callingUser;
             call.callingName = callingName;
+            call.trunkChannel = trunkChannel;
+            call.trunk = !_trunkUser.empty() && !_trunkSecret.empty() && callingUser == _trunkUser.c_str();
             if (isAppCall) {
                 call.appClient = true;
                 // The app doesn't have a node number. Until it is validated 
@@ -1016,7 +1048,27 @@ void LineIAX2::_processFullFrame(const uint8_t* potentiallyDangerousBuf,
             //   b. If the user has requested private authentication (ie USERNAME!=radio)
             //      then we perform a local authentication.
 
-            if (call.appClient) {
+            // Trunks between hubs always log in with the trunk secret
+            const bool spoke = std::find(_trunkSpokes.begin(), _trunkSpokes.end(), 
+                std::string(callingNumber.c_str())) != _trunkSpokes.end();
+            if (call.trunkChannel && !call.trunk) {
+                _log.info("Channel call from %s without the trunk login, rejected", callingNumber.c_str());
+                _sendREJECT(destCallId, peerAddr, "Authentication failed");
+                call.reset();
+            }
+            else if (call.trunkChannel && (!_acceptTrunkChannels || !spoke)) {
+                _log.info("Channel call from %s rejected: %s", callingNumber.c_str(), 
+                    !_acceptTrunkChannels ? "this hub isn't a core" : "not one of AMP_TRUNK_SPOKES");
+                _sendREJECT(destCallId, peerAddr, !_acceptTrunkChannels ? "Not a core hub" : "Not a spoke");
+                call.reset();
+            }
+            else if (call.trunk) {
+                _log.info("Trunk call from %s%s", callingNumber.c_str(), 
+                    call.trunkChannel ? (" for channel " + std::to_string(call.trunkChannel)).c_str() : "");
+                call.password = _trunkSecret.c_str();
+                _sendMD5AuthReq(call);
+            }
+            else if (call.appClient) {
                 // Apps always go through the ASL002 flow (the same as an ASL3
                 // node). The first step is MD5 with the well-known secret.
                 _log.info("Using app authentication");
@@ -1360,10 +1412,10 @@ void LineIAX2::_processFullFrame(const uint8_t* potentiallyDangerousBuf,
                         }
                     }
                     else {
-                        // App callers must always pass (see STATE_APPAUTH_FAILED)
-                        if (_authenticationRequired || untrustedCall.appClient) {
+                        // App callers and trunks must always pass (see STATE_APPAUTH_FAILED)
+                        if (_authenticationRequired || untrustedCall.appClient || untrustedCall.trunk) {
                             _log.info("Call %u authentication failed", destCallId);
-                            if (untrustedCall.appClient)
+                            if (untrustedCall.appClient || untrustedCall.trunk)
                                 _rejectCall(untrustedCall, "Authentication failed");
                             return;
                         }
@@ -2008,6 +2060,14 @@ void LineIAX2::_processFullFrameInCall(const IAX2FrameFull& frame, Call& call,
                 //_log.infoDump("Telemetry", frame.buf(), frame.size());
             }
         } 
+        // Between Ampersand hubs on a trunk: "A <node> <rest>" goes up to the bridge
+        else if (textMessage[0] == 'A' && textMessage[1] == ' ' && call.trunk) {
+            MessageWrapper msg(Message::Type::SIGNAL, Message::SignalType::CALL_TEXT, 
+                strlen(textMessage) + 1, (const uint8_t*)textMessage, 0, _clock.time());
+            msg.setSource(_busId, call.localCallId);
+            msg.setDest(_destLineId, Message::UNKNOWN_CALL_ID);
+            _bus.consume(msg);
+        }
         // The "L" message contains the list of linked nodes.
         // L <MODE><NODE_NB>,<MODE><NODE_NB>,...
         // 
@@ -2447,7 +2507,11 @@ void LineIAX2::_progressCaller(Call& call) {
         // From RFC: A NEW message MUST include the 'version' IE, and it MUST 
         // be the first IE; the order of other IEs is unspecified. 
         frame.addIE_uint16(IEType::IAX2_IE_VERSION, 0x0002);
-        frame.addIE_str(1, call.remoteNumber);
+        if (call.trunkChannel)
+            frame.addIE_str(1, (std::string(call.remoteNumber.c_str()) + "+ch" + 
+                std::to_string(call.trunkChannel)).c_str());
+        else
+            frame.addIE_str(1, call.remoteNumber);
         // CODECs are mapped to letters using Asterisk's codec preference 
         // table (see codecLetterToMask()). Ex: "POHDN" means SLIN16, G722, 
         // SLIN8, ULAW, G726_AAL2.
@@ -2871,6 +2935,18 @@ void LineIAX2::consume(const Message& msg) {
                             call.outSeqNo, call.expectedInSeqNo, 
                             FrameType::IAX2_TYPE_CONTROL,
                             ControlSubclass::IAX2_SUBCLASS_CONTROL_UNKEY);
+                        line->_sendFrameToPeer(frame, call);
+                    }
+                    // Text for another hub (only ever on a trunk call)
+                    else if (msg.getFormat() == Message::SignalType::CALL_TEXT && call.trunk &&
+                        msg.size() > 1 && msg.size() <= MAX_TEXT_MESSAGE_SIZE) {
+                        IAX2FrameFull frame;
+                        frame.setHeader(call.localCallId, call.remoteCallId, 
+                            call.dispenseElapsedMs(line->_clock), 
+                            call.outSeqNo, call.expectedInSeqNo, 
+                            FrameType::IAX2_TYPE_TEXT, 0);
+                        // (the body includes the null)
+                        frame.setBody(msg.body(), msg.size());
                         line->_sendFrameToPeer(frame, call);
                     }
                     /*
@@ -3423,6 +3499,8 @@ void LineIAX2::Call::reset() {
     authMethod = 0;
     authChallenge.clear();
     appClient = false;
+    trunk = false;
+    trunkChannel = 0;
     appAuthToken[0] = 0;
     appAuthCallsign[0] = 0;
     appAuthRequestId = 0;

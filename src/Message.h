@@ -85,7 +85,9 @@ public:
         // Used to publish the list of connected nodes
         LINK_REPORT,
         // Requests a test tone
-        TONE
+        TONE,
+        // Text between Ampersand hubs on a trunk call (the body is the text, with the null)
+        CALL_TEXT
     };
 
     // Message needs to be large enough for 20ms of PCM16 at 48K 
@@ -221,6 +223,9 @@ struct PayloadCallStart {
     // Where the far end is (for the status displays)
     char peerIp[48] = { 0 };
     uint16_t peerPort = 0;
+    // A trunk call between hubs, and its channel (0: the main trunk call)
+    bool trunk = false;
+    uint8_t trunkChannel = 0;
 };
 
 struct PayloadCallEnd {

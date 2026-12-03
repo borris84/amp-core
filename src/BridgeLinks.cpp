@@ -54,7 +54,8 @@ bool Bridge::_isPermanentLink(const string& node) const {
 
 bool Bridge::_connectedTo(const string& node) const {
     for (unsigned i = 0; i < _calls.size(); i++)
-        if (_calls[i].isActive() && !_calls[i].isPermanent() && _calls[i].getRemoteNodeNumber() == node)
+        if (_calls[i].isActive() && !_calls[i].isPermanent() && !_calls[i].isTrunkChannel() &&
+            _calls[i].getRemoteNodeNumber() == node)
             return true;
     return false;
 }
@@ -92,6 +93,10 @@ void Bridge::_dropCallOf(BridgeCall& call) {
  * it gets its mode.
  */
 void Bridge::_linkCallStarted(BridgeCall& call) {
+    if (call.isTrunkChannel()) {
+        _trunkCallStarted(call);
+        return;
+    }
     const string node = call.getRemoteNodeNumber();
     char mode = 0;
     for (auto it = _pending.begin(); it != _pending.end(); ++it)
@@ -258,7 +263,7 @@ string Bridge::ilink(unsigned function, const string& arg) {
     // Already connected: only the mode changes
     for (unsigned i = 0; i < _calls.size(); i++) {
         BridgeCall& c = _calls[i];
-        if (c.isActive() && !c.isPermanent() && c.getRemoteNodeNumber() == node) {
+        if (c.isActive() && !c.isPermanent() && !c.isTrunkChannel() && c.getRemoteNodeNumber() == node) {
             if (c.isMonitor() != (mode == 'R')) {
                 c.setMonitor(mode == 'R');
                 _log.info("Link: %s is now %s", node.c_str(), modeName.c_str());
@@ -322,7 +327,7 @@ string Bridge::moveNode(const string& node, unsigned channel) {
     unsigned n = 0;
     for (unsigned i = 0; i < _calls.size(); i++) {
         BridgeCall& c = _calls[i];
-        if (c.isActive() && c.isNormal() && c.getRemoteNodeNumber() == node) {
+        if (c.isActive() && c.isNormal() && !c.isTrunk() && c.getRemoteNodeNumber() == node) {
             _moveToChannel(c, channel);
             n++;
         }

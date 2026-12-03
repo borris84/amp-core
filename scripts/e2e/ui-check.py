@@ -169,14 +169,20 @@ async def main():
                 kept = await p.js("document.querySelector('.card.hub input[name=node]').value")
                 check(kept == "2000", "what is typed in a hub's form isn't wiped by updates")
 
+                await p.js("document.querySelector('nav button[data-view=channels]').click()")
+                check(await p.wait_js("[...document.querySelectorAll('#channels caption')].some(c => c.textContent.startsWith('Channel 3: 1 node'))"),
+                      "the channels view lists 1001 in channel 3: " +
+                      str(await p.js("[...document.querySelectorAll('#channels caption')].map(c => c.textContent).join(' | ')")))
+                await p.shot("4-channels")
+                await audit(p, "channels")
                 await p.js("document.querySelector('nav button[data-view=tags]').click()")
                 check(await p.wait_js("!document.querySelector('#view-tags').classList.contains('hidden')"), "the tags view")
                 check(await p.js("document.activeElement.id === 'tags-title'"), "switching views moves the focus to the view's heading")
-                await p.shot("4-tags")
+                await p.shot("5-tags")
                 await audit(p, "tags")
                 await p.js("document.querySelector('nav button[data-view=log]').click()")
                 check(await p.wait_js("document.querySelectorAll('#log tr').length > 1"), "the log view lists changes")
-                await p.shot("5-log")
+                await p.shot("6-log")
                 await audit(p, "log")
 
                 check(not p.errors, "no JavaScript errors" + ("" if not p.errors else ": " + "; ".join(p.errors[:5])))

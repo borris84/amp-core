@@ -78,7 +78,19 @@ string CentralLink::statusJson(const string& node, const StatsCounters::NodeStat
         c["app"] = l.app;
         c["permanent"] = l.permanent;
         c["talker"] = l.talker;
+        c["trunk"] = l.trunk;
+        c["trunkChannel"] = l.trunkChannel;
         j["calls"].push_back(c);
+    }
+    j["channels"] = json::array();
+    for (const auto& ch : st.channels) {
+        json c;
+        c["channel"] = ch.channel;
+        c["members"] = json::array();
+        for (const auto& m : ch.members)
+            c["members"].push_back({ { "node", m.node }, { "hub", m.hub.empty() ? node : m.hub }, 
+                { "talker", m.talker }, { "here", m.hub.empty() } });
+        j["channels"].push_back(c);
     }
     return j.dump();
 }

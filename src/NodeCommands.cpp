@@ -86,7 +86,8 @@ string NodeCommands::_execute(const vector<string>& w, const string& line) const
                  "calls                           Every call: mode, channel, keyed, peer, time\n"
                  "call drop <node>                Drop a node\n"
                  "call channel <node> <n>         Move a node to a channel (0 is the main one)\n"
-                 "links                           The permanent links\n";
+                 "links                           The permanent links\n"
+                 "channels                        Who is in each channel, on every hub\n";
         h += "rpt nodes <node>, rpt lstats <node>, core show version, core show uptime\n";
         return h + "help                            This list\n";
     }
@@ -163,7 +164,7 @@ string NodeCommands::_execute(const vector<string>& w, const string& line) const
         return r;
 
     // The hub's own commands with rpt in front
-    if (w.size() >= 2 && w[0] == "rpt" && (w[1] == "squelch" || w[1] == "calls" || 
+    if (w.size() >= 2 && w[0] == "rpt" && (w[1] == "squelch" || w[1] == "calls" || w[1] == "channels" || 
         w[1] == "call" || w[1] == "links"))
         return _execute(vector<string>(w.begin() + 1, w.end()), line);
 
@@ -178,6 +179,8 @@ string NodeCommands::_refused(const char* what) const {
 }
 
 string NodeCommands::_hubCommand(const vector<string>& w) const {
+    if (w[0] == "channels" && w.size() == 1)
+        return formatChannels(_counters.getNodeStatus());
     if (w[0] == "calls" && w.size() == 1)
         return formatCalls(_counters.getNodeStatus(), time(nullptr));
     if (w[0] == "links" && w.size() == 1)
@@ -199,6 +202,13 @@ string NodeCommands::_hubCommand(const vector<string>& w) const {
         return _actions->moveToChannel(w[2], (unsigned)atoi(w[3].c_str()));
     }
     return USAGE;
+}
+
+static StatsCounters::NodeStatus aslView(const StatsCounters::NodeStatus& in) {
+    StatsCounters::NodeStatus st = in;
+    st.links.erase(std::remove_if(st.links.begin(), st.links.end(), 
+        [](const StatsCounters::Link& l) { return l.trunkChannel > 0; }), st.links.end());
+    return st;
 }
 
 static string hms(long sec) {
@@ -227,8 +237,10 @@ static string linkedNodes(const StatsCounters::NodeStatus& st, const char* sep) 
     return r;
 }
 
-string NodeCommands::formatXStat(const string& node, const StatsCounters::NodeStatus& st, 
+string NodeCommands::formatXStat(const string& node, const StatsCounters::NodeStatus& stIn, 
     time_t now) {
+    // (a hub's channel calls to other hubs aren't links to ASL tools)
+    const StatsCounters::NodeStatus st = aslView(stIn);
     string r = "Node: " + node + "\n";
     for (const auto& l : st.links) {
         char b[160];
@@ -257,8 +269,10 @@ string NodeCommands::formatXStat(const string& node, const StatsCounters::NodeSt
     return r;
 }
 
-string NodeCommands::formatSawStat(const string& node, const StatsCounters::NodeStatus& st, 
+string NodeCommands::formatSawStat(const string& node, const StatsCounters::NodeStatus& stIn, 
     time_t now) {
+    // (a hub's channel calls to other hubs aren't links to ASL tools)
+    const StatsCounters::NodeStatus st = aslView(stIn);
     string r = "Node: " + node + "\n";
     for (const auto& l : st.links) {
         if (l.mode == 'C')
@@ -270,7 +284,9 @@ string NodeCommands::formatSawStat(const string& node, const StatsCounters::Node
     return r;
 }
 
-string NodeCommands::formatLstats(const StatsCounters::NodeStatus& st, time_t now) {
+string NodeCommands::formatLstats(const StatsCounters::NodeStatus& stIn, time_t now) {
+    // (a hub's channel calls to other hubs aren't links to ASL tools)
+    const StatsCounters::NodeStatus st = aslView(stIn);
     string r = "NODE      PEER                RECONNECTS  DIRECTION  CONNECT TIME        CONNECT STATE\n"
                "----      ----                ----------  ---------  ------------        -------------\n";
     for (const auto& l : st.links) {
@@ -283,7 +299,28 @@ string NodeCommands::formatLstats(const StatsCounters::NodeStatus& st, time_t no
     return r;
 }
 
-string NodeCommands::formatNodes(const StatsCounters::NodeStatus& st) {
+string NodeCommands::formatChannels(const StatsCounters::NodeStatus& st) {
+    if (st.channels.empty())
+        return "Nobody is in a channel (or channels are off).\n";
+    string r;
+    for (const auto& ch : st.channels) {
+        r += ch.channel ? "Channel " + to_string(ch.channel) + ":" : string("Main:");
+        string here, there;
+        for (const auto& m : ch.members) {
+            string who = m.node + (m.talker.empty() || m.talker == m.node ? "" : " (" + m.talker + ")");
+            if (m.hub.empty())
+                here += " " + who;
+            else
+                there += " " + who + " @" + m.hub;
+        }
+        r += here + (there.empty() ? "" : (here.empty() ? "" : ";") + string(" other hubs:") + there) + "\n";
+    }
+    return r;
+}
+
+string NodeCommands::formatNodes(const StatsCounters::NodeStatus& stIn) {
+    // (a hub's channel calls to other hubs aren't links to ASL tools)
+    const StatsCounters::NodeStatus st = aslView(stIn);
     return "\n************************* CONNECTED NODES *************************\n\n" + 
         linkedNodes(st, ", ") + "\n\n";
 }
@@ -293,7 +330,9 @@ string NodeCommands::formatCalls(const StatsCounters::NodeStatus& st, time_t now
         return "No calls.\n";
     string r = "NODE            MODE         CH  KEYED  PEER                   DIR  CONNECTED  LAST KEYED\n";
     for (const auto& l : st.links) {
-        const char* mode = l.mode == 'C' ? "connecting" : l.mode == 'R' ? "monitor" : "transceive";
+        const string modeStr = l.trunkChannel ? "trunk ch " + to_string(l.trunkChannel) : 
+            l.trunk ? string("trunk") : l.mode == 'C' ? "connecting" : l.mode == 'R' ? "monitor" : "transceive";
+        const char* mode = modeStr.c_str();
         char b[200];
         snprintf(b, sizeof(b), "%-15s %-11s%s %3u  %-5s  %-22s %-4s %-10s %s\n", l.name.c_str(), mode,
             l.permanent ? "P" : " ", l.channel, l.keyed ? "yes" : "", 
@@ -407,7 +446,9 @@ string NodeCommands::_squelchTrim(const vector<string>& w) const {
 }
 
 string NodeCommands::formatVariables(const string& node, 
-    const StatsCounters::NodeStatus& st) {
+    const StatsCounters::NodeStatus& stIn) {
+    // (a hub's channel calls to other hubs aren't links to ASL tools)
+    const StatsCounters::NodeStatus st = aslView(stIn);
 
     // Same encoding as app_rpt: the count, then the nodes. ALINKS has each 
     // node's name, mode and K(eyed)/U(nkeyed). LINKS has the mode and the name. 
@@ -456,8 +497,10 @@ static string txTime(uint64_t ms) {
 }
 
 string NodeCommands::formatStats(const string& node, 
-    const StatsCounters::NodeStatus& st, const StatsCounters::Snapshot& s,
+    const StatsCounters::NodeStatus& stIn, const StatsCounters::Snapshot& s,
     const string& lastCommand, long uptimeSec) {
+    // (a hub's channel calls to other hubs aren't links to ASL tools)
+    const StatsCounters::NodeStatus st = aslView(stIn);
 
     string o;
     auto line = [&o](const char* label, const string& value) {

@@ -72,11 +72,15 @@ public:
         bool permanent = false;
         // Who the far end says is talking (talker ID), if it says
         std::string talker;
+        // A trunk call to another hub, and the channel it carries (0: the main one)
+        bool trunk = false;
+        unsigned trunkChannel = 0;
         bool operator==(const Link& o) const { 
             return name == o.name && mode == o.mode && keyed == o.keyed && ip == o.ip &&
                 port == o.port && outbound == o.outbound && connectedAt == o.connectedAt &&
                 keyAt == o.keyAt && unkeyAt == o.unkeyAt && channel == o.channel && 
-                app == o.app && permanent == o.permanent && talker == o.talker; }
+                app == o.app && permanent == o.permanent && talker == o.talker &&
+                trunk == o.trunk && trunkChannel == o.trunkChannel; }
     };
 
     /**
@@ -84,6 +88,22 @@ public:
      * things that ASL shows as RPT_* variables). The Bridge refreshes this 
      * every audio tick.
      */
+    /** A node in a channel, here or on another hub (shared channels). */
+    struct ChannelMember {
+        std::string node;
+        // The hub it is on (empty: this one)
+        std::string hub;
+        std::string talker;
+        bool operator==(const ChannelMember& o) const {
+            return node == o.node && hub == o.hub && talker == o.talker; }
+    };
+    struct ChannelInfo {
+        unsigned channel = 0;
+        std::vector<ChannelMember> members;
+        bool operator==(const ChannelInfo& o) const { 
+            return channel == o.channel && members == o.members; }
+    };
+
     struct NodeStatus {
         // Any connection is transmitting to us
         bool rxKeyed = false;
@@ -92,9 +112,12 @@ public:
         std::vector<Link> links;
         bool parrotMode = false;
         bool timeoutTimer = false;
+        // Who is in each channel that has anyone in it, network-wide (only
+        // when channels are on)
+        std::vector<ChannelInfo> channels;
         bool operator==(const NodeStatus& o) const {
             return rxKeyed == o.rxKeyed && txKeyed == o.txKeyed && links == o.links &&
-                parrotMode == o.parrotMode && timeoutTimer == o.timeoutTimer; }
+                parrotMode == o.parrotMode && timeoutTimer == o.timeoutTimer && channels == o.channels; }
     };
 
     struct Snapshot {

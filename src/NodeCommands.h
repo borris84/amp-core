@@ -58,6 +58,7 @@ namespace kc1fsz {
  *   call drop <node>            Drops a node's calls
  *   call channel <node> <n>     Moves a node to a channel (0 is the main channel)
  *   links                       The permanent links and how they are doing
+ *   channels                    Who is in each channel, network-wide (shared channels)
  *   core show version, core show uptime [seconds]
  * The hub's own commands (playback, squelch trim, calls, call, links) also 
  * work with "rpt " in front (some tools only let rpt commands through).
@@ -130,6 +131,7 @@ public:
         const StatsCounters::NodeStatus& status, time_t now);
     static std::string formatLstats(const StatsCounters::NodeStatus& status, time_t now);
     static std::string formatNodes(const StatsCounters::NodeStatus& status);
+    static std::string formatChannels(const StatsCounters::NodeStatus& status);
     static std::string formatCalls(const StatsCounters::NodeStatus& status, time_t now);
 
     static std::string formatVariables(const std::string& node, 

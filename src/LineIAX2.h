@@ -206,6 +206,26 @@ public:
     void setAuthenticationChecked(bool ac) { _authenticationChecked = ac; }
 
     /**
+     * Trunks between Ampersand hubs (shared channels). Calls that log in as
+     * this user are checked with this secret (MD5), whatever the 
+     * authentication mode. Channel calls (called number "<node>+ch<N>") are
+     * only accepted from the spokes listed, and only if acceptChannels (this
+     * hub is a core). An empty user or secret turns trunks off.
+     */
+    void setTrunk(const std::string& user, const std::string& secret,
+        const std::vector<std::string>& spokes, bool acceptChannels) {
+        _trunkUser = user; _trunkSecret = secret; _trunkSpokes = spokes; 
+        _acceptTrunkChannels = acceptChannels;
+    }
+
+    /**
+     * Splits "506317+ch2" into "506317" and 2.
+     * @returns The channel, 0 if there is none (the number is left as it is),
+     *   or -1 if the suffix is malformed.
+     */
+    static int splitTrunkChannel(std::string& number);
+
+    /**
      * Enables AllStarLink "App Authentication" (ASL002) for inbound calls. 
      * Calls that arrive with the IAX USERNAME "allstar-public" are challenged 
      * with MD5 using the well-known secret "allstar" (same as the ASL3 
@@ -415,6 +435,10 @@ public:
         // App Authentication (ASL002). These are plain arrays since the 
         // token (64 hex characters) doesn't fit in a fixedstring.
         bool appClient = false;
+        // A trunk call between Ampersand hubs (logged in as the trunk user), and
+        // for a channel call the channel (0: the main trunk call, or not a trunk)
+        bool trunk = false;
+        unsigned trunkChannel = 0;
         char appAuthToken[65] = { 0 };
         char appAuthCallsign[65] = { 0 };
         unsigned appAuthRequestId = 0;
@@ -525,6 +549,10 @@ private:
     LocalRegistry* _locReg = 0;
     // Used to authenticate incoming calls to private nodes
     LocalAuthenticator* _locAuth = 0;
+    std::string _trunkUser;
+    std::string _trunkSecret;
+    std::vector<std::string> _trunkSpokes;
+    bool _acceptTrunkChannels = false;
     // Used to validate ASL App Authentication tokens (optional)
     AppAuthValidator* _appAuthValidator = 0;
     unsigned _appAuthRequestIdCounter = 1;

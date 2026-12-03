@@ -152,6 +152,25 @@ int main(int, const char**) {
         assert(lf.find("506317", found) && found.trunk);
     }
 
+    // ----- Shared channels: the numbers that channel calls dial
+    {
+        string n = "506317+ch2";
+        assert(LinksFile::splitTrunkChannel(n) == 2 && n == "506317");
+        n = "506317";
+        assert(LinksFile::splitTrunkChannel(n) == 0 && n == "506317");
+        n = "506317+ch12";
+        assert(LinksFile::splitTrunkChannel(n) == 12 && n == "506317");
+        for (const char* bad : { "506317+ch", "506317+ch0", "506317+chx", "506317+ch123" }) {
+            n = bad;
+            assert(LinksFile::splitTrunkChannel(n) == -1);
+        }
+        assert(LinksFile::channelTarget("iax:amptrunk@1.2.3.4:4569/506317,secret", 3) ==
+            "iax:amptrunk@1.2.3.4:4569/506317+ch3,secret");
+        assert(LinksFile::channelTarget("iax:amptrunk@1.2.3.4:4569/506317", 3) ==
+            "iax:amptrunk@1.2.3.4:4569/506317+ch3");
+        assert(LinksFile::channelTarget("506317", 9) == "506317+ch9");
+    }
+
     // ----- HubActions: work runs on the thread that calls runPending()
     {
         HubActions actions;
@@ -229,6 +248,36 @@ int main(int, const char**) {
         assert(has(cmds.execute("rpt cmd 61057 ilink 3 2000"), "anyone can write"));
         // ... but a user that may write still can (the socket's mode is the socket's)
         assert(cmds.execute("rpt cmd 61057 ilink 3 2000", true) == "ok ilink\n");
+    }
+
+    // ----- Channel calls don't show up as links to ASL tools; the channels roster
+    {
+        StatsCounters counters;
+        const time_t now = time(nullptr);
+        auto st = sampleStatus(now);
+        StatsCounters::Link tr;
+        tr.name = "2000"; tr.trunk = true; tr.trunkChannel = 2; tr.ip = "10.0.0.2"; tr.connectedAt = now - 5;
+        st.links.push_back(tr);
+        StatsCounters::ChannelInfo ch2;
+        ch2.channel = 2;
+        ch2.members.push_back({ "1999", "", "" });
+        ch2.members.push_back({ "3001", "506311", "W1AW" });
+        st.channels.push_back(ch2);
+        counters.setNodeStatus(st);
+        const string x = NodeCommands::formatXStat("61057", counters.getNodeStatus(), now);
+        size_t conns = 0;
+        for (size_t p = x.find("Conn: "); p != string::npos; p = x.find("Conn: ", p + 1)) conns++;
+        assert(conns == 4);
+        assert(has(x, "Var: RPT_NUMLINKS=4"));
+        assert(NodeCommands::formatSawStat("61057", counters.getNodeStatus(), now).find("Conn: 2000 1 5") != string::npos);
+        NodeCommands cmds("61057", counters, now);
+        string calls = cmds.execute("calls");
+        cout << calls;
+        assert(has(calls, "trunk ch 2") && has(calls, "-- 5 calls"));
+        string chans = cmds.execute("channels");
+        cout << chans;
+        assert(chans == "Channel 2: 1999; other hubs: 3001 (W1AW) @506311\n");
+        assert(cmds.execute("rpt channels") == chans);
     }
 
     // ----- AMI, the way allmon3 talks to it

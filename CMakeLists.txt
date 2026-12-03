@@ -266,6 +266,7 @@ add_executable(bridge-test
   src/Message.cpp
   src/Bridge.cpp
   src/BridgeLinks.cpp
+  src/BridgeTrunks.cpp
   src/LinksFile.cpp
   src/HubActions.cpp
   src/BridgeCall.cpp
@@ -457,6 +458,7 @@ add_executable(load-server-1
   #src/NodeParrot.cpp
   src/Bridge.cpp
   src/BridgeLinks.cpp
+  src/BridgeTrunks.cpp
   src/LinksFile.cpp
   src/HubActions.cpp
   src/BridgeCall.cpp
@@ -521,6 +523,7 @@ add_executable(load-client-1
   #src/NodeParrot.cpp
   src/Bridge.cpp
   src/BridgeLinks.cpp
+  src/BridgeTrunks.cpp
   src/LinksFile.cpp
   src/HubActions.cpp
   src/BridgeCall.cpp
@@ -611,6 +614,7 @@ add_executable(unit-test
   src/Resampler.cpp
   src/Bridge.cpp
   src/BridgeLinks.cpp
+  src/BridgeTrunks.cpp
   src/LinksFile.cpp
   src/HubActions.cpp
   src/BridgeCall.cpp

@@ -235,6 +235,18 @@ void Bridge::consume(const Message& msg) {
 
     // This signal is generated when a call that was originated from this 
     // node fails to establish.
+    // Text from another hub on a trunk call
+    if (msg.isSignal(Message::SignalType::CALL_TEXT)) {
+        for (unsigned i = 0; i < _calls.size(); i++)
+            if (_calls[i].isActive() && _calls[i].belongsTo(msg) && _calls[i].isTrunk()) {
+                std::string text((const char*)msg.body(), msg.size());
+                text = text.c_str();
+                _trunkText(_calls[i], text);
+                break;
+            }
+        return;
+    }
+
     if (msg.isSignal(Message::SignalType::CALL_FAILED)) {   
 
         PayloadCallFailed payload;
@@ -343,11 +355,21 @@ void Bridge::consume(const Message& msg) {
                 _kerchunkFilterDelayMs);
             call.setAppClient(payload.appClient);
             call.setPeer(payload.peerIp, payload.peerPort, payload.originated);
+            call.setTrunk(payload.trunk, payload.trunkChannel);
+            if (payload.trunkChannel) {
+                // A channel call from/to another hub goes straight into its channel
+                if (payload.trunkChannel > _maxChannel) {
+                    _log.info("Channel call from %s for channel %u, but the channels are 1 to %u: dropped",
+                        payload.remoteNumber, (unsigned)payload.trunkChannel, _maxChannel);
+                    _dropCallOf(call);
+                } else
+                    call._channel = payload.trunkChannel;
+            }
             _linkCallStarted(call);
 
             // Play the greeting to the new caller, but not for calls that 
             // we originated in the first place
-            if (!payload.originated && call.isNormal()) {
+            if (!payload.originated && call.isNormal() && !payload.trunk) {
                 if (!_greetingText.empty())       
                     call.requestTTS(_greetingText.c_str());
                 // App callers can get a sound file after a delay (like ASL3)
@@ -720,9 +742,13 @@ void Bridge::_publishStatus() {
             l.app = c.isAppClient();
             l.permanent = _isPermanentLink(l.name);
             l.talker = c.getInputTalkerId();
+            l.trunk = c.isTrunk();
+            l.trunkChannel = c.getTrunkChannel();
             s.links.push_back(l);
         }
     }
+    if (_maxChannel > 0)
+        s.channels = _channelRoster();
     // Links that were dialed and aren't up yet
     for (const auto& p : _pending) {
         bool up = false;
@@ -848,6 +874,7 @@ void Bridge::oneSecTick() {
 
     _channelsOneSecTick();
     _linksOneSecTick();
+    _trunksOneSecTick();
 }
 
 // ----- Channels ---------------------------------------------------------------
@@ -864,19 +891,27 @@ unsigned Bridge::_othersInChannel(const BridgeCall& call) const {
     unsigned n = 0;
     for (unsigned i = 0; i < _calls.size(); i++) {
         const BridgeCall& c = _calls[i];
-        if (&c != &call && c.isActive() && c.isNormal() && c.getChannel() == call.getChannel())
+        // (trunk calls to other hubs aren't nodes; who is on the other hubs is
+        // counted from what they say)
+        if (&c != &call && c.isActive() && c.isNormal() && !c.isTrunk() && 
+            c.getChannel() == call.getChannel())
             n++;
     }
     return n;
 }
 
 std::string Bridge::_hereText(const BridgeCall& call) const {
-    const unsigned n = _othersInChannel(call);
+    const unsigned here = _othersInChannel(call);
+    const unsigned there = _remoteInChannel(call.getChannel());
+    const unsigned n = here + there;
+    std::string s;
     if (n == 0)
         return "You are the only node here.";
-    if (n == 1)
-        return "There is 1 other node here.";
-    return "There are " + std::to_string(n) + " other nodes here.";
+    s = n == 1 ? "There is 1 other node here" : "There are " + std::to_string(n) + " other nodes here";
+    if (there > 0)
+        s += here == 0 ? (n == 1 ? ", on another hub" : ", on other hubs") :
+            ", " + std::to_string(there) + " of them on other hubs";
+    return s + ".";
 }
 
 /**
@@ -884,6 +919,8 @@ std::string Bridge::_hereText(const BridgeCall& call) const {
  */
 void Bridge::_moveToChannel(BridgeCall& call, unsigned channel) {
 
+    if (call.isTrunk())
+        return;
     if (_maxChannel == 0) {
         call.requestTTS("Channels are not turned on.");
         return;
@@ -916,11 +953,14 @@ void Bridge::_channelsOneSecTick() {
         return;
     const uint64_t now = _clock.timeMs();
     for (unsigned channel = 1; channel <= _maxChannel; channel++) {
+        // Talking on other hubs comes in on their channel calls, so "quiet"
+        // means quiet on every hub
         bool any = false, active = false;
         for (unsigned i = 0; i < _calls.size(); i++) {
             const BridgeCall& c = _calls[i];
             if (c.isActive() && c.isNormal() && c.getChannel() == channel) {
-                any = true;
+                if (!c.isTrunk())
+                    any = true;
                 if (c.isInputActiveRecently())
                     active = true;
             }
@@ -937,7 +977,8 @@ void Bridge::_channelsOneSecTick() {
         // Everyone goes first, and then each is told who is in the main channel
         std::vector<unsigned> returned;
         for (unsigned i = 0; i < _calls.size(); i++) {
-            if (_calls[i].isActive() && _calls[i].isNormal() && _calls[i].getChannel() == channel) {
+            if (_calls[i].isActive() && _calls[i].isNormal() && !_calls[i].isTrunk() && 
+                _calls[i].getChannel() == channel) {
                 _calls[i]._channel = 0;
                 returned.push_back(i);
             }
@@ -962,7 +1003,8 @@ void Bridge::tenSecTick() {
             call.tenSecTick();
 
             // Assemble a list of nodes that we are directly connected to.
-            if (!call.isPermanent())
+            // (a hub's channel calls aren't more nodes)
+            if (!call.isPermanent() && !call.isTrunkChannel())
                 connectList.push_back(call.getRemoteNodeNumber());
 
             return true;

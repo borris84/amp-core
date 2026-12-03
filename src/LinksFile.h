@@ -77,6 +77,36 @@ public:
      */
     static std::string nodeOf(const std::string& target);
 
+    /**
+     * Channel calls between hubs dial "<node>+ch<N>". Splits "506317+ch2" into
+     * "506317" and 2.
+     * @returns The channel, 0 if there is none (the number is left as it is),
+     *   or -1 if the suffix is malformed.
+     */
+    static int splitTrunkChannel(std::string& number) {
+        const size_t p = number.find("+ch");
+        if (p == std::string::npos)
+            return 0;
+        const std::string n = number.substr(p + 3);
+        if (n.empty() || n.size() > 2 || n.find_first_not_of("0123456789") != std::string::npos ||
+            std::stoi(n) < 1)
+            return -1;
+        number = number.substr(0, p);
+        return std::stoi(n);
+    }
+
+    /** "iax:user@host:port/2000,secret" and 3 -> "iax:user@host:port/2000+ch3,secret" */
+    static std::string channelTarget(const std::string& target, unsigned channel) {
+        const std::string suffix = "+ch" + std::to_string(channel);
+        const size_t slash = target.rfind('/');
+        if (slash == std::string::npos)
+            return target + suffix;
+        const size_t comma = target.find(',', slash);
+        if (comma == std::string::npos)
+            return target + suffix;
+        return target.substr(0, comma) + suffix + target.substr(comma);
+    }
+
 private:
 
     bool _loadLocked(std::string& err);

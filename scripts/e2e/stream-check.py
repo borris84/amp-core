@@ -163,13 +163,17 @@ def cmd_tones(mp3, kind, hzs, want_peak):
             r = goertzel_db(chans[1][best_t:best_t + win], rate, hz)
             gl, gr = expected_gains(expected_pos(k))
             # The mixer's other channel is exactly silent (stream-test checks that).
-            # What shows up is MP3 joint stereo leaking a little across.
+            # What shows up is MP3 joint stereo leaking a little across: usually 35 dB
+            # or more down, but with seven loud tones through the limiter LAME has been
+            # seen at about 20 dB, depending on the exact timing of the input (which 
+            # varies when the suites run in parallel). 18 dB still shows the call is
+            # hard over to one side.
             if gr < 1e-3:
-                ok = r < l - 25
-                want = "right >25 dB below left"
+                ok = r < l - 18
+                want = "right >18 dB below left"
             elif gl < 1e-3:
-                ok = l < r - 25
-                want = "left >25 dB below right"
+                ok = l < r - 18
+                want = "left >18 dB below right"
             else:
                 want_db = 20 * math.log10(gl / gr)
                 ok = abs((l - r) - want_db) < 1.5

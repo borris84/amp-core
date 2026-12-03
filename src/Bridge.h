@@ -212,6 +212,12 @@ public:
      */
     void setDtmfLinkNodes(const std::vector<std::string>& nodes) { _dtmfLinkNodes = nodes; }
 
+    /**
+     * Shared channels: how long a spoke keeps a channel call to its core 
+     * after the last of its nodes has left that channel.
+     */
+    void setTrunkChannelIdleSec(unsigned sec) { _trunkChannelIdleSec = sec; }
+
     // ----- Called on the loop thread (directly, or through HubActions) -----
 
     /** app_rpt ilink 1, 2, 3, 6, 8, 11, 12, 13, 18. @returns What is displayed. */
@@ -344,6 +350,32 @@ private:
     void _refreshPermanent();
     bool _isPermanentLink(const std::string& node) const;
     bool _dtmfLinkAllowed(const BridgeCall& call) const;
+    // ----- Trunks between hubs: shared channels (BridgeTrunks.cpp)
+    struct RemoteMember {
+        std::string node;
+        std::string hub;
+        std::string talker;
+    };
+    struct ChannelDial {
+        time_t pendingSince = 0;
+        time_t next = 0;
+        unsigned backoffSec = 5;
+        time_t emptySince = 0;
+    };
+    void _trunksOneSecTick();
+    void _trunkText(BridgeCall& from, const std::string& text);
+    void _trunkCallStarted(BridgeCall& call);
+    void _trunkSendMembers();
+    unsigned _remoteInChannel(unsigned channel) const;
+    std::vector<StatsCounters::ChannelInfo> _channelRoster() const;
+    // trunk peer (hub) -> channel -> who is there (as that hub said)
+    std::map<std::string, std::map<unsigned, std::vector<RemoteMember>>> _peerMembers;
+    std::map<std::string, std::string> _membersSent;
+    std::map<std::string, time_t> _membersSentAt;
+    std::map<unsigned, ChannelDial> _chanDial;
+    unsigned _trunkChannelIdleSec = 60;
+    bool _trunkWarned = false;
+
     LinksFile* _links = nullptr;
     HubActions* _actions = nullptr;
     std::vector<std::string> _dtmfLinkNodes;
