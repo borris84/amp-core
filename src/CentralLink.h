@@ -1,0 +1,97 @@
+/**
+ * Copyright (C) 2026, Ampersand project contributors
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+#pragma once
+
+#include <atomic>
+#include <ctime>
+#include <string>
+#include <thread>
+
+#include "NodeCommands.h"
+#include "StatsCounters.h"
+
+namespace kc1fsz {
+
+class Log;
+
+    namespace amp {
+
+/**
+ * Keeps a connection from the node to a central management server
+ * (amp-central), so that the node can be watched and run from there without
+ * opening any port on the node. The node dials out (a WebSocket, normally
+ * over TLS) and dials again whenever the connection drops.
+ *
+ * The node identifies itself with its number and a token (made on the
+ * server for it): "Authorization: Bearer <token>", "X-Amp-Node: <node>".
+ *
+ * Messages are JSON text:
+ *   node -> server  {"type": "hello", "node", "version", "uptime"}
+ *                   {"type": "status", ...}  (when anything changes, at most
+ *                     every 100 ms: who is connected, keyed, channels, ...)
+ *                   {"type": "result", "id", "text"}
+ *                   {"type": "ping"}  (every 15 s)
+ *   server -> node  {"type": "cmd", "id", "line"}  (any amp-hub-rx command)
+ *                   {"type": "pong"}
+ *
+ * A connection that is silent for 45 s is dropped and dialed again.
+ */
+class CentralLink {
+public:
+
+    CentralLink(Log& log, const NodeCommands& commands, const StatsCounters& counters,
+        const std::string& nodeNumber, const std::string& version);
+    ~CentralLink();
+
+    /**
+     * @param url ex: wss://central.example.com/hub
+     * @param caFile A CA file to check the server's certificate with (empty:
+     *   the system's).
+     * @param allowChanges Whether the server may run commands that change
+     *   things.
+     */
+    bool start(const std::string& url, const std::string& token, const std::string& caFile,
+        bool allowChanges, std::string& err);
+    void stop();
+
+    bool isConnected() const { return _connected; }
+
+    /** The status message (also for tests). */
+    static std::string statusJson(const std::string& node, const StatsCounters::NodeStatus& st,
+        time_t now);
+
+private:
+
+    void _run();
+    bool _session();
+
+    Log& _log;
+    const NodeCommands& _commands;
+    const StatsCounters& _counters;
+    const std::string _nodeNumber;
+    const std::string _version;
+    std::string _url, _token, _caFile;
+    bool _allowChanges = true;
+    const time_t _startTime;
+
+    std::atomic<bool> _running { false };
+    std::atomic<bool> _connected { false };
+    std::thread _thread;
+};
+
+    }
+}

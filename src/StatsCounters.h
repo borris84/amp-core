@@ -70,11 +70,13 @@ public:
         bool app = false;
         // A permanent link (it is redialed if it drops)
         bool permanent = false;
+        // Who the far end says is talking (talker ID), if it says
+        std::string talker;
         bool operator==(const Link& o) const { 
             return name == o.name && mode == o.mode && keyed == o.keyed && ip == o.ip &&
                 port == o.port && outbound == o.outbound && connectedAt == o.connectedAt &&
                 keyAt == o.keyAt && unkeyAt == o.unkeyAt && channel == o.channel && 
-                app == o.app && permanent == o.permanent; }
+                app == o.app && permanent == o.permanent && talker == o.talker; }
     };
 
     /**

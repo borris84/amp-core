@@ -11,11 +11,19 @@ concealment, who gets let in, and the parrot features.
 You need Docker, plus checkouts of `asl-parrot` (this `amp-core` is normally 
 its submodule) and `amp-hub` next to each other, with their submodules 
 initialized. An `amp-server` checkout next to them is used too if it is there 
-(its build and the `server` suite are skipped otherwise).
+(its build and the `server` suite are skipped otherwise), and so is an
+`amp-central` checkout (the `central` suite).
 
     scripts/e2e/run.sh                    # everything
     scripts/e2e/run.sh codecs auth        # some suites
+    scripts/e2e/run.sh -j 1 stats         # one at a time
     scripts/e2e/run.sh --build-only
+
+The suites run in parallel, 8 at a time by default (`-j N` or `E2E_JOBS`). Each one has
+its own container and network, so they can't get in each other's way; they mostly wait
+on real time (calls, transmissions), so this cuts a full run from about half an hour to
+about six minutes. The longest suites start first, each suite's output is printed when it
+ends, and a table of how long each took comes at the end. Ctrl-C stops the containers.
 
     PARROT_DIR=... HUB_DIR=... SERVER_DIR=... scripts/e2e/run.sh    # other locations
 
@@ -50,6 +58,7 @@ On an Apple Silicon Mac Docker runs arm64 Linux natively. Set `E2E_PLATFORM`
 | `trim` | The squelch trim (hub): a caller sends 3.5 s of one tone and then 0.5 s of another (a squelch tail) and a listener's audio is measured: with no trim, 300 ms and 500 ms (set from the control socket while the hub runs) the audio starts later by the trim, ends when the sender stopped and the tail is cut by the trim. Also: the trim is kept in the file and is there after a restart, taking it away, bad values, a file written by hand with several nodes (at startup, and edited while the hub runs, a mistake in it, `squelch trim reload`, and the hub's own changes not being read back), and trims that can be seen but not changed on a socket that anyone can write to. |
 | `playback` | Sound files played to the conference (hub) with `rpt playback`: a 1 s countdown (.sln16) and a 1.5 s announcement (44.1 kHz stereo .wav) held with `-h`. While a caller talks the countdown plays at once and the announcement waits for the caller to stop, then 0.5 s of quiet, then a 0.5 s lead-in. With nobody talking: lead-in, countdown, announcement straight after it, keyed the whole time. Two held files back to back (44.1 and 22.05 kHz) with no gap, a long file stopped with `playback stop`, a missing file, the wrong node and a socket that anyone can write to. |
 | `links` | Two hubs (A 999999 on 4570, B 999998 on 4571). `ilink 3` from A to B with an explicit target: both list the call, callers on each hear the other; a second `ilink 3` is a no-op. allmon3's AMI conversation, replayed with its own parsing (`ami-check.py`): banner, login, `core show version/uptime`, XStat (Conn: columns, LinkedNodes modes, `Var:` lines), SawStat, `rpt lstats`, ilink 2/3 through `Command`, an unknown command, a wrong secret (refused and closed) and a read-only user. `ilink 2` makes the link one-way. `ilink 13`: in the links file; B restarts, A gets INVAL, hangs up and dials again; A restarts and dials at startup; `ilink 1` on it is dialed again, `ilink 11` isn't. `ilink 6` and `*71`. A caller's DTMF `*1<node>`, refused for a caller not in `AMP_DTMF_LINK_NODES`. Bad input. |
+| `central` | amp-central (needs the amp-central checkout next to asl-parrot): its unit tests; a test CA and a server with TLS; users of each role and two hubs dialing in over `wss://` (one read-only). The callers on hub A show up, and one of them talking is pushed live over the page's WebSocket; a foreign Origin is refused; a wrong token and an untrusted certificate don't connect. Viewer/operator/admin permissions, the CSRF header, channel moves, a tag moved across the hubs (a node that isn't connected is said so), linking A to B from the page, a bulk drop, and the audit log (changes logged with the user, reads not). Hub A going away and coming back, and the server restarting (the hubs dial again). |
 | `opus-fec` | Opus with lost frames through a hub with and without FEC (`-DAMP_DISABLE_OPUS_FEC`). |
 
 ## Known results

@@ -150,8 +150,7 @@ string NodeCommands::_execute(const vector<string>& w, const string& line) const
         if (w[2] != node)
             return "Unknown node number " + w[2] + ".\n";
         if (!_changesAllowed(_allowActions))
-            return "Links can't be changed through a socket that anyone can write to "
-                "(see AMP_CONTROL_SOCKET_MODE), or by a user that may only look.\n";
+            return _refused("Links");
         if (w[1] == "fun")
             return _actions->function(w[3]);
         if (w[4].empty() || w[4].find_first_not_of("0123456789") != string::npos || w[4].size() > 3)
@@ -171,6 +170,13 @@ string NodeCommands::_execute(const vector<string>& w, const string& line) const
     return "No such command '" + line + "' (type 'help' for the commands available).\n";
 }
 
+string NodeCommands::_refused(const char* what) const {
+    if (_perUser)
+        return string(what) + " can't be changed from here: this user or connection may only look.\n";
+    return string(what) + " can't be changed through a socket that anyone can write to "
+        "(see AMP_CONTROL_SOCKET_MODE).\n";
+}
+
 string NodeCommands::_hubCommand(const vector<string>& w) const {
     if (w[0] == "calls" && w.size() == 1)
         return formatCalls(_counters.getNodeStatus(), time(nullptr));
@@ -184,8 +190,7 @@ string NodeCommands::_hubCommand(const vector<string>& w) const {
     if (w.size() < 3)
         return USAGE;
     if (!_changesAllowed(_allowActions))
-        return "Calls can't be changed through a socket that anyone can write to "
-            "(see AMP_CONTROL_SOCKET_MODE), or by a user that may only look.\n";
+        return _refused("Calls");
     if (w[1] == "drop" && w.size() == 3)
         return _actions->dropCall(w[2]);
     if (w[1] == "channel" && w.size() == 4) {

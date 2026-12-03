@@ -719,6 +719,7 @@ void Bridge::_publishStatus() {
             l.channel = c.getChannel();
             l.app = c.isAppClient();
             l.permanent = _isPermanentLink(l.name);
+            l.talker = c.getInputTalkerId();
             s.links.push_back(l);
         }
     }

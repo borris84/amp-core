@@ -147,6 +147,7 @@ private:
     std::string _playbackCommand(const std::vector<std::string>& args) const;
     std::string _execute(const std::vector<std::string>& w, const std::string& line) const;
     std::string _hubCommand(const std::vector<std::string>& w) const;
+    std::string _refused(const char* what) const;
     // From the socket the flags decide; from AMI the user does
     bool _changesAllowed(bool socketAllows) const { return _perUser ? _canChange : socketAllows; }
 
