@@ -14,6 +14,7 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
+#include <algorithm>
 #include <iostream>
 #include <cstring> 
 #include <thread>
@@ -376,7 +377,7 @@ void Bridge::consume(const Message& msg) {
                 if (payload.appClient && _appGreetingAudio) 
                     call.scheduleAudio(_appGreetingAudio, _appGreetingDelayMs);
                 // ... or words, when there's no sound file (filled in when spoken)
-                else if (payload.appClient && !_appGreetingText.empty())
+                else if (payload.appClient && (!_appGreetingText.empty() || !_appGreetingTextAlone.empty()))
                     _pendingGreetings.push_back({ call._lineId, (unsigned)call._callId, 
                         _clock.timeMs() + _appGreetingTextDelayMs });
             } 
@@ -1085,14 +1086,28 @@ string Bridge::fillAppGreeting(const string& text, unsigned links, const string&
     return out;
 }
 
-unsigned Bridge::_connectionCount() const {
+unsigned Bridge::stations() const {
     unsigned n = 0;
     for (unsigned i = 0; i < _calls.size(); i++) {
         const BridgeCall& c = _calls[i];
         // (channel calls between hubs aren't connections of their own)
-        if (c.isActive() && !c.isPermanent() && !c.isTrunkChannel())
+        if (c.isActive() && !c.isPermanent() && !c.isTrunkChannel() &&
+            std::find(_ownNodes.begin(), _ownNodes.end(), c.getRemoteNodeNumber()) == _ownNodes.end())
             n++;
     }
+    return n;
+}
+
+unsigned Bridge::_connectionCount() const {
+    // Those here, and those on this program's own nodes that are linked here
+    unsigned n = stations();
+    if (_ownNodeStations)
+        for (unsigned i = 0; i < _calls.size(); i++) {
+            const BridgeCall& c = _calls[i];
+            if (c.isActive() && !c.isPermanent() &&
+                std::find(_ownNodes.begin(), _ownNodes.end(), c.getRemoteNodeNumber()) != _ownNodes.end())
+                n += _ownNodeStations(c.getRemoteNodeNumber());
+        }
     return n;
 }
 
@@ -1106,10 +1121,15 @@ void Bridge::_greetingsTick() {
         for (unsigned i = 0; i < _calls.size(); i++) {
             BridgeCall& c = _calls[i];
             if (c.isActive() && c._lineId == it->lineId && (unsigned)c._callId == it->callId) {
-                const string text = fillAppGreeting(_appGreetingText, _connectionCount(), 
-                    _nodeNumber, c.getRemoteNodeNumber());
-                _log.info("App greeting to %s: %s", c.getRemoteNodeNumber().c_str(), text.c_str());
-                c.requestTTS(text.c_str());
+                const unsigned links = _connectionCount();
+                // Alone: the words for that, if there are some
+                const string& words = (links <= 1 && !_appGreetingTextAlone.empty()) ?
+                    _appGreetingTextAlone : _appGreetingText;
+                if (!words.empty()) {
+                    const string text = fillAppGreeting(words, links, _nodeNumber, c.getRemoteNodeNumber());
+                    _log.info("App greeting to %s: %s", c.getRemoteNodeNumber().c_str(), text.c_str());
+                    c.requestTTS(text.c_str());
+                }
                 break;
             }
         }

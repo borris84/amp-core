@@ -1,5 +1,6 @@
 #!/bin/bash
-# The sound file played to app callers after a delay (amp-hub).
+# The sound file played to app callers after a delay (amp-hub), or words (the words
+# for a caller who is alone, if there are some).
 . /e2e/common.sh
 start_appauth_stub
 $CALL --write-tone-wav $LOG/greet.wav 1.5
@@ -32,6 +33,32 @@ echo "  spoken greeting started $START ms after the app call came up"
 grep "App greeting to" $LOG/node.log | sed 's/^.*App greeting/  log: App greeting/'
 grep -q "this is node 9 9 9 9 9 9. There are 2 connected." $LOG/node.log && echo "  ok   \$node and \$links filled in" || { echo "  FAIL"; fail; }
 grep -qE "App greeting to [A-Z0-9]+: Hello [A-Z0-9]+," $LOG/node.log && echo "  ok   \$callsign filled in" || { echo "  FAIL"; fail; }
+wait $CN
+echo "---- the words for a caller who is alone (AMP_APP_GREETING_TEXT_ALONE)"
+# 999998 is another node of this hub, linked to 999999 (as EchoLink's node is): the link
+# isn't a connection of its own, the stations on 999998 are counted instead
+SOCK=/tmp/e2e/greet.sock
+rm -f /tmp/e2e/greet-links.json
+start_node $HUB $APPENV AMP_APP_GREETING_DELAY_MS=1000 AMP_CONTROL_SOCKET=$SOCK \
+    AMP_LINKS_FILE=/tmp/e2e/greet-links.json AMP_NODE1_NUMBER=999998 \
+    AMP_APP_GREETING_TEXT='This is node $node. There are $links connected.' \
+    AMP_APP_GREETING_TEXT_ALONE='This is node $node. You are the only one connected.'
+$W/bin/amp-rx -s $SOCK "rpt cmd 999999 ilink 13 999998" > /dev/null
+for i in $(seq 1 50); do $W/bin/amp-rx -s $SOCK "node 999999 calls" | grep -q "^999998 " && break; sleep 0.2; done
+$CALL "$APP" app-greeting 1000 1500 > $LOG/ct.log 2>&1
+sleep 1
+grep "App greeting to" $LOG/node.log | sed 's/^.*App greeting/  log: App greeting/'
+grep -q "App greeting to [A-Z0-9]*: This is node 9 9 9 9 9 9. You are the only one connected." $LOG/node.log \
+    && echo "  ok   alone (the link to 999998 with nobody on it doesn't count): the words for that" || { echo "  FAIL"; fail; }
+STREAM_CALLERS_ALLOW_END=1 STREAM_CALLERS_SCRIPT="0:1:talk=off" \
+    $W/bin/stream-callers-test 127.0.0.1:4569/999998 8 500 0.2 > $LOG/ct-node.log 2>&1 &
+CN=$!
+for i in $(seq 1 50); do grep -q "All calls up" $LOG/ct-node.log && break; sleep 0.2; done
+$CALL "$APP" app-greeting 1000 1500 > $LOG/ct.log 2>&1
+sleep 1
+grep "App greeting to" $LOG/node.log | tail -1 | sed 's/^.*App greeting/  log: App greeting/'
+grep "App greeting to" $LOG/node.log | tail -1 | grep -q "There are 2 connected." \
+    && echo "  ok   with a caller on the linked node: 2 (that caller and this one, not the link)" || { echo "  FAIL"; fail; }
 wait $CN
 echo "---- missing file is reported, the hub still runs"
 start_node $HUB $APPENV AMP_APP_GREETING_FILE=$LOG/nope.wav

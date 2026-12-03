@@ -16,6 +16,7 @@
  */
 #pragma once
 
+#include <functional>
 #include <ctime>
 #include <map>
 #include <memory>
@@ -126,10 +127,26 @@ public:
      *   $callsign  the app caller's call sign
      * Ex: "This is the east coast hub. There are $links connected."
      * Empty turns it off.
+     * @param aloneText Said instead when the caller is the only one connected
+     *   (ex: "This is the east coast hub. You are the only one connected.").
+     *   Empty: text is said then too.
      */
-    void setAppGreetingText(const std::string& text, unsigned delayMs) {
+    void setAppGreetingText(const std::string& text, unsigned delayMs,
+        const std::string& aloneText = "") {
         _appGreetingText = text; _appGreetingTextDelayMs = delayMs;
+        _appGreetingTextAlone = aloneText;
     }
+    /**
+     * The other nodes of this program. A link to one of them isn't a connection
+     * of its own: the stations on that node are counted instead (stations()
+     * gives them). Ex: EchoLink's node, linked to the conference.
+     */
+    void setOwnNodes(const std::vector<std::string>& nodes,
+        std::function<unsigned(const std::string& node)> stations) {
+        _ownNodes = nodes; _ownNodeStations = stations;
+    }
+    /** The connections here, not counting links to this program's own nodes. */
+    unsigned stations() const;
 
     /** Fills in an app greeting (public for tests). */
     static std::string fillAppGreeting(const std::string& text, unsigned links, 
@@ -371,6 +388,9 @@ private:
     const std::vector<PCM16Frame>* _appGreetingAudio = nullptr;
     unsigned _appGreetingDelayMs = 3000;
     std::string _appGreetingText;
+    std::string _appGreetingTextAlone;
+    std::vector<std::string> _ownNodes;
+    std::function<unsigned(const std::string&)> _ownNodeStations;
     unsigned _appGreetingTextDelayMs = 3000;
     struct PendingGreeting {
         unsigned lineId;
