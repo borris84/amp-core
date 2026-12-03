@@ -24,8 +24,7 @@
 #include <thread>
 #include <vector>
 
-#include "NodeCommands.h"
-#include "StatsCounters.h"
+#include "NodeDirectory.h"
 
 namespace kc1fsz {
 
@@ -64,8 +63,10 @@ public:
         bool anywhere = true;
     };
 
-    AmiServer(Log& log, const NodeCommands& commands, const StatsCounters& counters,
-        const std::string& nodeNumber);
+    /**
+     * @param nodes The nodes here (RptStatus and Command go to the node they name).
+     */
+    AmiServer(Log& log, const NodeDirectory& nodes);
     ~AmiServer();
 
     bool loadUsers(const std::string& path, std::string& err);
@@ -106,12 +107,8 @@ private:
 
     void _acceptLoop();
     void _serve(int fd, std::string peerIp);
-    std::string _node() const;
-
     Log& _log;
-    const NodeCommands& _commands;
-    const StatsCounters& _counters;
-    const std::string _nodeNumber;
+    const NodeDirectory& _nodes;
     std::vector<User> _users;
 
     int _listenFd = -1;

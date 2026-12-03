@@ -23,6 +23,9 @@
 #endif 
 
 #include <functional>
+#include <map>
+#include <string>
+#include <vector>
 // ### TEMP
 #include <fstream>
 
@@ -224,6 +227,13 @@ public:
      *   or -1 if the suffix is malformed.
      */
     static int splitTrunkChannel(std::string& number);
+
+    /**
+     * Several nodes on one port: the calls to (and from) this node number go
+     * to this line (its Bridge). Numbers that aren't set go to the default
+     * line given to the constructor.
+     */
+    void setNodeLine(const std::string& nodeNumber, unsigned lineId) { _nodeLines[nodeNumber] = lineId; }
 
     /**
      * Enables AllStarLink "App Authentication" (ASL002) for inbound calls. 
@@ -549,6 +559,9 @@ private:
     LocalRegistry* _locReg = 0;
     // Used to authenticate incoming calls to private nodes
     LocalAuthenticator* _locAuth = 0;
+    std::map<std::string, unsigned> _nodeLines;
+    unsigned _destLineFor(const Call& call) const;
+    unsigned _destLineForNumber(const char* localNumber) const;
     std::string _trunkUser;
     std::string _trunkSecret;
     std::vector<std::string> _trunkSpokes;

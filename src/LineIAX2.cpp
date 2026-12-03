@@ -491,6 +491,19 @@ void LineIAX2::dropAllOutbound() {
     );
 }
 
+unsigned LineIAX2::_destLineForNumber(const char* localNumber) const {
+    if (localNumber && !_nodeLines.empty()) {
+        auto it = _nodeLines.find(localNumber);
+        if (it != _nodeLines.end())
+            return it->second;
+    }
+    return _destLineId;
+}
+
+unsigned LineIAX2::_destLineFor(const Call& call) const {
+    return _destLineForNumber(call.localNumber.c_str());
+}
+
 int LineIAX2::splitTrunkChannel(std::string& number) {
     return amp::LinksFile::splitTrunkChannel(number);
 }
@@ -1015,6 +1028,8 @@ void LineIAX2::_processFullFrame(const uint8_t* potentiallyDangerousBuf,
             // sequence number of 1. 
             call.expectedInSeqNo = 1;
             call.remoteNumber = callingNumber;
+            // Which of our nodes was called (several can share the port)
+            call.localNumber = targetNumber;
             call.callUser = callingUser;
             call.callingName = callingName;
             call.trunkChannel = trunkChannel;
@@ -1783,7 +1798,7 @@ void LineIAX2::_processFullFrameInCall(const IAX2FrameFull& frame, Call& call,
         MessageWrapper msg(Message::Type::SIGNAL, Message::SignalType::CALL_START, 
             sizeof(payload), (const uint8_t*)&payload, 0, rxStampMs);
         msg.setSource(_busId, call.localCallId);
-        msg.setDest(_destLineId, Message::UNKNOWN_CALL_ID);
+        msg.setDest(_destLineFor(call), Message::UNKNOWN_CALL_ID);
         _bus.consume(msg);
     }
     // ANSWER
@@ -1814,7 +1829,7 @@ void LineIAX2::_processFullFrameInCall(const IAX2FrameFull& frame, Call& call,
         MessageEmpty unkeyMsg(Message::Type::SIGNAL, Message::SignalType::RADIO_UNKEY, 
             frame.getTimeStamp(), rxStampMs);
         unkeyMsg.setSource(_busId, call.localCallId);
-        unkeyMsg.setDest(_destLineId, Message::UNKNOWN_CALL_ID);
+        unkeyMsg.setDest(_destLineFor(call), Message::UNKNOWN_CALL_ID);
         _bus.consume(unkeyMsg);
 
         //_traceLog.info("UNK", frame.getTimeStamp());
@@ -1911,7 +1926,7 @@ void LineIAX2::_processFullFrameInCall(const IAX2FrameFull& frame, Call& call,
             MessageWrapper voiceMsg(Message::Type::AUDIO, call.codec,
                 payloadLen, frame.buf() + 12, frame.getTimeStamp(), rxStampMs);
             voiceMsg.setSource(_busId, call.localCallId);
-            voiceMsg.setDest(_destLineId, Message::UNKNOWN_CALL_ID);
+            voiceMsg.setDest(_destLineFor(call), Message::UNKNOWN_CALL_ID);
             _bus.consume(voiceMsg);
         }
 
@@ -1962,7 +1977,7 @@ void LineIAX2::_processFullFrameInCall(const IAX2FrameFull& frame, Call& call,
                 MessageWrapper msg(Message::Type::SIGNAL, Message::SignalType::DTMF_PRESS, 
                     sizeof(payload), (const uint8_t*)&payload, 0, _clock.time());
                 msg.setSource(_busId, call.localCallId);
-                msg.setDest(_destLineId, Message::UNKNOWN_CALL_ID);
+                msg.setDest(_destLineFor(call), Message::UNKNOWN_CALL_ID);
                 _bus.consume(msg);
             }
         } 
@@ -2053,7 +2068,7 @@ void LineIAX2::_processFullFrameInCall(const IAX2FrameFull& frame, Call& call,
                     paramsLen + 1, (const uint8_t*)params, 
                     0, _clock.time());
                 msg.setSource(_busId, call.localCallId);
-                msg.setDest(_destLineId, Message::UNKNOWN_CALL_ID);
+                msg.setDest(_destLineFor(call), Message::UNKNOWN_CALL_ID);
                 _bus.consume(msg);
             }
             else {
@@ -2065,7 +2080,7 @@ void LineIAX2::_processFullFrameInCall(const IAX2FrameFull& frame, Call& call,
             MessageWrapper msg(Message::Type::SIGNAL, Message::SignalType::CALL_TEXT, 
                 strlen(textMessage) + 1, (const uint8_t*)textMessage, 0, _clock.time());
             msg.setSource(_busId, call.localCallId);
-            msg.setDest(_destLineId, Message::UNKNOWN_CALL_ID);
+            msg.setDest(_destLineFor(call), Message::UNKNOWN_CALL_ID);
             _bus.consume(msg);
         }
         // The "L" message contains the list of linked nodes.
@@ -2084,7 +2099,7 @@ void LineIAX2::_processFullFrameInCall(const IAX2FrameFull& frame, Call& call,
                 strlen(textMessage) - 2, (const uint8_t*)textMessage + 2, 
                 0, _clock.time());
             msg.setSource(_busId, call.localCallId);
-            msg.setDest(_destLineId, Message::UNKNOWN_CALL_ID);
+            msg.setDest(_destLineFor(call), Message::UNKNOWN_CALL_ID);
             _bus.consume(msg);
         }
         // #### TODO: NEED TO STUDY THIS CASE MORE. CERTAINLY RELATED
@@ -2115,7 +2130,7 @@ void LineIAX2::_processFullFrameInCall(const IAX2FrameFull& frame, Call& call,
         MessageWrapper msg(Message::Type::SIGNAL, Message::SignalType::DTMF_PRESS, 
             sizeof(payload), (const uint8_t*)&payload, 0, _clock.time());
         msg.setSource(_busId, call.localCallId);
-        msg.setDest(_destLineId, Message::UNKNOWN_CALL_ID);
+        msg.setDest(_destLineFor(call), Message::UNKNOWN_CALL_ID);
         _bus.consume(msg);
     }
     // DTMF release
@@ -2176,7 +2191,7 @@ void LineIAX2::_processMiniFrame(const uint8_t* buf, unsigned bufLen,
                     MessageWrapper voiceMsg(Message::Type::AUDIO, call.codec,
                         payloadLen, buf + 4, remoteTime, rxStampMs);
                     voiceMsg.setSource(line->_busId, call.localCallId);
-                    voiceMsg.setDest(line->_destLineId, Message::UNKNOWN_CALL_ID);
+                    voiceMsg.setDest(line->_destLineFor(call), Message::UNKNOWN_CALL_ID);
                     line->_bus.consume(voiceMsg);
                 } else {
                     log.error("Voice frame size error %u", payloadLen);
@@ -2432,7 +2447,7 @@ void LineIAX2::_progressCall(Call& call) {
         MessageWrapper msg(Message::Type::SIGNAL, Message::SignalType::CALL_END, 
             sizeof(payload), (const uint8_t*)&payload, 0, _clock.time());            
         msg.setSource(_busId, call.localCallId);
-        msg.setDest(_destLineId, Message::UNKNOWN_CALL_ID);
+        msg.setDest(_destLineFor(call), Message::UNKNOWN_CALL_ID);
         _bus.consume(msg);
 
         call.setState(Call::State::STATE_TERMINATE_WAIT, 1000, Call::State::STATE_TERMINATED);
@@ -2705,7 +2720,7 @@ void LineIAX2::_progressCallee(Call& call) {
         MessageWrapper msg(Message::Type::SIGNAL, Message::SignalType::CALL_START, 
             sizeof(payload), (const uint8_t*)&payload, 0, _clock.time());
         msg.setSource(_busId, call.localCallId);
-        msg.setDest(_destLineId, Message::UNKNOWN_CALL_ID);
+        msg.setDest(_destLineFor(call), Message::UNKNOWN_CALL_ID);
         _bus.consume(msg);
     }
 
@@ -3255,7 +3270,7 @@ void LineIAX2::oneSecTick() {
             MessageWrapper msg(Message::Type::SIGNAL, Message::SignalType::CALL_STATUS, 
                 sizeof(status), (const uint8_t*)&status, 0, 0);
             msg.setSource(_busId, call.localCallId);
-            msg.setDest(_destLineId, Message::UNKNOWN_CALL_ID);
+            msg.setDest(_destLineFor(call), Message::UNKNOWN_CALL_ID);
             // #### TODO: NEED TO PUBLISH THIS SOMEWHERE!
         },
         // Predicate
@@ -3328,7 +3343,7 @@ void LineIAX2::_publishCallFailed(const char* localNumber, const char* remoteNum
     MessageWrapper msg(Message::Type::SIGNAL, Message::SignalType::CALL_FAILED, 
         sizeof(payload), (const uint8_t*)&payload, 0, _clock.time());
     msg.setSource(_busId, Message::UNKNOWN_CALL_ID);
-    msg.setDest(_destLineId, Message::UNKNOWN_CALL_ID);
+    msg.setDest(_destLineForNumber(localNumber), Message::UNKNOWN_CALL_ID);
     _bus.consume(msg);
 }
 

@@ -27,6 +27,7 @@
 #include <fstream>
 #include <iostream>
 #include <regex>
+#include <sstream>
 #include <string>
 #include <thread>
 #include <vector>
@@ -37,6 +38,7 @@
 #include "HubActions.h"
 #include "NodeCommands.h"
 #include "AmiServer.h"
+#include "NodeDirectory.h"
 
 using namespace std;
 using namespace kc1fsz;
@@ -171,6 +173,34 @@ int main(int, const char**) {
         assert(LinksFile::channelTarget("506317", 9) == "506317+ch9");
     }
 
+    // ----- Several nodes: a command goes to the node it names
+    {
+        auto w = [](const char* line) { 
+            vector<string> v; istringstream ss(line); string t; while (ss >> t) v.push_back(t); return v; };
+        assert(NodeDirectory::nodeOf(w("rpt stats 506318")) == "506318");
+        assert(NodeDirectory::nodeOf(w("rpt show variables 506318")) == "506318");
+        assert(NodeDirectory::nodeOf(w("rpt cmd 506318 ilink 3 2000")) == "506318");
+        assert(NodeDirectory::nodeOf(w("rpt playback 506318 -h id")) == "506318");
+        assert(NodeDirectory::nodeOf(w("playback -h 506318 id")) == "506318");
+        assert(NodeDirectory::nodeOf(w("playback stop")) == "");
+        assert(NodeDirectory::nodeOf(w("node 506318 calls")) == "506318");
+        assert(NodeDirectory::nodeOf(w("calls")) == "");
+        StatsCounters c1, c2;
+        NodeCommands n1("506317", c1, time(nullptr)), n2("506318", c2, time(nullptr));
+        n1.setVersion("one"); n2.setVersion("two");
+        NodeDirectory dir;
+        dir.add("506317", &n1, &c1);
+        dir.add("506318", &n2, &c2);
+        assert(dir.execute("core show version") == "one\n");
+        assert(dir.execute("node 506318 core show version") == "two\n");
+        assert(has(dir.execute("rpt stats 506318"), "NODE 506318 STATISTICS"));
+        assert(has(dir.execute("rpt stats 506317"), "NODE 506317 STATISTICS"));
+        assert(has(dir.execute("rpt stats 999"), "Unknown node number 999"));
+        assert(has(dir.execute("node 999 calls"), "Unknown node number 999"));
+        assert(has(dir.execute("rpt localnodes"), "506317\n506318\n"));
+        assert(has(dir.execute("help"), "node <node> <command>"));
+    }
+
     // ----- HubActions: work runs on the thread that calls runPending()
     {
         HubActions actions;
@@ -288,7 +318,9 @@ int main(int, const char**) {
         NodeCommands cmds("61057", counters, now - 100);
         FakeActions fa;
         cmds.setActions(&fa, false);
-        AmiServer ami(log, cmds, counters, "61057");
+        NodeDirectory dir;
+        dir.add("61057", &cmds, &counters);
+        AmiServer ami(log, dir);
         AmiServer::User u;
         u.name = "allmon"; u.secret = "s3cret";
         ami.addUser(u);

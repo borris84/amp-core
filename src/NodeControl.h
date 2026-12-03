@@ -17,6 +17,7 @@
 #pragma once
 
 #include <ctime>
+#include <functional>
 #include <memory>
 #include <string>
 
@@ -73,6 +74,20 @@ public:
 
     /** The commands (thread-safe), for AMI. */
     const NodeCommands& commands() const { return _commands; }
+    NodeCommands& commands() { return _commands; }
+
+    /**
+     * Several nodes: the socket's commands go here instead (ex: a NodeDirectory).
+     * Call before start().
+     */
+    void setDispatcher(std::function<std::string(const std::string&)> d) { _dispatcher = d; }
+
+    /**
+     * The socket's permissions from AMP_CONTROL_SOCKET_MODE (default 660).
+     * Changes are only allowed when the socket isn't one that anyone can write to.
+     */
+    static unsigned modeFromEnv(Log& log);
+    static bool modeAllowsChanges(unsigned mode) { return (mode & 0002) == 0; }
 
     void stop();
 
@@ -84,6 +99,7 @@ private:
     PlaybackQueue* _playback = nullptr;
     NodeActions* _actions = nullptr;
     std::unique_ptr<ControlServer> _server;
+    std::function<std::string(const std::string&)> _dispatcher;
 };
 
     }

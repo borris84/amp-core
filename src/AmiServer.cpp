@@ -61,17 +61,12 @@ static string lower(string s) {
     return s;
 }
 
-AmiServer::AmiServer(Log& log, const NodeCommands& commands, const StatsCounters& counters,
-    const string& nodeNumber)
-:   _log(log), _commands(commands), _counters(counters), _nodeNumber(nodeNumber) {
+AmiServer::AmiServer(Log& log, const NodeDirectory& nodes)
+:   _log(log), _nodes(nodes) {
 }
 
 AmiServer::~AmiServer() {
     stop();
-}
-
-string AmiServer::_node() const {
-    return _nodeNumber.empty() ? _counters.getNodeNumber() : _nodeNumber;
 }
 
 bool AmiServer::parsePermit(const string& p, User& u, string& err) {
@@ -265,7 +260,7 @@ string AmiServer::handle(Session& s, const map<string, string>& h) {
 
     if (action == "command") {
         const string cmd = get("command");
-        const string out = _commands.execute(cmd, s.user.write);
+        const string out = _nodes.execute(cmd, s.user.write);
         const bool bad = out.rfind("No such command", 0) == 0;
         return reply(h, bad ? "Error" : "Success", "Message: Command output follows\r\n" + lines(out, "Output: "));
     }
@@ -273,9 +268,10 @@ string AmiServer::handle(Session& s, const map<string, string>& h) {
     if (action == "rptstatus") {
         const string node = get("node");
         const string what = lower(get("command"));
-        if (node.empty() || node != _node())
+        const NodeDirectory::Entry* e = node.empty() ? nullptr : _nodes.find(node);
+        if (!e)
             return reply(h, "Error", "Message: RptStatus unknown or missing node\r\n");
-        const auto st = _counters.getNodeStatus();
+        const auto st = e->counters->getNodeStatus();
         if (what == "xstat")
             return reply(h, "Success", lines(NodeCommands::formatXStat(node, st, time(nullptr)), ""));
         if (what == "sawstat")

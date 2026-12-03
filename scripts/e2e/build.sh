@@ -79,7 +79,7 @@ cc_test audio-file-test $C/tests/audio-file-test.cpp $C/AudioFile.cpp \
     itu-g711-codec/src/codec.cpp $CMSIS
 cc_test playback-test $C/tests/playback-test.cpp $C/PlaybackQueue.cpp $C/AudioFile.cpp $C/NodeCommands.cpp $C/SquelchTrim.cpp \
     itu-g711-codec/src/codec.cpp $TOOLS
-cc_test hub-control-test $C/tests/hub-control-test.cpp $C/LinksFile.cpp $C/HubActions.cpp $C/AmiServer.cpp \
+cc_test hub-control-test $C/tests/hub-control-test.cpp $C/LinksFile.cpp $C/HubActions.cpp $C/AmiServer.cpp $C/NodeDirectory.cpp \
     $C/NodeCommands.cpp $C/SquelchTrim.cpp $C/PlaybackQueue.cpp $C/AudioFile.cpp itu-g711-codec/src/codec.cpp $TOOLS
 cc_test plc-tests itu-g711-codec/src/tests/plc-tests.cpp itu-g711-codec/src/Plc.cpp
 cc_test net-test kc1fsz-tools-cpp/tests/net-test-1.cpp kc1fsz-tools-cpp/src/NetUtils.cpp \

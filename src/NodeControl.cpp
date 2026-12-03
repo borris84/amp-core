@@ -44,16 +44,20 @@ bool NodeControl::startFromEnv(const string& defaultPath, const string& override
         _log.info("Control socket is off");
         return false;
     }
+    return start(path, modeFromEnv(_log));
+}
+
+unsigned NodeControl::modeFromEnv(Log& log) {
     unsigned mode = 0660;
     if (getenv("AMP_CONTROL_SOCKET_MODE") != 0 && getenv("AMP_CONTROL_SOCKET_MODE")[0] != 0) {
         char* end = nullptr;
         const unsigned long m = strtoul(getenv("AMP_CONTROL_SOCKET_MODE"), &end, 8);
         if (*end != 0 || m > 0777)
-            _log.error("AMP_CONTROL_SOCKET_MODE must be octal permissions, using 660");
+            log.error("AMP_CONTROL_SOCKET_MODE must be octal permissions, using 660");
         else
             mode = (unsigned)m;
     }
-    return start(path, mode);
+    return mode;
 }
 
 bool NodeControl::start(const string& path, unsigned mode) {
@@ -63,7 +67,7 @@ bool NodeControl::start(const string& path, unsigned mode) {
     _commands.setPlayback(_playback, (mode & 0002) == 0);
     _commands.setActions(_actions, (mode & 0002) == 0);
     _server = make_unique<ControlServer>(_log, path, mode, 
-        [this](const string& line) { return _commands.execute(line); });
+        [this](const string& line) { return _dispatcher ? _dispatcher(line) : _commands.execute(line); });
     string err;
     if (!_server->start(err)) {
         // Not fatal: the node works, scripts just can't ask it questions

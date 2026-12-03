@@ -85,6 +85,9 @@ public:
      */
     unsigned configureFromEnv(const std::string& defaultName);
 
+    /** The same, with the settings looked up through env (ex: a node's own prefix). */
+    unsigned configureFromEnv(const std::string& defaultName, const Getenv& env);
+
     unsigned configure(const std::vector<Mp3StreamConfig>& configs);
 
     /** Give this to Bridge::setTap(). */
