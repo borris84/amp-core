@@ -33,6 +33,7 @@
 #include "Transcoder_SLIN_16K.h"
 #include "Transcoder_SLIN_48K.h"
 #include "Transcoder_G726.h"
+#include "Transcoder_GSM.h"
 #include "Transcoder_G722.h"
 #include "Transcoder_Opus.h"
 #include "KerchunkFilter.h"
@@ -111,6 +112,7 @@ public:
         _transcoder0c.reset(); 
         _transcoder0d.reset(); 
         _transcoder0e.reset(); 
+        _transcoder0h.reset();
         _transcoder0f.reset(); 
         _transcoder0g.reset(); 
         _transcoder1.reset(); 
@@ -207,6 +209,7 @@ private:
     Transcoder_SLIN_16K _transcoder0c;
     Transcoder_SLIN_48K _transcoder0d;
     Transcoder_G726 _transcoder0e;
+    Transcoder_GSM _transcoder0h;
     Transcoder_G722 _transcoder0f;
     // Opus has its own concealment, so it doesn't use the PLC
     Transcoder_Opus _transcoder0g;

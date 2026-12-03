@@ -92,8 +92,20 @@ string NodeCommands::_execute(const vector<string>& w, const string& line) const
                  "call channel <node> <n>         Move a node to a channel (0 is the main one)\n"
                  "links                           The permanent links\n"
                  "channels                        Who is in each channel, on every hub\n";
+        for (const auto& e : _extensions)
+            h += e.help;
         h += "rpt nodes <node>, rpt lstats <node>, core show version, core show uptime\n";
         return h + "help                            This list\n";
+    }
+
+    for (const auto& e : _extensions) {
+        if (w[0] == e.word || (w.size() >= 2 && w[0] == "rpt" && w[1] == e.word)) {
+            vector<string> rest(w.begin() + (w[0] == "rpt" ? 2 : 1), w.end());
+            string out = e.f(rest, _perUser ? _canChange : _allowActions);
+            if (out.empty() || out.back() != '\n')
+                out += '\n';
+            return out;
+        }
     }
 
     if (w.size() >= 2 && w[0] == "squelch" && w[1] == "trim")

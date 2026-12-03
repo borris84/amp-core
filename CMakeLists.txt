@@ -643,6 +643,7 @@ add_executable(unit-test
   src/Transcoder_SLIN_16K.cpp
   src/Transcoder_SLIN_8K.cpp
   src/Transcoder_G726.cpp
+  src/Transcoder_GSM.cpp
   src/Transcoder_G722.cpp
   src/Transcoder_Opus.cpp
   src/WebUi_2.cpp
@@ -687,7 +688,7 @@ target_include_directories(unit-test PRIVATE
   kc1fsz-sdrc/sw/src
   kc1fsz-sdrc/sw/include
 )
-target_link_libraries(unit-test -lopus)
+target_link_libraries(unit-test -lopus -lgsm)
 
 # ----- voter-test
 
@@ -737,6 +738,7 @@ add_executable(call-test
   src/Transcoder_SLIN_16K.cpp
   src/Transcoder_SLIN_48K.cpp
   src/Transcoder_G726.cpp
+  src/Transcoder_GSM.cpp
   src/Transcoder_G722.cpp
   src/Transcoder_Opus.cpp
   kc1fsz-tools-cpp/src/Common.cpp
@@ -769,7 +771,7 @@ add_executable(call-test
 )
 target_include_directories(call-test PRIVATE src include kc1fsz-tools-cpp/include
   itu-g711-codec/src cmsis-dsp-mock/include ed25519/src g726-codec/src libg722 json/include)
-target_link_libraries(call-test -lopus)
+target_link_libraries(call-test -lopus -lgsm)
 
 # ----- parrot-listen-test (listen channel test against a running asl-parrot)
 
@@ -789,6 +791,7 @@ add_executable(parrot-listen-test
   src/Transcoder_SLIN_16K.cpp
   src/Transcoder_SLIN_48K.cpp
   src/Transcoder_G726.cpp
+  src/Transcoder_GSM.cpp
   src/Transcoder_G722.cpp
   src/Transcoder_Opus.cpp
   kc1fsz-tools-cpp/src/Common.cpp
@@ -821,7 +824,7 @@ add_executable(parrot-listen-test
 )
 target_include_directories(parrot-listen-test PRIVATE src include kc1fsz-tools-cpp/include
   itu-g711-codec/src cmsis-dsp-mock/include ed25519/src g726-codec/src libg722 json/include)
-target_link_libraries(parrot-listen-test -lopus)
+target_link_libraries(parrot-listen-test -lopus -lgsm)
 
 # ----- codec-assignment-test
 
@@ -842,7 +845,7 @@ target_include_directories(codec-assignment-test PRIVATE src)
 target_include_directories(codec-assignment-test PRIVATE include)
 target_include_directories(codec-assignment-test PRIVATE kc1fsz-tools-cpp/include)
 target_include_directories(codec-assignment-test PRIVATE libg722)
-target_link_libraries(codec-assignment-test -lopus)
+target_link_libraries(codec-assignment-test -lopus -lgsm)
 
 # ----- sa818-config
 

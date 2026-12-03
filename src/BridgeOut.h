@@ -28,6 +28,7 @@
 #include "Transcoder_SLIN_16K.h"
 #include "Transcoder_SLIN_8K.h"
 #include "Transcoder_G726.h"
+#include "Transcoder_GSM.h"
 #include "Transcoder_G722.h"
 #include "Transcoder_Opus.h"
 
@@ -61,6 +62,7 @@ public:
         _transcoder1c.reset(); 
         _transcoder1d.reset(); 
         _transcoder1e.reset(); 
+        _transcoder1h.reset();
         _transcoder1f.reset(); 
         _transcoder1g.reset(); 
         _resampler.reset(); 
@@ -85,6 +87,7 @@ private:
     Transcoder_SLIN_16K _transcoder1c;
     Transcoder_SLIN_8K _transcoder1d;
     Transcoder_G726 _transcoder1e;
+    Transcoder_GSM _transcoder1h;
     Transcoder_G722 _transcoder1f;
     Transcoder_Opus _transcoder1g;
     amp::Resampler _resampler;

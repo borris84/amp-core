@@ -196,7 +196,8 @@ void BridgeIn::_handleJitBufOut(const Message& frame) {
 
         if (_codecType == CODECType::IAX2_CODEC_G711_ULAW ||
             _codecType == CODECType::IAX2_CODEC_SLIN_8K ||
-            _codecType == CODECType::IAX2_CODEC_G726_AAL2) {
+            _codecType == CODECType::IAX2_CODEC_G726_AAL2 ||
+            _codecType == CODECType::IAX2_CODEC_GSM_FULL) {
             if (frame.getType() == Message::Type::AUDIO) {
                 int16_t pcm1[BLOCK_SIZE_8K];
                 Transcoder* tc = 0;
@@ -206,6 +207,8 @@ void BridgeIn::_handleJitBufOut(const Message& frame) {
                     tc = &_transcoder0b;
                 else if (_codecType == CODECType::IAX2_CODEC_G726_AAL2)
                     tc = &_transcoder0e;
+                else if (_codecType == CODECType::IAX2_CODEC_GSM_FULL)
+                    tc = &_transcoder0h;
                 else 
                     assert(false);
                 // Transcode

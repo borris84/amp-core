@@ -1087,6 +1087,8 @@ void BridgeCall::_parrotAudioRateTick(uint32_t tickMs) {
                 prompt += "CODEC is 8K linear. ";
             else if (_bridgeIn.getCodec() == CODECType::IAX2_CODEC_G726_AAL2) 
                 prompt += "CODEC is G 726. ";
+            else if (_bridgeIn.getCodec() == CODECType::IAX2_CODEC_GSM_FULL)
+                prompt += "CODEC is GSM. ";
             else if (_bridgeIn.getCodec() == CODECType::IAX2_CODEC_G722) 
                 prompt += "CODEC is G 722. ";
             else if (_bridgeIn.getCodec() == CODECType::IAX2_CODEC_OPUS)

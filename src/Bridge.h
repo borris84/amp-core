@@ -92,6 +92,11 @@ public:
     void reset();
 
     void setLocalNodeNumber(const char* nodeNumber);
+    /**
+     * Where calls to EchoLink stations go (node numbers 3 and 6 digits): the
+     * EchoLink line of this node. 0: there's none (they go to the network).
+     */
+    void setEchoLinkLine(unsigned lineId) { _echoLinkLineId = lineId; }
 
     void setKerchunkFilterNodes(std::vector<std::string> nodes);
 
@@ -357,6 +362,7 @@ private:
     unsigned _ttsLineId;
     unsigned _netTestLineId;
     unsigned _networkDestLineId;
+    unsigned _echoLinkLineId = 0;
     unsigned _statsLineId;
     unsigned _simpleTtsLineId;
 

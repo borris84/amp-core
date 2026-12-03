@@ -47,14 +47,14 @@ INC="-I$C -Iamp-core/include -Ikc1fsz-tools-cpp/include -Iitu-g711-codec/src -Ic
      -Ied25519/src -Ig726-codec/src -Ilibg722 -Ijson/include"
 CMSIS="cmsis-dsp-mock/src/main.cpp cmsis-dsp-mock/src/main-float.cpp"
 TRANS="$C/Transcoder_G711_ULAW.cpp $C/Transcoder_SLIN_8K.cpp $C/Transcoder_SLIN_16K.cpp \
-       $C/Transcoder_SLIN_48K.cpp $C/Transcoder_G726.cpp $C/Transcoder_G722.cpp $C/Transcoder_Opus.cpp"
+       $C/Transcoder_SLIN_48K.cpp $C/Transcoder_G726.cpp $C/Transcoder_G722.cpp $C/Transcoder_Opus.cpp $C/Transcoder_GSM.cpp"
 IAX="$C/LineIAX2.cpp $C/LineIAX2_base.cpp $C/IAX2Util.cpp $C/IAX2FrameFull.cpp $C/Message.cpp $C/Line.cpp \
      $C/EventLoop.cpp $C/BridgeOut.cpp $C/Resampler.cpp"
 TOOLS="$K/Common.cpp $K/NetUtils.cpp $K/MicroDNS.cpp $K/StdPollTimer.cpp $K/TaggedBuffer.cpp \
        $K/fixed_math.cpp $K/linux/StdClock.cpp $K/linux/MTLog.cpp"
 cc_test() {  # name sources...
     local name=$1; shift
-    c++ -std=c++23 -O2 -Wall -Wpedantic $INC -o $W/bin/$name "$@" $W/cobj/*.o -lopus -lcurl \
+    c++ -std=c++23 -O2 -Wall -Wpedantic $INC -o $W/bin/$name "$@" $W/cobj/*.o -lopus -lgsm -lcurl \
         > $W/$name-build.log 2>&1
     local rc=$?
     echo "$name build rc=$rc"
@@ -66,6 +66,8 @@ cc_test stream-test $C/tests/stream-test.cpp $C/StreamMixer.cpp $C/StreamConfig.
 cc_test stats-counters-test $C/tests/stats-counters-test.cpp $C/StatsTask.cpp $TOOLS
 cc_test node-commands-test $C/tests/node-commands-test.cpp $C/SquelchTrim.cpp $C/PlaybackQueue.cpp $C/AudioFile.cpp itu-g711-codec/src/codec.cpp $C/NodeCommands.cpp $C/NodeLists.cpp $C/ControlServer.cpp $C/NodeControl.cpp $TOOLS
 c++ -std=c++23 -O2 -Wall -Wpedantic -o $W/bin/amp-rx $C/tools/amp-rx.cpp || { echo "amp-rx build failed"; exit 1; }
+cc_test gsm-test $C/tests/gsm-test.cpp $C/Transcoder_GSM.cpp
+cc_test echolink-station-test $C/tests/echolink-station-test.cpp $C/Transcoder_GSM.cpp $C/RtcpPackets.cpp
 cc_test tone-detect-test $C/tests/tone-detect-test.cpp $C/SubAudibleDetector.cpp
 cc_test parrot-summary-test $C/tests/parrot-summary-test.cpp $C/ParrotSummary.cpp
 cc_test wav-archive-test $C/tests/wav-archive-test.cpp $C/WavArchive.cpp $TOOLS

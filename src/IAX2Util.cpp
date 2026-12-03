@@ -165,7 +165,10 @@ bool isCodecSupported(CODECType type) {
 }
 
 unsigned maxVoiceFrameSize(CODECType type) {
-    if (type == CODECType::IAX2_CODEC_G726_AAL2)
+    if (type == CODECType::IAX2_CODEC_GSM_FULL)
+        // (not offered on IAX2: used by EchoLink and thebridge)
+        return 33;
+    else if (type == CODECType::IAX2_CODEC_G726_AAL2)
         return 80;
     else if (type == CODECType::IAX2_CODEC_G711_ULAW)
         return 160;
@@ -204,6 +207,8 @@ unsigned codecSampleRate(CODECType type) {
     if (type == CODECType::IAX2_CODEC_G711_ULAW)
         return 8000;
     else if (type == CODECType::IAX2_CODEC_G726_AAL2)
+        return 8000;
+    else if (type == CODECType::IAX2_CODEC_GSM_FULL)
         return 8000;
     else if (type == CODECType::IAX2_CODEC_SLIN_8K)
         return 8000;

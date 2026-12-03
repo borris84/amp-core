@@ -344,6 +344,14 @@ int LineIAX2::call(const char* localNumber, const char* targetNode,
             _log.info("Local registry was used %s -> %s", targetNode, localTarget.c_str());
             targetParams = parseIAXURI(localTarget.c_str());
         }
+        // Another node on this port (ex: EchoLink's own node): over the loopback
+        else if (_nodeLines.count(targetNode) && _addrFamily == AF_INET && _iaxListenPort > 0) {
+            char uri[96];
+            snprintf(uri, sizeof(uri), "iax:%s@127.0.0.1:%d/%s,NONE", _publicUser.c_str(),
+                _iaxListenPort, targetNode);
+            _log.info("%s is a node on this port: %s", targetNode, uri);
+            targetParams = parseIAXURI(uri);
+        }
         // If there is no local mapping then all we have is the node number
         else 
             strcpyLimited(targetParams.number, targetNode, sizeof(targetParams.number));

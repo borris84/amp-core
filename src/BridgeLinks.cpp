@@ -78,7 +78,10 @@ void Bridge::_dial(const string& node, const string& target, char mode) {
     strcpyLimited(payload.targetNumber, t.c_str(), sizeof(payload.targetNumber));
     MessageWrapper msg(Message::Type::SIGNAL, Message::SignalType::CALL_NODE,
         sizeof(payload), (const uint8_t*)&payload, 0, 0);
-    msg.setDest(_networkDestLineId, Message::UNKNOWN_CALL_ID);
+    // 3 and 6 digits: an EchoLink station
+    const bool echoLink = _echoLinkLineId && t.size() == 7 && t[0] == '3' &&
+        t.find_first_not_of("0123456789") == string::npos;
+    msg.setDest(echoLink ? _echoLinkLineId : _networkDestLineId, Message::UNKNOWN_CALL_ID);
     _bus.consume(msg);
 }
 

@@ -17,6 +17,7 @@
 #pragma once
 
 #include <ctime>
+#include <functional>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -125,6 +126,16 @@ public:
      */
     void setLists(NodeLists* lists, bool allowChanges) { _lists = lists; _allowLists = allowChanges; }
 
+    /**
+     * Commands of a part of the program of its own (ex: "echolink ..."):
+     * a line whose first word (after an optional "rpt") is word goes to f.
+     * @param help Lines for "help" (each ends with a newline).
+     */
+    using Extension = std::function<std::string(const std::vector<std::string>& words,
+        bool canChange)>;
+    void addExtension(const std::string& word, const std::string& help, Extension f) {
+        _extensions.push_back({ word, help, std::move(f) });
+    }
     /** What "core show version" says. */
     void setVersion(const std::string& v) { _version = v; }
 
@@ -152,6 +163,13 @@ public:
         const std::string& lastCommand, long uptimeSec);
 
 private:
+
+    struct Ext {
+        std::string word;
+        std::string help;
+        Extension f;
+    };
+    std::vector<Ext> _extensions;
 
     std::string _node() const;
     std::string _squelchTrim(const std::vector<std::string>& w) const;
