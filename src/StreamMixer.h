@@ -17,8 +17,10 @@
 #pragma once
 
 #include <cstdint>
-#include <vector>
 #include <functional>
+#include <map>
+#include <string>
+#include <vector>
 
 #include "amp/Ampersand.h"
 #include "BridgeTap.h"
@@ -72,6 +74,31 @@ public:
      */
     static void panGains(unsigned slot, float& left, float& right);
 
+    /** Where a position in the order is, from -1 (left) to +1 (right). */
+    static float slotPosition(unsigned slot);
+
+    /** The left/right gains for a position from -1 (left) to +1 (right). */
+    static void gainsFor(float pos, float& left, float& right);
+
+    /**
+     * Fixed stereo positions for some nodes, from -1 (hard left) to +1 (hard
+     * right). These nodes are always placed there. The others take the next 
+     * free position in the usual order, skipping any position that a node 
+     * with a fixed one is using (a node that has one of those positions when 
+     * the fixed node connects is moved to the next free one). Call before 
+     * the audio starts.
+     */
+    void setPositions(const std::map<std::string, float>& positions) { _fixed = positions; }
+    const std::map<std::string, float>& getPositions() const { return _fixed; }
+
+    /**
+     * Parses "506310:-100,506311:100,506315:0" (percent, -100 left to 100 
+     * right; "=" works too) into positions from -1 to +1.
+     * @param errors The entries that were left out, and why.
+     */
+    static std::map<std::string, float> parsePositions(const std::string& text, 
+        std::vector<std::string>& errors);
+
     // ----- BridgeTap --------------------------------------------------------
 
     virtual void tapAudio(const BridgeTapSource* sources, unsigned count);
@@ -86,7 +113,7 @@ private:
 
     static constexpr unsigned NO_OWNER = 0xffffffff;
 
-    unsigned _slotFor(unsigned id);
+    unsigned _slotFor(unsigned id, const std::vector<float>& blocked);
 
     std::vector<Sink> _monoSinks;
     std::vector<Sink> _stereoSinks;
@@ -94,6 +121,7 @@ private:
     BrickWallLimiter _stereoLimiter;
     // The id of the call that holds each position
     std::vector<unsigned> _slotOwner;
+    std::map<std::string, float> _fixed;
     float _minGain = 1.0f;
 };
 

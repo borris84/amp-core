@@ -40,6 +40,16 @@ unsigned StreamService::configureFromEnv(const string& defaultName) {
         defaultName, errors);
     for (const auto& e : errors)
         _log.error("%s", e.c_str());
+    // Fixed stereo positions for some nodes (ex: the spokes of a core hub)
+    if (getenv("AMP_STREAM_POSITIONS") && getenv("AMP_STREAM_POSITIONS")[0]) {
+        vector<string> perr;
+        auto pos = StreamMixer::parsePositions(getenv("AMP_STREAM_POSITIONS"), perr);
+        for (const auto& e : perr)
+            _log.error("AMP_STREAM_POSITIONS: %s", e.c_str());
+        _mixer.setPositions(pos);
+        if (!pos.empty())
+            _log.info("Stereo positions fixed for %u node(s)", (unsigned)pos.size());
+    }
     return configure(configs);
 }
 

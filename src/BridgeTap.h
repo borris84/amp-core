@@ -31,6 +31,8 @@ struct BridgeTapSource {
     unsigned id;
     const int16_t* a;
     const int16_t* b;
+    // The node (for fixed stereo positions), or null (ex: playback)
+    const char* name = nullptr;
 };
 
 /**

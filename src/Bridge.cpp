@@ -787,6 +787,7 @@ void Bridge::_runTap() {
             continue;
         BridgeTapSource& s = sources[n++];
         s.id = i;
+        s.name = c._remoteNodeNumber.c_str();
         if (c.isNormal()) {
             s.a = c._stageInSet ? c._stageIn : nullptr;
             s.b = nullptr;
@@ -802,6 +803,7 @@ void Bridge::_runTap() {
         s.id = PLAYBACK_TAP_ID;
         s.a = _playbackFrame;
         s.b = nullptr;
+        s.name = nullptr;
     }
     _tap->tapAudio(sources, n);
 }

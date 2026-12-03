@@ -432,8 +432,81 @@ static void testConfig() {
         "x", errors).empty() && errors.empty());
 }
 
+// Fixed stereo positions for some nodes (AMP_STREAM_POSITIONS)
+static void testFixedPositions() {
+    vector<string> errs;
+    auto pos = StreamMixer::parsePositions("506310:-100, 506311=100; 506315:0,506312:-50 506313:50 506314:25", errs);
+    CHECK(errs.empty() && pos.size() == 6);
+    CHECK(fabs(pos["506310"] + 1) < 1e-6 && fabs(pos["506314"] - 0.25) < 1e-6);
+    errs.clear();
+    pos = StreamMixer::parsePositions("x:200,506310,bad!node:1,1999:-12.5", errs);
+    for (auto& e : errs) cout << "positions (expected): " << e << endl;
+    CHECK(errs.size() == 3 && pos.size() == 1 && fabs(pos["1999"] + 0.125) < 1e-6);
+
+    StreamMixer mixer;
+    vector<int16_t> out;
+    mixer.addStereoSink([&](const int16_t* p, unsigned n) { out.assign(p, p + 2 * n); });
+    mixer.setPositions(StreamMixer::parsePositions(
+        "506310:-100,506311:100,506315:0,506312:-50,506313:50,506314:25", errs));
+    vector<int16_t> loud(BLOCK_SIZE_48K, 8000);
+    struct Src { unsigned id; const char* name; };
+    // Where one source is heard (-1 left .. 1 right), with all of them connected
+    auto where = [&](const vector<Src>& srcs, unsigned which) {
+        vector<BridgeTapSource> v;
+        for (const auto& x : srcs) {
+            BridgeTapSource b;
+            b.id = x.id; b.name = x.name; b.b = nullptr;
+            b.a = (x.id == which) ? loud.data() : nullptr;
+            v.push_back(b);
+        }
+        for (int i = 0; i < 3; i++)
+            mixer.tapAudio(v.data(), v.size());
+        const double l = out[2 * (BLOCK_SIZE_48K - 1)], r = out[2 * (BLOCK_SIZE_48K - 1) + 1];
+        return atan2(r, l) * 4 / M_PI - 1;
+    };
+    auto near = [](double a, double b) { return fabs(a - b) < 0.01; };
+
+    // 506312 (fixed half left) and 2000 (not fixed): 2000 takes the centre, since 
+    // 506315 (fixed centre) isn't there
+    vector<Src> s1 = { { 1, "506312" }, { 2, "2000" } };
+    double p12 = where(s1, 1), p2000 = where(s1, 2);
+    cout << "fixed: 506312 at " << p12 << ", 2000 at " << p2000 << endl;
+    CHECK(near(p12, -0.5) && near(p2000, 0));
+    // 506315 connects: it gets the centre and 2000 moves to the next free place
+    // (hard left: 506310, whose place that is, isn't connected)
+    vector<Src> s2 = { { 1, "506312" }, { 2, "2000" }, { 3, "506315" } };
+    double p15 = where(s2, 3);
+    p2000 = where(s2, 2);
+    cout << "fixed: 506315 at " << p15 << ", 2000 moved to " << p2000 << endl;
+    CHECK(near(p15, 0) && near(p2000, -1));
+    // Another node that isn't fixed goes to the next free place: hard right
+    vector<Src> s3 = { { 1, "506312" }, { 2, "2000" }, { 3, "506315" }, { 4, "2001" } };
+    double p2001 = where(s3, 4);
+    CHECK(near(p2001, 1) && near(where(s3, 2), -1));
+    // 506310 connects: hard left is its place, so 2000 moves on again
+    vector<Src> s4 = { { 1, "506312" }, { 2, "2000" }, { 3, "506315" }, { 4, "2001" }, { 5, "506310" } };
+    double p10 = where(s4, 5);
+    p2000 = where(s4, 2);
+    cout << "fixed: 506310 at " << p10 << ", 2000 moved to " << p2000 << ", 2001 at " << where(s4, 4) << endl;
+    CHECK(near(p10, -1) && !near(p2000, -1) && !near(p2000, 0) && !near(p2000, 1) && !near(p2000, -0.5));
+    CHECK(near(where(s4, 4), 1));
+    // 506315 goes: a new node can have the centre again
+    vector<Src> s5 = { { 1, "506312" }, { 2, "2000" }, { 4, "2001" }, { 5, "506310" }, { 6, "2002" } };
+    CHECK(near(where(s5, 6), 0));
+    // Every fixed one where it should be, in any order
+    vector<Src> all = { { 11, "506314" }, { 12, "506311" }, { 13, "506313" }, { 14, "506310" },
+                        { 15, "506315" }, { 16, "506312" } };
+    const double want[] = { 0.25, 1, 0.5, -1, 0, -0.5 };
+    for (unsigned i = 0; i < all.size(); i++) {
+        double p = where(all, all[i].id);
+        cout << "fixed: " << all[i].name << " at " << p << endl;
+        CHECK(near(p, want[i]));
+    }
+}
+
 int main(int, const char**) {
     testLimiter();
+    testFixedPositions();
     testPan();
     testMixer();
     testEncoder();

@@ -140,7 +140,7 @@ def cmd_header(mp3, rate, kbps, channels):
         check(frames[0][2] == kbps, "bit rate %d kbps (want %d)" % (frames[0][2], kbps))
         check(frames[0][3] == channels, "%d channel(s) (want %d)" % (frames[0][3], channels))
 
-def cmd_tones(mp3, kind, hzs, want_peak):
+def cmd_tones(mp3, kind, hzs, want_peak, positions=None):
     rate, chans = decode(mp3)
     print("%s: decoded %d Hz, %d channel(s), %.1f s" % (mp3, rate, len(chans), len(chans[0]) / rate))
     if len(chans[0]) < rate * 2:
@@ -161,7 +161,7 @@ def cmd_tones(mp3, kind, hzs, want_peak):
         for k, hz in enumerate(hzs):
             l = goertzel_db(chans[0][best_t:best_t + win], rate, hz)
             r = goertzel_db(chans[1][best_t:best_t + win], rate, hz)
-            gl, gr = expected_gains(expected_pos(k))
+            gl, gr = expected_gains(positions[k] if positions else expected_pos(k))
             # The mixer's other channel is exactly silent (stream-test checks that).
             # What shows up is MP3 joint stereo leaking a little across: usually 35 dB
             # or more down, but with seven loud tones through the limiter LAME has been
@@ -195,7 +195,11 @@ def main():
     if len(a) >= 6 and a[1] == "header":
         cmd_header(a[2], int(a[3]), int(a[4]), int(a[5]))
     elif len(a) >= 5 and a[1] == "tones":
-        cmd_tones(a[2], a[3], [float(x) for x in a[4].split(",")], len(a) > 5 and a[5] == "peak")
+        # Options: "peak" (check the limiter), "pos=1,0,-0.5" (where each call should be,
+        # -1 left to 1 right, instead of the usual order)
+        opts = a[5:]
+        pos = next(([float(x) for x in o[4:].split(",")] for o in opts if o.startswith("pos=")), None)
+        cmd_tones(a[2], a[3], [float(x) for x in a[4].split(",")], "peak" in opts, pos)
     else:
         print(__doc__)
         return 2

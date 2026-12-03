@@ -167,4 +167,11 @@ $CHECK header $LOG/hi.mp3 48000 128 2 || fail
 $CHECK tones $LOG/hi.mp3 stereo 500,700,900 || fail
 $CHECK header $LOG/bc.mp3 8000 16 1 || fail
 $CHECK tones $LOG/bc.mp3 mono 500,700,900 || fail
+
+echo "==== 7. Hub with fixed positions: 1001 hard right, 1003 half left, 1002 not fixed (the centre)"
+start_node $HUB AMP_IAX_PORT=4570 AMP_STREAM_POSITIONS="1001:100,1003:-50,506315:0" $(streams hub)
+grep "Stereo positions fixed" $LOG/node.log
+wait_mounts 3 45 || fail
+capture hub 500,700,900 0.3 || fail
+$CHECK tones $LOG/hi.mp3 stereo 500,700,900 pos=1,0,-0.5 || fail
 finish_suite
