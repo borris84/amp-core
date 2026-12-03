@@ -242,6 +242,22 @@ public:
      */
     void setTrunkChannelIdleSec(unsigned sec) { _trunkChannelIdleSec = sec; }
 
+    /**
+     * RX timeout: a connection that transmits for longer than limitSec is
+     * muted both ways (nobody hears it, it hears nothing but its own 
+     * messages); it gets the message and the others in its channel get the
+     * beep. When it unkeys the message is played to it again (half-duplex 
+     * nodes miss the first), then it is unmuted. Still transmitting after
+     * dropSec: dropped. Trunk calls between hubs never time out.
+     *
+     * @param limitSec 0 turns it off.
+     * @param message / beep Sound to play (48K frames); when empty the text is 
+     *   spoken instead; when both are empty a short tone is used for the beep.
+     */
+    void setRxTimeout(unsigned limitSec, unsigned dropSec,
+        const std::vector<PCM16Frame>& messageAudio, const std::string& messageText,
+        const std::vector<PCM16Frame>& beepAudio, const std::string& beepText);
+
     // ----- Called on the loop thread (directly, or through HubActions) -----
 
     /** app_rpt ilink 1, 2, 3, 6, 8, 11, 12, 13, 18. @returns What is displayed. */
@@ -384,6 +400,16 @@ private:
     void _refreshPermanent();
     bool _isPermanentLink(const std::string& node) const;
     bool _dtmfLinkAllowed(const BridgeCall& call) const;
+    // ----- RX timeout (BridgeRxTimeout.cpp)
+    void _rxTimeoutTick();
+    void _rxTimeoutMessage(BridgeCall& call);
+    unsigned _rxLimitSec = 0;
+    unsigned _rxDropSec = 600;
+    std::vector<PCM16Frame> _rxMessageAudio;
+    std::string _rxMessageText;
+    std::vector<PCM16Frame> _rxBeepAudio;
+    std::string _rxBeepText;
+
     // ----- Trunks between hubs: shared channels (BridgeTrunks.cpp)
     struct RemoteMember {
         std::string node;

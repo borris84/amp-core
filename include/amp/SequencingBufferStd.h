@@ -271,9 +271,13 @@ public:
                 // message.
                 //
                 // (Bruce observed non-rounded voice frames from ECR on 27-Dec-2025)
-                const T& frame = _buffer.first();
-                if (LE_MOD32(_originCursor, frame.getOrigMs()) &&
-                    LT_MOD32(frame.getOrigMs(), _originCursor + _voiceTickSize)) {
+                //
+                // The cleaning above can leave the buffer empty (every frame was 
+                // late): there is nothing to look at then.
+                const T* framePtr = _buffer.empty() ? nullptr : &_buffer.first();
+                if (framePtr && LE_MOD32(_originCursor, framePtr->getOrigMs()) &&
+                    LT_MOD32(framePtr->getOrigMs(), _originCursor + _voiceTickSize)) {
+                    const T& frame = *framePtr;
                     playSink(frame, localMs);
                     framePlayed = true;
                     framePlayedOriginMs = frame.getOrigMs();

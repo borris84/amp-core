@@ -273,6 +273,10 @@ void BridgeCall::reset() {
     _peerPort = 0;
     _originated = false;
     _monitor = false;
+    _rxTimeout = RxTimeout::NONE;
+    _rxMuted = false;
+    _rxTimeoutMs = 0;
+    _ttsOutstanding = 0;
     _trunk = false;
     _trunkChannel = 0;
     _keyAt = 0;
@@ -661,6 +665,8 @@ void BridgeCall::_processTTSAudio(const Message& frame) {
     } 
     // Special handling for the END signal
     else if (frame.getType() == Message::Type::TTS_END) {
+        if (_ttsOutstanding > 0)
+            _ttsOutstanding--;
         if (_mode == Mode::PARROT) 
             _processParrotTTS_END(frame);
         else if (_mode == Mode::PROGRAM) 
@@ -842,6 +848,11 @@ void BridgeCall::setConferenceOutput(const int16_t* pcm48k, unsigned blockSize, 
         memcpy(outputPCM48, _playQueue.front().data(), BLOCK_SIZE_48K * sizeof(int16_t));
         _playQueue.pop();
     }
+
+    // A call muted for an RX timeout hears nothing from the conference (only
+    // what is played to it, ex: the timeout message)
+    if (_rxMuted)
+        mixCount = 0;
 
     // If we are in conference mode then mix in the conference output
     if ((_mode == Mode::NORMAL || _mode == Mode::LISTEN) && mixCount > 0) {
@@ -1326,6 +1337,7 @@ void BridgeCall::_requestTTS(Message::Type type, const char* arg,
     strcpyLimited(payload.req, arg, sizeof(payload.req));
     payload.preSilenceMs = preSilenceMs;
     payload.postSilenceMs = postSilenceMs;
+    _ttsOutstanding++;
     MessageWrapper req(type, 0, sizeof(payload), (const uint8_t*)&payload, 0, 0);
     req.setSource(_bridgeLineId, _bridgeCallId);
     req.setDest(_ttsLineId, Message::BROADCAST);

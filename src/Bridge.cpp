@@ -750,6 +750,7 @@ void Bridge::_publishStatus() {
             l.talker = c.getInputTalkerId();
             l.trunk = c.isTrunk();
             l.trunkChannel = c.getTrunkChannel();
+            l.timedOut = c.isRxMuted();
             s.links.push_back(l);
         }
     }
@@ -795,7 +796,8 @@ void Bridge::_runTap() {
         s.id = i;
         s.name = c._remoteNodeNumber.c_str();
         if (c.isNormal()) {
-            s.a = c._stageInSet ? c._stageIn : nullptr;
+            // (a call muted for an RX timeout isn't streamed either)
+            s.a = c._stageInSet && !c._rxMuted ? c._stageIn : nullptr;
             s.b = nullptr;
         } else {
             // Parrot (and tone/program) sessions: what the caller hears 
@@ -881,6 +883,7 @@ void Bridge::oneSecTick() {
     }
 
     _channelsOneSecTick();
+    _rxTimeoutTick();
     _linksOneSecTick();
     _trunksOneSecTick();
 }

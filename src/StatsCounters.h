@@ -75,12 +75,14 @@ public:
         // A trunk call to another hub, and the channel it carries (0: the main one)
         bool trunk = false;
         unsigned trunkChannel = 0;
+        // Muted for an RX timeout
+        bool timedOut = false;
         bool operator==(const Link& o) const { 
             return name == o.name && mode == o.mode && keyed == o.keyed && ip == o.ip &&
                 port == o.port && outbound == o.outbound && connectedAt == o.connectedAt &&
                 keyAt == o.keyAt && unkeyAt == o.unkeyAt && channel == o.channel && 
                 app == o.app && permanent == o.permanent && talker == o.talker &&
-                trunk == o.trunk && trunkChannel == o.trunkChannel; }
+                trunk == o.trunk && trunkChannel == o.trunkChannel && timedOut == o.timedOut; }
     };
 
     /**

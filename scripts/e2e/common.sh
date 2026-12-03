@@ -30,8 +30,13 @@ stop_node() {
     NODE_PID=""
     sleep 1
 }
+# A node that crashed leaves its backtrace in its log
+crash_report() {
+    grep -q "Error: signal" $LOG/node.log 2>/dev/null && { echo "---- the node crashed:"; sed -n '/Error: signal/,$p' $LOG/node.log | head -30; }
+}
 # finish: prints the result and exits
 finish() {
+    crash_report
     stop_node
     [ -n "${STUB_PID:-}" ] && kill $STUB_PID 2>/dev/null
     if [ $FAILS -eq 0 ]; then echo "suite ok"; exit 0; fi

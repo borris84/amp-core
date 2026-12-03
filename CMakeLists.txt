@@ -268,6 +268,7 @@ add_executable(bridge-test
   src/NodeLists.cpp
   src/BridgeLinks.cpp
   src/BridgeTrunks.cpp
+  src/BridgeRxTimeout.cpp
   src/LinksFile.cpp
   src/HubActions.cpp
   src/BridgeCall.cpp
@@ -461,6 +462,7 @@ add_executable(load-server-1
   src/NodeLists.cpp
   src/BridgeLinks.cpp
   src/BridgeTrunks.cpp
+  src/BridgeRxTimeout.cpp
   src/LinksFile.cpp
   src/HubActions.cpp
   src/BridgeCall.cpp
@@ -527,6 +529,7 @@ add_executable(load-client-1
   src/NodeLists.cpp
   src/BridgeLinks.cpp
   src/BridgeTrunks.cpp
+  src/BridgeRxTimeout.cpp
   src/LinksFile.cpp
   src/HubActions.cpp
   src/BridgeCall.cpp
@@ -619,6 +622,7 @@ add_executable(unit-test
   src/NodeLists.cpp
   src/BridgeLinks.cpp
   src/BridgeTrunks.cpp
+  src/BridgeRxTimeout.cpp
   src/LinksFile.cpp
   src/HubActions.cpp
   src/BridgeCall.cpp

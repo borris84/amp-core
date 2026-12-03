@@ -143,7 +143,21 @@ public:
         return _active && _lineId == other._lineId && _callId == other._callId; 
     }
 
-    bool hasInputAudio() const { return isNormal() && _stageInSet; }
+    // (a call muted for an RX timeout isn't heard)
+    bool hasInputAudio() const { return isNormal() && _stageInSet && !_rxMuted; }
+
+    // ----- RX timeout (see Bridge::setRxTimeout())
+    enum class RxTimeout { NONE, MUTED, REPEATING };
+    RxTimeout getRxTimeout() const { return _rxTimeout; }
+    bool isRxMuted() const { return _rxMuted; }
+    /** How long the far end has been transmitting (0 if it isn't). */
+    uint64_t keyedForMs(uint64_t nowMs) const { 
+        return _statsKeyed && nowMs > _statsKeyStartMs ? nowMs - _statsKeyStartMs : 0; }
+    /** Something is being said or played to this call (or is on its way). */
+    bool isPlayingMessage() const { return _ttsOutstanding > 0 || !_playQueue.empty(); }
+    /** Plays frames to this call only, after what is already playing. */
+    void playFrames(const std::vector<PCM16Frame>& frames) { 
+        for (const auto& f : frames) _playQueue.push(f); }
 
     std::string getInputTalkerId() const { return _talkerId; }
     
@@ -518,6 +532,11 @@ private:
     // and up to what time has it been counted.
     bool _statsKeyed = false;
     uint64_t _statsKeyStartMs = 0;
+    RxTimeout _rxTimeout = RxTimeout::NONE;
+    bool _rxMuted = false;
+    uint64_t _rxTimeoutMs = 0;
+    // TTS requests whose end hasn't come back yet
+    unsigned _ttsOutstanding = 0;
     uint64_t _statsAccountedMs = 0;
     void _statsEnd(StatsCounters& stats);
     void _countCommand(const std::string& command);

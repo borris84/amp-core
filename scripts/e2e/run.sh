@@ -7,7 +7,7 @@
 # container and network, so they don't get in each other's way. The longest ones
 # start first; each suite's output is printed when it ends.
 #
-# Suites: unit codecs auth app-greeting listen opus-fec stream stats control tones summary archive channels trim playback links trunks multinode lists server central  (default: all)
+# Suites: unit codecs auth app-greeting listen opus-fec stream stats control tones summary archive channels trim playback links trunks multinode lists rxtimeout server central  (default: all)
 #
 # Environment:
 #   PARROT_DIR  asl-parrot checkout    (default: two levels above amp-core's parent)
@@ -41,7 +41,7 @@ while [ $# -gt 0 ]; do
 done
 SUITES=("$@")
 if [ ${#SUITES[@]} -eq 0 ]; then
-    SUITES=(unit codecs auth app-greeting listen opus-fec stream stats control tones summary archive channels trim playback links trunks multinode lists)
+    SUITES=(unit codecs auth app-greeting listen opus-fec stream stats control tones summary archive channels trim playback links trunks multinode lists rxtimeout)
     [ -n "$SERVER_DIR" ] && SUITES+=(server)
     [ -n "$CENTRAL_DIR" ] && SUITES+=(central)
 fi
@@ -57,7 +57,7 @@ docker run --rm ${PLATFORM[@]+"${PLATFORM[@]}"} "${MOUNTS[@]}" $IMAGE bash /e2e/
 [ $BUILD_ONLY -eq 1 ] && exit 0
 
 # Longest first, so that the last one to start isn't a long one
-ORDER="summary listen tones archive codecs stats trunks central multinode lists opus-fec stream trim channels links control auth server playback app-greeting unit"
+ORDER="summary listen tones archive codecs stats trunks central multinode lists rxtimeout opus-fec stream trim channels links control auth server playback app-greeting unit"
 rank() { local i=0; for o in $ORDER; do [ "$o" = "$1" ] && { echo $i; return; }; i=$((i + 1)); done; echo 99; }
 SORTED=()
 for s in $(for s in "${SUITES[@]}"; do echo "$(rank $s) $s"; done | sort -n | awk '{print $2}'); do SORTED+=("$s"); done
