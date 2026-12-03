@@ -158,6 +158,7 @@ private:
     Station* _byCallId(unsigned callId);
     Station* _free();
     unsigned _activeCount() const;
+    bool _admits(const std::string& node, const std::string& call, std::string& why) const;
     std::string _doCommand(const std::vector<std::string>& args, bool canChange);
 
     Log& _log;

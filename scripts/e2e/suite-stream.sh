@@ -174,4 +174,30 @@ grep "Stereo positions fixed" $LOG/node.log
 wait_mounts 3 45 || fail
 capture hub 500,700,900 0.3 || fail
 $CHECK tones $LOG/hi.mp3 stereo 500,700,900 pos=1,0,-0.5 || fail
+
+echo "==== 8. Positions changed while the hub runs (a command, then the file by hand)"
+POSFILE=/tmp/e2e/stream-pos.json
+PSOCK=/tmp/e2e/stream.sock
+rm -f $POSFILE
+start_node $HUB AMP_IAX_PORT=4570 AMP_CONTROL_SOCKET=$PSOCK AMP_STREAM_POSITIONS_FILE=$POSFILE $(streams hub)
+PRX="$W/bin/amp-rx -s $PSOCK"
+$PRX "stream positions"
+$PRX "stream position 1001 100"
+$PRX "stream position 1003 -50"
+$PRX "stream position 1003 sideways" | grep -q "should be node:position" && echo "  ok   a bad position is refused" || { echo "  FAIL"; fail; }
+grep -q '"1001": 100' $POSFILE && grep -q '"1003": -50' $POSFILE && echo "  ok   saved to the file" || { echo "  FAIL"; cat $POSFILE; fail; }
+wait_mounts 3 45 || fail
+capture hub 500,700,900 0.3 || fail
+$CHECK tones $LOG/hi.mp3 stereo 500,700,900 pos=1,0,-0.5 || fail
+echo "---- the file by hand: 1001 hard left, 1003 not fixed (it takes the next free place: right)"
+echo '{"positions": {"1001": -100}}' > $POSFILE
+sleep 3
+grep -q "Stereo positions read again from $POSFILE: 1001:-100" $LOG/node.log && echo "  ok   read again" || { echo "  FAIL"; fail; }
+capture hub 500,700,900 0.3 || fail
+$CHECK tones $LOG/hi.mp3 stereo 500,700,900 pos=-1,0,1 || fail
+echo "---- after a restart the file is used (not AMP_STREAM_POSITIONS)"
+start_node $HUB AMP_IAX_PORT=4570 AMP_CONTROL_SOCKET=$PSOCK AMP_STREAM_POSITIONS_FILE=$POSFILE \
+    AMP_STREAM_POSITIONS="1001:50" $(streams hub)
+$PRX "stream positions" | grep -q "1001 -100" && grep -q "AMP_STREAM_POSITIONS isn't used" $LOG/node.log \
+    && echo "  ok   1001 is still at -100" || { echo "  FAIL"; $PRX "stream positions"; fail; }
 finish_suite

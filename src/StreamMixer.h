@@ -18,7 +18,9 @@
 
 #include <cstdint>
 #include <functional>
+#include <atomic>
 #include <map>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -85,11 +87,19 @@ public:
      * right). These nodes are always placed there. The others take the next 
      * free position in the usual order, skipping any position that a node 
      * with a fixed one is using (a node that has one of those positions when 
-     * the fixed node connects is moved to the next free one). Call before 
-     * the audio starts.
+     * the fixed node connects is moved to the next free one). Thread-safe:
+     * they can change while the audio runs (from the next 20 ms on: a node
+     * whose fixed position goes takes the next free position).
      */
-    void setPositions(const std::map<std::string, float>& positions) { _fixed = positions; }
-    const std::map<std::string, float>& getPositions() const { return _fixed; }
+    void setPositions(const std::map<std::string, float>& positions) {
+        std::lock_guard<std::mutex> g(_posMutex);
+        _pendingFixed = positions;
+        _posChanged = true;
+    }
+    std::map<std::string, float> getPositions() const {
+        std::lock_guard<std::mutex> g(_posMutex);
+        return _pendingFixed;
+    }
 
     /**
      * Parses "506310:-100,506311:100,506315:0" (percent, -100 left to 100 
@@ -121,7 +131,11 @@ private:
     BrickWallLimiter _stereoLimiter;
     // The id of the call that holds each position
     std::vector<unsigned> _slotOwner;
+    // (the audio's own copy, and what other threads give it)
     std::map<std::string, float> _fixed;
+    mutable std::mutex _posMutex;
+    std::map<std::string, float> _pendingFixed;
+    std::atomic<bool> _posChanged { false };
     float _minGain = 1.0f;
 };
 

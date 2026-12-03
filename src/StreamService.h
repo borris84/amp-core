@@ -17,7 +17,9 @@
 #pragma once
 
 #include <functional>
+#include <map>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -100,10 +102,35 @@ public:
 
     void stop();
 
+    /**
+     * Where the fixed stereo positions are kept (JSON: {"positions": {"506310":
+     * -100, ...}}, in percent). If the file is there when the streams start,
+     * it is used instead of AMP_STREAM_POSITIONS; the commands save to it, and a
+     * file changed by hand is read again (reloadPositionsIfChanged()).
+     */
+    void setPositionsFile(const std::string& path) { _posFile = path; }
+    /** Call now and then (ex: every 2 s). Thread-safe. */
+    void reloadPositionsIfChanged();
+    /**
+     * "stream positions", "stream position <node> <-100..100>|off". Thread-safe.
+     * @param args The words after "stream".
+     */
+    std::string positionsCommand(const std::vector<std::string>& args, bool canChange);
+
+    /** "506310:-100,..." for a status line, and for tests. */
+    static std::string formatPositions(const std::map<std::string, float>& positions);
+
 private:
+
+    bool _loadPositions(std::string& err);
+    bool _savePositions(const std::map<std::string, float>& positions, std::string& err);
+    static std::string _stamp(const std::string& path);
 
     Log& _log;
     StreamMixer _mixer;
+    std::mutex _posMutex;
+    std::string _posFile;
+    std::string _posStamp;
     std::vector<std::unique_ptr<Mp3Stream>> _streams;
 };
 

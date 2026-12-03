@@ -101,6 +101,12 @@ grep -q "lN0HUB-L||pw/BUSY3.40(..:..)/Test hub \[3/3\]/" /tmp/e2e/el-dir.log \
 at 21.5
 $RX "echolink status" | grep -q K2BBB && { echo "  FAIL K2BBB still there"; fail; } || echo "  ok   K2BBB is gone after its goodbye"
 grep -q "K2BBB (3222222) disconnected: it said goodbye" $LOG/node.log && echo "  ok   (logged)" || { echo "  FAIL"; fail; }
+echo "==== A connected station put on EchoLink's denylist (by call sign) is dropped"
+$RX "database put denylist/1999 K1AAA enough" > /dev/null
+sleep 1.5
+$RX "echolink status" | grep -q K1AAA && { echo "  FAIL still there"; fail; } || echo "  ok   K1AAA is gone"
+grep -q "K1AAA (3111111) disconnected: the lists don't let it in any more: on the denylist" $LOG/node.log \
+    && awk '$0 ~ /BYE/ && $1 > 21' $LOG/k1.log | grep -q BYE && echo "  ok   it was told goodbye" || { echo "  FAIL"; fail; }
 wait $CP
 sleep 3
 

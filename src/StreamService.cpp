@@ -21,6 +21,14 @@
 
 #include "StreamService.h"
 
+#include <sys/stat.h>
+#include <cmath>
+#include <cstdio>
+#include <fstream>
+#include <sstream>
+
+#include <nlohmann/json.hpp>
+
 using namespace std;
 
 namespace kc1fsz {
@@ -43,9 +51,23 @@ unsigned StreamService::configureFromEnv(const string& defaultName, const Getenv
     auto configs = parseConfig(env, defaultName, errors);
     for (const auto& e : errors)
         _log.error("%s", e.c_str());
-    // Fixed stereo positions for some nodes (ex: the spokes of a core hub)
+    // Fixed stereo positions for some nodes (ex: the spokes of a core hub): the file
+    // if it is there, otherwise AMP_STREAM_POSITIONS
     const char* positions = env("AMP_STREAM_POSITIONS");
-    if (positions && positions[0]) {
+    string ferr;
+    std::ifstream probe(_posFile);
+    if (!_posFile.empty() && probe.good()) {
+        probe.close();
+        lock_guard<mutex> g(_posMutex);
+        if (_loadPositions(ferr)) {
+            _log.info("Stereo positions fixed for %u node(s), from %s",
+                (unsigned)_mixer.getPositions().size(), _posFile.c_str());
+            if (positions && positions[0])
+                _log.info("(AMP_STREAM_POSITIONS isn't used: %s is there)", _posFile.c_str());
+        } else
+            _log.error("Stereo positions not read: %s", ferr.c_str());
+    }
+    else if (positions && positions[0]) {
         vector<string> perr;
         auto pos = StreamMixer::parsePositions(positions, perr);
         for (const auto& e : perr)
@@ -89,5 +111,131 @@ void StreamService::stop() {
         s->stop();
 }
 
+
+// ----- Fixed stereo positions, changed while running --------------------------------
+
+string StreamService::formatPositions(const map<string, float>& positions) {
+    string o;
+    for (const auto& p : positions) {
+        char b[48];
+        snprintf(b, sizeof(b), "%s:%d", p.first.c_str(), (int)lrintf(p.second * 100.0f));
+        o += (o.empty() ? "" : ",") + string(b);
+    }
+    return o;
+}
+
+string StreamService::_stamp(const string& path) {
+    struct stat st;
+    if (stat(path.c_str(), &st) != 0)
+        return "";
+    return to_string((long long)st.st_mtime) + "/" + to_string((long long)st.st_size);
+}
+
+// (with _posMutex held)
+bool StreamService::_loadPositions(string& err) {
+    std::ifstream f(_posFile);
+    if (!f.is_open()) {
+        err = "can't read " + _posFile;
+        return false;
+    }
+    nlohmann::json j;
+    try {
+        j = nlohmann::json::parse(f);
+    } catch (const std::exception& ex) {
+        err = _posFile + " isn't valid: " + ex.what();
+        return false;
+    }
+    map<string, float> pos;
+    if (j.contains("positions") && j["positions"].is_object())
+        for (auto it = j["positions"].begin(); it != j["positions"].end(); ++it) {
+            if (!it.value().is_number() || it.value().get<double>() < -100 || it.value().get<double>() > 100) {
+                err = _posFile + ": " + it.key() + " should be from -100 (left) to 100 (right)";
+                return false;
+            }
+            pos[it.key()] = (float)(it.value().get<double>() / 100.0);
+        }
+    _mixer.setPositions(pos);
+    _posStamp = _stamp(_posFile);
+    return true;
+}
+
+// (with _posMutex held)
+bool StreamService::_savePositions(const map<string, float>& positions, string& err) {
+    if (_posFile.empty()) {
+        err = "no file for the positions";
+        return false;
+    }
+    nlohmann::json j;
+    j["positions"] = nlohmann::json::object();
+    for (const auto& p : positions)
+        j["positions"][p.first] = (int)lrintf(p.second * 100.0f);
+    const string tmp = _posFile + ".tmp";
+    {
+        std::ofstream f(tmp);
+        f << j.dump(2) << "\n";
+        if (!f.good()) {
+            err = "can't write " + tmp;
+            return false;
+        }
+    }
+    if (rename(tmp.c_str(), _posFile.c_str()) != 0) {
+        err = "can't replace " + _posFile;
+        return false;
+    }
+    _posStamp = _stamp(_posFile);
+    return true;
+}
+
+void StreamService::reloadPositionsIfChanged() {
+    lock_guard<mutex> g(_posMutex);
+    if (_posFile.empty())
+        return;
+    const string st = _stamp(_posFile);
+    if (st.empty() || st == _posStamp)
+        return;
+    string err;
+    if (_loadPositions(err))
+        _log.info("Stereo positions read again from %s: %s", _posFile.c_str(),
+            formatPositions(_mixer.getPositions()).c_str());
+    else {
+        // (not again until it changes)
+        _posStamp = st;
+        _log.error("Stereo positions not changed: %s", err.c_str());
+    }
+}
+
+string StreamService::positionsCommand(const vector<string>& a, bool canChange) {
+    lock_guard<mutex> g(_posMutex);
+    map<string, float> pos = _mixer.getPositions();
+    if (a.empty() || a[0] == "positions") {
+        if (pos.empty())
+            return "No fixed stereo positions (the others take the next free one)\n";
+        string o = "Fixed stereo positions (-100 left, 100 right):\n";
+        for (const auto& p : pos)
+            o += "  " + p.first + " " + to_string((int)lrintf(p.second * 100.0f)) + "\n";
+        return o;
+    }
+    if (a[0] != "position" || a.size() != 3)
+        return "stream positions | stream position <node> <-100..100> | stream position <node> off\n";
+    if (!canChange)
+        return "The stereo positions can't be changed from here\n";
+    const string& node = a[1];
+    if (a[2] == "off") {
+        if (!pos.erase(node))
+            return node + " has no fixed position\n";
+    } else {
+        vector<string> errs;
+        auto one = StreamMixer::parsePositions(node + ":" + a[2], errs);
+        if (!errs.empty() || one.empty())
+            return errs.empty() ? "Bad position\n" : errs[0] + "\n";
+        pos[node] = one.begin()->second;
+    }
+    _mixer.setPositions(pos);
+    string err;
+    const bool saved = _savePositions(pos, err);
+    _log.info("Stereo positions: %s", formatPositions(pos).c_str());
+    return string(a[2] == "off" ? node + " takes the next free position now" :
+        node + " is at " + a[2] + " now") + (saved ? "" : " (not saved: " + err + ")") + "\n";
+}
     }
 }

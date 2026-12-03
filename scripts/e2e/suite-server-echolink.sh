@@ -64,7 +64,7 @@ T0=$(date +%s.%N)
 at() { local d=$(echo "$1 - ($(date +%s.%N) - $T0)" | bc); [ "${d:0:1}" != "-" ] && sleep $d; }
 export TONES=500,700,1000
 $ST 127.0.0.2 127.0.0.1 K1AAA 15 500 "0.5:connect,3:talk=on,6:talk=off" > $LOG/k1.log 2>&1 &
-$ST 127.0.0.3 127.0.0.1 K2BBB 15 700 "0.5:connect" > $LOG/k2.log 2>&1 &
+$ST 127.0.0.3 127.0.0.1 K2BBB 22 700 "0.5:connect" > $LOG/k2.log 2>&1 &
 $ST 127.0.0.4 127.0.0.1 K3CCC 5 900 "0.5:connect" > $LOG/k3.log 2>&1 &
 
 at 2.5
@@ -74,7 +74,13 @@ grep -q "^3111111 K1AAA" $LOG/out.log && grep -q "^3222222 K2BBB" $LOG/out.log \
 grep -q BYE $LOG/k3.log && grep -q "K3CCC (3333333) refused: on the denylist" $LOG/node.log \
     && echo "  ok   K3CCC refused (the denylist)" || { echo "  FAIL"; fail; }
 wait $CP
-sleep 3
+echo "==== A connected station put on EchoLink's denylist is dropped"
+$RX "database put denylist/1999 K2BBB enough" > /dev/null
+sleep 1.5
+$RX "echolink status" | grep -q K2BBB && { echo "  FAIL still there"; fail; } || echo "  ok   K2BBB is gone"
+grep -q "K2BBB (3222222) disconnected: the lists don't let it in any more: on the denylist" $LOG/node.log \
+    && grep -q BYE $LOG/k2.log && echo "  ok   and was told goodbye" || { echo "  FAIL"; fail; }
+sleep 1
 
 python3 - $LOG/iax.log $LOG/k1.log $LOG/k2.log <<'PY' || fail
 import sys

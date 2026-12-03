@@ -72,6 +72,27 @@ grep -q "allowlist (1): 1002" $LOG/out.log && echo "  ok   read again" || { echo
 nodes 4
 [ "$UP" = "1002 " ] && echo "  ok   now 1002 is let in, 1001 isn't" || { echo "  FAIL up: $UP"; fail; }
 
+echo "==== A connected node is dropped when the lists stop letting it in"
+$RX "database put allowlist/999999 1001 t" > /dev/null
+PB=$((PB + 20))
+STREAM_CALLERS_PORT_BASE=$PB STREAM_CALLERS_SILENT=1 STREAM_CALLERS_ALLOW_END=1 \
+    $CALLERS 127.0.0.1:4569/999999 12 500,700 0.2 > $LOG/callers.log 2>&1 &
+CP=$!
+for i in $(seq 1 60); do grep -q "All calls up" $LOG/callers.log && break; sleep 0.2; done
+up() { $RX calls | grep -qE "^$1 "; }
+up 1001 && up 1002 && echo "  ok   1001 and 1002 are connected" || { echo "  FAIL"; $RX calls; fail; }
+BEFORE=$(wc -l < $LOG/node.log)
+$RX "database put denylist/999999 1001 enough" > /dev/null
+sleep 2.5
+! up 1001 && up 1002 && echo "  ok   1001 put on the denylist: dropped (1002 stays)" || { echo "  FAIL"; $RX calls; fail; }
+grep -o "Lists: 1001 dropped: node 1001 is on the denylist" $LOG/node.log | head -1 | sed 's/^/  log: /'
+$RX "database del allowlist/999999 1002" > /dev/null
+sleep 2.5
+! up 1002 && echo "  ok   1002 taken off the allowlist (the policy is allowlist): dropped" || { echo "  FAIL"; $RX calls; fail; }
+grep -o "Lists: 1002 dropped: node 1002 isn't on the allowlist" $LOG/node.log | head -1 | sed 's/^/  log: /'
+[ $(tail -n +$((BEFORE + 1)) $LOG/node.log | grep -c "Lists: 1001 dropped") = 1 ] && echo "  ok   dropped once" || { echo "  FAIL"; tail -n +$((BEFORE + 1)) $LOG/node.log | grep "Lists:"; fail; }
+wait $CP
+
 echo "==== Not changed through a socket that anyone can write to"
 stop_node
 rm -f $SOCK

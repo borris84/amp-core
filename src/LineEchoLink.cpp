@@ -376,15 +376,10 @@ void LineEchoLink::_onSdes(const uint8_t* buf, unsigned len, const sockaddr_in& 
         return;
     }
     const string node = nodeNumber(d.id);
-    if (_lists) {
+    {
         string why;
-        // Either its node number or its call sign may be on the lists
-        const bool denied = _lists->has("denylist", node) || _lists->has("denylist", call);
-        const bool allowed = _lists->getNodePolicy() == NodeLists::Policy::OPEN ||
-            _lists->has("allowlist", node) || _lists->has("allowlist", call);
-        if (denied || !allowed) {
-            _log.info("EchoLink: %s (%s) refused: %s", call.c_str(), node.c_str(),
-                denied ? "on the denylist" : "not on the allowlist");
+        if (!_admits(node, call, why)) {
+            _log.info("EchoLink: %s (%s) refused: %s", call.c_str(), node.c_str(), why.c_str());
             _sendBye(from.sin_addr);
             return;
         }
@@ -572,11 +567,35 @@ void LineEchoLink::audioRateTick(uint32_t) {
     }
 }
 
+// Either its node number or its call sign may be on the lists
+bool LineEchoLink::_admits(const string& node, const string& call, string& why) const {
+    if (!_lists)
+        return true;
+    if (_lists->has("denylist", node) || _lists->has("denylist", call)) {
+        why = "on the denylist";
+        return false;
+    }
+    if (_lists->getNodePolicy() == NodeLists::Policy::ALLOWLIST &&
+        !_lists->has("allowlist", node) && !_lists->has("allowlist", call)) {
+        why = "not on the allowlist";
+        return false;
+    }
+    return true;
+}
+
 void LineEchoLink::oneSecTick() {
     const uint64_t now = _clock.timeMs();
     for (auto& s : _stations) {
         if (!s.active)
             continue;
+        // A station that the lists don't let in any more goes (not one we called)
+        if (s.connected && !s.outbound) {
+            string why;
+            if (!_admits(s.node, s.call, why)) {
+                _end(s, ("the lists don't let it in any more: " + why).c_str(), true);
+                continue;
+            }
+        }
         if (!s.connected) {
             if (now - s.startMs > _config.connectTimeoutSec * 1000ull) {
                 const string node = s.node;

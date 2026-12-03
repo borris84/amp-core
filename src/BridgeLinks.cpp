@@ -128,6 +128,43 @@ void Bridge::_linkCallFailed(const string& target) {
         }), _pending.end());
 }
 
+/**
+ * A caller that the lists don't let in any more (put on the denylist, or taken off
+ * the allowlist with the allowlist policy) is dropped, as it would be refused if it
+ * called now. Only calls that came in over the network: not ones we made (links,
+ * which the links file decides), not trunks, not links between this program's own
+ * nodes, not the radio, not EchoLink's (its line checks its own lists).
+ */
+void Bridge::_listsCheck() {
+    // (a dropped call is active until its line says it has ended: once is enough)
+    _listsDropped.erase(std::remove_if(_listsDropped.begin(), _listsDropped.end(),
+        [this](const pair<unsigned, unsigned>& d) {
+            for (unsigned i = 0; i < _calls.size(); i++)
+                if (_calls[i].isActive() && _calls[i]._lineId == d.first && _calls[i]._callId == d.second)
+                    return false;
+            return true;
+        }), _listsDropped.end());
+    for (unsigned i = 0; i < _calls.size(); i++) {
+        BridgeCall& c = _calls[i];
+        if (std::find(_listsDropped.begin(), _listsDropped.end(),
+            make_pair(c._lineId, c._callId)) != _listsDropped.end())
+            continue;
+        if (!c.isActive() || c._lineId != _networkDestLineId || c.isOriginated() ||
+            c.isTrunk() || c.isPermanent())
+            continue;
+        const string who = c.getRemoteNodeNumber();
+        if (who.empty() || std::find(_ownNodes.begin(), _ownNodes.end(), who) != _ownNodes.end() ||
+            _isPermanentLink(who))
+            continue;
+        string why;
+        if (!_lists->admits(c.isAppClient(), who, why)) {
+            _log.info("Lists: %s dropped: %s", who.c_str(), why.c_str());
+            _dropCallOf(c);
+            _listsDropped.push_back(make_pair(c._lineId, c._callId));
+        }
+    }
+}
+
 void Bridge::_linksOneSecTick() {
     const time_t now = time(nullptr);
 
@@ -137,6 +174,7 @@ void Bridge::_linksOneSecTick() {
             _log.info("Lists read again from %s", _lists->getPath().c_str());
         else if (!err.empty())
             _log.error("Lists file not used, the lists stay as they were: %s", err.c_str());
+        _listsCheck();
     }
 
     if (_links) {

@@ -119,6 +119,12 @@ void StreamMixer::tapAudio(const BridgeTapSource* sources, unsigned count) {
     if (_monoSinks.empty() && _stereoSinks.empty())
         return;
 
+    // New fixed positions (from another thread)
+    if (_posChanged.exchange(false)) {
+        std::lock_guard<std::mutex> g(_posMutex);
+        _fixed = _pendingFixed;
+    }
+
     const unsigned n = std::min(count, 64u);
 
     // Nodes with a fixed position, and the positions they are using now

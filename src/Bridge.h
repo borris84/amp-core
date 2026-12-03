@@ -448,6 +448,8 @@ private:
     void _linkCallFailed(const std::string& target);
     void _refreshPermanent();
     bool _isPermanentLink(const std::string& node) const;
+    void _listsCheck();
+    std::vector<std::pair<unsigned, unsigned>> _listsDropped;
     bool _dtmfLinkAllowed(const BridgeCall& call) const;
     // ----- Bridging check (BridgeBridging.cpp)
     void _bridgeCheckTick();
