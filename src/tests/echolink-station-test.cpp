@@ -29,8 +29,9 @@
  * Prints what happens: CONNECTED, BYE, INFO <text>, CHAT <from> <text>, and
  * every 500 ms "RX <ms> <dB at the tone of each station in TONES> <dB of all>"
  * (TONES: comma-separated Hz, from the environment; default the own tone).
- * The version bits are 3 (EchoLink), or VERSION=2 (thebridge's RTP port), and
- * PHONE is "08:30" unless PHONE is set (thebridge: the password).
+ * RAW=<prefix> keeps the GSM frames received and sent in
+ * <prefix>.rx and <prefix>.tx; "--decode <file>" prints the level of such a
+ * file, per 500 ms.
  */
 #include <arpa/inet.h>
 #include <fcntl.h>
@@ -78,7 +79,30 @@ static double nowSec() {
 
 struct Action { double t; string what; };
 
+// --decode <file>: the level of the 1 kHz / 500 Hz tones in a file of GSM frames, per 500 ms
+static int decodeFile(const char* path) {
+    FILE* f = fopen(path, "rb");
+    if (!f) return 1;
+    Transcoder_GSM dec;
+    uint8_t fr[33];
+    vector<int16_t> all;
+    while (fread(fr, 1, 33, f) == 33) {
+        int16_t pcm[160];
+        dec.decode(fr, 33, pcm, 160);
+        all.insert(all.end(), pcm, pcm + 160);
+    }
+    fclose(f);
+    for (size_t b = 0; b + 4000 <= all.size(); b += 4000) {
+        double e = 0;
+        for (size_t i = 0; i < 4000; i++) e += (double)all[b + i] * all[b + i];
+        printf("%zu ms: %.1f dBFS\n", b / 8, 10 * log10(e / 4000 / (32768.0 * 32768.0) * 2 + 1e-12));
+    }
+    return 0;
+}
+
 int main(int argc, const char** argv) {
+    if (argc == 3 && string(argv[1]) == "--decode")
+        return decodeFile(argv[2]);
     if (argc < 6) {
         fprintf(stderr, "usage: %s <our ip> <hub ip> <call> <seconds> <tone Hz> [script]\n", argv[0]);
         return 2;
@@ -98,8 +122,8 @@ int main(int argc, const char** argv) {
                 script.push_back({ atof(item.substr(0, c).c_str()), item.substr(c + 1) });
         }
     }
-    const unsigned version = getenv("VERSION") ? atoi(getenv("VERSION")) : 3;
-    const string phone = getenv("PHONE") ? getenv("PHONE") : "08:30";
+    const unsigned version = 3;
+    const string phone = "08:30";
     const int hubPort = getenv("HUB_PORT") ? atoi(getenv("HUB_PORT")) : 5198;
     const int ourPort = getenv("OUR_PORT") ? atoi(getenv("OUR_PORT")) : 5198;
     vector<double> tones;
@@ -111,6 +135,9 @@ int main(int argc, const char** argv) {
     }
 
     const int audioFd = udp(ourIp, ourPort), ctrlFd = udp(ourIp, ourPort + 1);
+    // RAW=<prefix>: the GSM frames received and sent go to <prefix>.rx and <prefix>.tx
+    FILE* rawRx = getenv("RAW") ? fopen((string(getenv("RAW")) + ".rx").c_str(), "wb") : nullptr;
+    FILE* rawTx = getenv("RAW") ? fopen((string(getenv("RAW")) + ".tx").c_str(), "wb") : nullptr;
     sockaddr_in hubA {}, hubC {};
     hubA.sin_family = hubC.sin_family = AF_INET;
     inet_pton(AF_INET, hubIp, &hubA.sin_addr);
@@ -193,6 +220,7 @@ int main(int argc, const char** argv) {
             }
             uint8_t pkt[256];
             const unsigned n = rtcp::makeAudio(pkt, sizeof(pkt), version, seq++, gsm);
+            if (rawTx) fwrite(gsm, 1, sizeof(gsm), rawTx);
             sendto(audioFd, pkt, n, 0, (sockaddr*)&hubA, sizeof(hubA));
             nextPacket += 0.08;
         }
@@ -239,6 +267,7 @@ int main(int argc, const char** argv) {
                 fflush(stdout);
             } else if (n == (ssize_t)(rtcp::AUDIO_HEADER + rtcp::AUDIO_PAYLOAD)) {
                 packets++;
+                if (rawRx) fwrite(b + rtcp::AUDIO_HEADER, 1, rtcp::AUDIO_PAYLOAD, rawRx);
                 for (unsigned f = 0; f < 4; f++) {
                     int16_t pcm[160];
                     if (dec.decode(b + rtcp::AUDIO_HEADER + f * 33, 33, pcm, 160))
@@ -250,5 +279,7 @@ int main(int argc, const char** argv) {
     if (connected)
         sendBye();
     flushBucket(bucketNo);
+    if (rawRx) fclose(rawRx);
+    if (rawTx) fclose(rawTx);
     return 0;
 }

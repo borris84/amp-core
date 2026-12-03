@@ -426,6 +426,8 @@ private:
     // Used to identify the trailing edge of output generation so that we 
     // can make an UNKEY at the right time.
     bool _lastCycleGeneratedOutput = false;
+    // Frames sent in the current transmission (GSM calls send whole packets of 4)
+    unsigned _outFramesInSpurt = 0;
 
     // ----- Parrot Listen Channel Related -------------------------------------
 

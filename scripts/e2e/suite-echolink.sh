@@ -7,7 +7,9 @@
 #   K3CCC is on node 1999's denylist (3333333); K5BAD isn't in the directory: refused
 #   K9OUT waits: the hub connects to it at 16 s (ilink 3 3444444)
 #   K6FUL connects at 17 s, when 3 are connected: refused, it is told why
-#   IAX callers on 999999: the first (1000 Hz) talks 9-12 s, the others listen
+#   IAX callers on 999999: the first (1000 Hz) talks 7.0-7.33 s (a transmission that ends
+#   part way into a GSM packet), then 9-12 s (a steady tone, heard at full level only if
+#   the first ended on a whole packet from the call's own encoder); the others listen
 . /e2e/common.sh
 export AMP_HTTP_PORT=0 AMP_NET_TEST_BIND_ADDR4=0.0.0.0
 SOCK=/tmp/e2e/el.sock
@@ -46,7 +48,7 @@ $RX "rpt cmd 999999 ilink 13 1999" > /dev/null
 wait_up() { for i in $(seq 1 50); do $RX "node 999999 calls" | grep -q "^1999 " && return 0; sleep 0.2; done; return 1; }
 wait_up && echo "  ok   999999 - 1999" || { echo "  FAIL not linked"; $RX calls; fail; }
 
-STREAM_CALLERS_RX_BUCKET_MS=500 STREAM_CALLERS_ALLOW_END=1 STREAM_CALLERS_SCRIPT="0:1:talk=off,0:2:talk=off,0:3:talk=off,9:1:talk=on,12:1:talk=off" \
+STREAM_CALLERS_RX_BUCKET_MS=500 STREAM_CALLERS_ALLOW_END=1 STREAM_CALLERS_SCRIPT="0:1:talk=off,0:2:talk=off,0:3:talk=off,7:1:talk=on,7.33:1:talk=off,9:1:talk=on,12:1:talk=off" \
     $CALLERS 127.0.0.1:4570/999999 26 1000,500,700 0.2 > $LOG/iax.log 2>&1 &
 CP=$!
 for i in $(seq 1 60); do grep -q "All calls up" $LOG/iax.log && break; sleep 0.2; done
@@ -125,8 +127,9 @@ def check(ok, msg):
 l = level(k2, 500, 3.5, 6);   check(l > -30, "K2BBB hears K1AAA (%.0f dB)" % l)
 l = level(iax, 500, 3.5, 6);  check(l > -30, "the IAX caller on the conference hears K1AAA (%.0f dB)" % l)
 l = level(k1, 500, 3.5, 6);   check(l < -50, "K1AAA doesn't hear itself (%.0f dB)" % l)
-l = level(k1, 1000, 9.5, 12); check(l > -30, "K1AAA hears the IAX caller (%.0f dB)" % l)
-l = level(k2, 1000, 9.5, 12); check(l > -30, "and so does K2BBB (%.0f dB)" % l)
+# (after a short transmission: a GSM decoder out of step hears a steady tone 25 dB down)
+l = level(k1, 1000, 9.5, 12); check(l > -20, "K1AAA hears the IAX caller, at full level (%.0f dB)" % l)
+l = level(k2, 1000, 9.5, 12); check(l > -20, "and so does K2BBB (%.0f dB)" % l)
 l = level(k1, "all", 0, 3);   check(l < -60, "nothing is sent while nobody talks (%.0f dB)" % l)
 sys.exit(1 if failed else 0)
 PY

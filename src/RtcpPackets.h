@@ -23,10 +23,10 @@ namespace kc1fsz {
     namespace amp {
 
 /**
- * The RTP/RTCP packets EchoLink and thebridge/thelinkbox use (after Speak
- * Freely): RTCP with an empty receiver report first, then an SDES or a BYE,
- * and audio as 4 GSM frames (80 ms) after a 12-byte RTP header. EchoLink
- * puts 3 in the version bits; thebridge's RTP port takes the standard 2.
+ * The RTP/RTCP packets EchoLink uses (after Speak Freely): RTCP with an
+ * empty receiver report first, then an SDES or a BYE, and audio as 4 GSM
+ * frames (80 ms) after a 12-byte RTP header. EchoLink puts 3 in the version
+ * bits.
  */
 namespace rtcp {
 
@@ -49,8 +49,8 @@ const uint8_t PT_GSM = 3;
 
 /**
  * An SDES: CNAME "CALLSIGN", NAME is the call sign padded to 15 then the
- * name, EMAIL "CALLSIGN", PHONE (EchoLink: "08:30"; thebridge's RTP port:
- * the password), and PRIV if it isn't empty.
+ * name, EMAIL "CALLSIGN", PHONE (EchoLink: "08:30"), and PRIV if it isn't
+ * empty.
  * @returns The size, or 0 if it doesn't fit.
  */
 unsigned makeSdes(uint8_t* buf, unsigned cap, unsigned version, const std::string& call,

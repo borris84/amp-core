@@ -25,7 +25,7 @@ struct gsm_state;
 namespace kc1fsz {
 
 /**
- * GSM 06.10 full rate (what EchoLink and thebridge use): 160 samples at
+ * GSM 06.10 full rate (what EchoLink uses): 160 samples at
  * 8 kHz (20 ms) <-> 33 bytes. Uses libgsm. Keeps state, so one per stream.
  */
 class Transcoder_GSM : public Transcoder {

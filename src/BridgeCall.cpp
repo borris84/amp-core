@@ -314,6 +314,7 @@ void BridgeCall::reset() {
     _lastOutputSet = false;
     _parrotLiveInSet = false;
     _lastCycleGeneratedOutput = false;
+    _outFramesInSpurt = 0;
 
     _dtmfAccumulator.clear();
     _lastDtmfRxMs = 0;
@@ -869,6 +870,14 @@ void BridgeCall::setConferenceOutput(const int16_t* pcm48k, unsigned blockSize, 
         }
     }
 
+    // GSM goes 4 frames (80 ms) to a packet (EchoLink): a transmission
+    // goes on with silence to the end of its last packet, from this call's own
+    // encoder. (Silence from anywhere else would leave the far end's decoder out
+    // of step with the encoder, and a steady tone after that comes out quiet.)
+    if (sources == 0 && _lastCycleGeneratedOutput && (_outFramesInSpurt % 4) != 0 &&
+        _bridgeIn.getCodec() == CODECType::IAX2_CODEC_GSM_FULL)
+        sources = 1;
+
     // If there was any audio contributed then make a message and send it
     if (sources > 0) {
         // #### TODO: DO TIMES MATTER HERE?
@@ -883,6 +892,7 @@ void BridgeCall::setConferenceOutput(const int16_t* pcm48k, unsigned blockSize, 
         _lastOutputSet = true;
 
         _lastCycleGeneratedOutput = true;
+        _outFramesInSpurt++;
     }
     // If there was no audio contributed then consider a UNKEY event on the
     // trailing edge.
@@ -894,6 +904,7 @@ void BridgeCall::setConferenceOutput(const int16_t* pcm48k, unsigned blockSize, 
             _bridgeOut.consume(msg);
         }
         _lastCycleGeneratedOutput = false;
+        _outFramesInSpurt = 0;
     }
 }
 

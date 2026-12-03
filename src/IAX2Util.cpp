@@ -166,7 +166,7 @@ bool isCodecSupported(CODECType type) {
 
 unsigned maxVoiceFrameSize(CODECType type) {
     if (type == CODECType::IAX2_CODEC_GSM_FULL)
-        // (not offered on IAX2: used by EchoLink and thebridge)
+        // (not offered on IAX2: used by EchoLink)
         return 33;
     else if (type == CODECType::IAX2_CODEC_G726_AAL2)
         return 80;
