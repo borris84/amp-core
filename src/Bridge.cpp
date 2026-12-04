@@ -15,6 +15,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 #include <algorithm>
+#include <filesystem>
+#include <fstream>
+#include <random>
 #include <iostream>
 #include <cstring> 
 #include <thread>
@@ -127,6 +130,66 @@ void Bridge::setParrotSummaryFile(const char* fileName) {
         _log.info("Parrot summary loaded from %s", fileName);
     else
         _log.error("Parrot summary %s: %s", fileName, err.c_str());
+}
+
+void Bridge::setParrotLevelAudioDir(const char* dir) {
+    _parrotLevelAudioDir = dir ? dir : "";
+    if (_parrotLevelAudioDir.empty()) {
+        _parrotSummary.setLevelAudio(nullptr);
+        return;
+    }
+    _parrotSummary.setLevelAudio([this](int level) { 
+        return !_parrotLevelAudioFiles(level).empty(); });
+    for (int n = 0; n <= 6; n++)
+        _log.info("Level %d sounds: %u file(s) in %s/%d", n, 
+            (unsigned)_parrotLevelAudioFiles(n).size(), _parrotLevelAudioDir.c_str(), n);
+}
+
+std::vector<std::string> Bridge::_parrotLevelAudioFiles(int level) const {
+    std::vector<std::string> r;
+    if (_parrotLevelAudioDir.empty() || level < 0 || level > 6)
+        return r;
+    std::error_code ec;
+    const std::filesystem::path d = std::filesystem::path(_parrotLevelAudioDir) / std::to_string(level);
+    for (const auto& e : std::filesystem::directory_iterator(d, ec)) {
+        if (e.is_regular_file(ec) && e.path().extension() == ".s48" && e.file_size(ec) >= 2)
+            r.push_back(e.path().string());
+    }
+    std::sort(r.begin(), r.end());
+    return r;
+}
+
+bool Bridge::loadParrotLevelAudio(int level, std::vector<PCM16Frame>& out) {
+    out.clear();
+    const std::vector<std::string> files = _parrotLevelAudioFiles(level);
+    if (files.empty())
+        return false;
+    static std::mt19937 rng(std::random_device{}());
+    size_t ix = rng() % files.size();
+    // Not the same one twice in a row, if there are others
+    if (files.size() > 1 && files[ix] == _parrotLevelAudioLast[level])
+        ix = (ix + 1 + rng() % (files.size() - 1)) % files.size();
+    _parrotLevelAudioLast[level] = files[ix];
+    std::ifstream f(files[ix], std::ios::binary);
+    if (!f.is_open()) {
+        _log.error("Can't read %s", files[ix].c_str());
+        return false;
+    }
+    // 48 kHz 16-bit little-endian, at most 60 seconds
+    const size_t maxSamples = 48000 * 60;
+    std::vector<int16_t> pcm;
+    uint8_t b[2];
+    while (pcm.size() < maxSamples && f.read((char*)b, 2))
+        pcm.push_back((int16_t)(b[0] | (b[1] << 8)));
+    for (size_t i = 0; i < pcm.size(); i += BLOCK_SIZE_48K) {
+        int16_t frame[BLOCK_SIZE_48K] = { 0 };
+        const size_t n = std::min((size_t)BLOCK_SIZE_48K, pcm.size() - i);
+        std::copy(pcm.begin() + i, pcm.begin() + i + n, frame);
+        out.push_back(PCM16Frame(frame, BLOCK_SIZE_48K));
+    }
+    _log.info("Level %d sound: %s (%u ms)", level, files[ix].c_str(), 
+        (unsigned)(pcm.size() / 48));
+    return !out.empty();
 }
 
 void Bridge::_reloadParrotSummary() {

@@ -19,6 +19,7 @@
 #include <ctime>
 #include <map>
 #include <random>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -50,6 +51,7 @@ namespace kc1fsz {
  *   {audio}            The caller's recording is played here. (If the template doesn't
  *                      have it, it is played at the end.)
  *   {pause} {pause:ms} A pause (gapMs, or the given time).
+ *   {level_audio}      A sound file for the level (setLevelAudio), else {level}.
  *   {level}            One of the phrases for how loud it was: the blocks level.veryHigh,
  *                      level.high, level.good, level.low, level.veryLow.
  *   {any block name}   That block (the built-in ones are summary, measurements, 
@@ -91,10 +93,12 @@ public:
     };
 
     struct Piece {
-        enum Kind { TEXT, AUDIO, PAUSE };
+        // LEVEL_AUDIO: a sound file for the level (level is its number, 0-6)
+        enum Kind { TEXT, AUDIO, PAUSE, LEVEL_AUDIO };
         Kind kind = TEXT;
         std::string text;
         unsigned ms = 0;
+        int level = -1;
     };
 
     static constexpr int LEVEL_WAY_TOO_HIGH = 5;
@@ -127,6 +131,18 @@ public:
 
     void setSeed(unsigned seed) { _rng.seed(seed); }
 
+    /**
+     * Sound files for the levels: {level_audio} (and the "nothing heard" case)
+     * becomes a LEVEL_AUDIO piece when this says there is a file for the level
+     * number (see levelNumber); otherwise {level_audio} is the spoken {level}.
+     */
+    void setLevelAudio(std::function<bool(int)> haveFile) { _haveLevelAudio = haveFile; }
+
+    /** The level number (0 nothing, 1 very low, 2 low, 3 good, 4 high, 5 
+        critically high (and very high on the five-level scale), 6 way, way too
+        high) of a category, or -1. */
+    static int levelNumber(int category);
+
     /** The pieces to play for a recording. */
     std::vector<Piece> build(const Values& values);
 
@@ -143,7 +159,7 @@ public:
 private:
 
     using Blocks = std::map<std::string, std::vector<std::string>>;
-    struct Item { Piece::Kind kind; std::string text; unsigned ms; };
+    struct Item { Piece::Kind kind; std::string text; unsigned ms; int level = -1; };
 
     static Blocks _defaults();
     static bool _check(const Blocks& blocks, std::string& err);
@@ -156,6 +172,7 @@ private:
     void _renderText(const std::string& tmpl, const Values& v, std::vector<Item>& out, 
         unsigned depth, bool& failed);
 
+    std::function<bool(int)> _haveLevelAudio;
     Blocks _blocks;
     unsigned _gapMs = DEFAULT_GAP_MS;
     std::map<std::string, size_t> _last;

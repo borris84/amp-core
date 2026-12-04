@@ -53,7 +53,7 @@ static bool isVariable(const string& n) {
 }
 
 static bool isReserved(const string& n) {
-    return n == "audio" || n == "pause" || n == "level" || isVariable(n);
+    return n == "audio" || n == "pause" || n == "level" || n == "level_audio" || isVariable(n);
 }
 
 ParrotSummary::ParrotSummary() 
@@ -182,7 +182,7 @@ bool ParrotSummary::_check(const Blocks& blocks, string& err) {
                         return false;
                     }
                 } else if (t.text == "audio" || isVariable(t.text)) {
-                } else if (t.text == "level") {
+                } else if (t.text == "level" || t.text == "level_audio") {
                     for (const char* c : CATEGORIES)
                         uses[b.first].insert(string("level.") + c);
                 } else if (blocks.find(t.text) != blocks.end()) {
@@ -466,7 +466,12 @@ void ParrotSummary::_renderText(const string& tmpl, const Values& v, vector<Item
             bool hasMs;
             parsePause(t.text, ms, hasMs);
             out.push_back({ Piece::PAUSE, "", ms });
-        } else if (t.text == "level") {
+        } else if (t.text == "level_audio" && _haveLevelAudio && 
+            _haveLevelAudio(levelNumber(v.levelCategory))) {
+            Item it = { Piece::LEVEL_AUDIO, "", 0 };
+            it.level = levelNumber(v.levelCategory);
+            out.push_back(it);
+        } else if (t.text == "level" || t.text == "level_audio") {
             if (v.levelCategory >= 0 && v.levelCategory < LEVEL_COUNT)
                 _renderBlock(string("level.") + CATEGORIES[v.levelCategory], v, out, depth);
         } else if (isVariable(t.text)) {
@@ -522,8 +527,13 @@ static void splitText(const string& s, unsigned maxLen, vector<string>& out) {
 vector<ParrotSummary::Piece> ParrotSummary::build(const Values& values) {
 
     vector<Item> items;
-    // Nothing to hear: only that is said, and there is no recording to play
-    if (values.levelCategory == LEVEL_NOTHING)
+    // Nothing to hear: only that is said (or its sound file played), and there
+    // is no recording to play
+    if (values.levelCategory == LEVEL_NOTHING && _haveLevelAudio && _haveLevelAudio(0)) {
+        Item it = { Piece::LEVEL_AUDIO, "", 0 };
+        it.level = 0;
+        items.push_back(it);
+    } else if (values.levelCategory == LEVEL_NOTHING)
         _renderBlock("level.nothing", values, items, 0);
     else
         _renderBlock("summary", values, items, 0);
@@ -555,6 +565,7 @@ vector<ParrotSummary::Piece> ParrotSummary::build(const Values& values) {
             Piece x;
             x.kind = i.kind;
             x.ms = i.ms;
+            x.level = i.level;
             pieces.push_back(x);
             if (i.kind == Piece::AUDIO)
                 haveAudio = true;
@@ -580,8 +591,10 @@ vector<ParrotSummary::Piece> ParrotSummary::build(const Values& values) {
             continue;
         if (!result.empty() && _gapMs > 0) {
             const Piece::Kind prev = result.back().kind;
-            if ((prev == Piece::TEXT && p.kind == Piece::AUDIO) ||
-                (prev == Piece::AUDIO && p.kind == Piece::TEXT)) {
+            // (a level's sound file counts as the parrot speaking)
+            const bool prevSpeech = prev == Piece::TEXT || prev == Piece::LEVEL_AUDIO;
+            const bool speech = p.kind == Piece::TEXT || p.kind == Piece::LEVEL_AUDIO;
+            if ((prevSpeech && p.kind == Piece::AUDIO) || (prev == Piece::AUDIO && speech)) {
                 Piece gap;
                 gap.kind = Piece::PAUSE;
                 gap.ms = _gapMs;
@@ -596,13 +609,32 @@ vector<ParrotSummary::Piece> ParrotSummary::build(const Values& values) {
 string ParrotSummary::text(const vector<Piece>& pieces) {
     string r;
     for (const Piece& p : pieces) {
-        if (p.kind != Piece::TEXT)
+        string t;
+        if (p.kind == Piece::TEXT)
+            t = p.text;
+        else if (p.kind == Piece::LEVEL_AUDIO)
+            t = "[level " + to_string(p.level) + " sound]";
+        else
             continue;
         if (!r.empty())
             r += ' ';
-        r += p.text;
+        r += t;
     }
     return r;
+}
+
+int ParrotSummary::levelNumber(int c) {
+    switch (c) {
+        case LEVEL_NOTHING: return 0;
+        case 4: return 1;                       // very low
+        case 3: return 2;                       // low
+        case 2: return 3;                       // good
+        case 1: return 4;                       // high
+        case LEVEL_CRITICALLY_HIGH: return 5;
+        case 0: return 5;                       // very high (five levels)
+        case LEVEL_WAY_TOO_HIGH: return 6;
+        default: return -1;
+    }
 }
 
     }

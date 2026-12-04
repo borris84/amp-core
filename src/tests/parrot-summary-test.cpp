@@ -53,6 +53,7 @@ static string shape(const vector<Piece>& p) {
             s += " | ";
         if (x.kind == Piece::TEXT) s += "\"" + x.text + "\"";
         else if (x.kind == Piece::AUDIO) s += "A";
+        else if (x.kind == Piece::LEVEL_AUDIO) s += "L" + to_string(x.level);
         else s += "P" + to_string(x.ms);
     }
     return s;
@@ -167,6 +168,32 @@ int main(int, const char**) {
         // Two recordings of the same thing are ok too
         CHECK(s.load(R"({"summary": "{audio} {level} {audio}"})", err));
         CHECK(shape(s.build(values())) == "A | \"Level is good.\" | A");
+    }
+
+    // Sound files for the levels
+    {
+        ParrotSummary s;
+        string err;
+        CHECK(s.load(R"({"summary": "{level_audio} {audio} {measurements}"})", err));
+        // Not switched on: the words
+        CHECK(shape(s.build(values())) == "\"Level is good.\" | A | \"Peak is minus 12db, Average is minus 17db.\"");
+        // Files for every level but 4 (high)
+        s.setLevelAudio([](int n) { return n != 4; });
+        CHECK(shape(s.build(values())) == "L3 | A | \"Peak is minus 12db, Average is minus 17db.\"");
+        CHECK(shape(s.build(values(-12, -17, 1))) == "\"Level is high.\" | A | \"Peak is minus 12db, Average is minus 17db.\"");
+        CHECK(shape(s.build(values(-12, -17, ParrotSummary::LEVEL_WAY_TOO_HIGH))) == "L6 | A | \"Peak is minus 12db, Average is minus 17db.\"");
+        CHECK(shape(s.build(values(-12, -17, ParrotSummary::LEVEL_CRITICALLY_HIGH))) == "L5 | A | \"Peak is minus 12db, Average is minus 17db.\"");
+        CHECK(shape(s.build(values(-12, -17, 4))) == "L1 | A | \"Peak is minus 12db, Average is minus 17db.\"");
+        CHECK(shape(s.build(values(-12, -17, 3))) == "L2 | A | \"Peak is minus 12db, Average is minus 17db.\"");
+        // Nothing heard: only the level 0 file, no recording
+        CHECK(shape(s.build(values(-50, -65, ParrotSummary::LEVEL_NOTHING))) == "L0");
+        // ... or the words if there is no file for it
+        s.setLevelAudio([](int n) { return n != 0; });
+        CHECK(shape(s.build(values(-50, -65, ParrotSummary::LEVEL_NOTHING))) == "\"Sorry, I didn't hear anything.\"");
+        // With a gap: the sound counts as speech
+        CHECK(s.load(R"({"gapMs": 300, "summary": "{level_audio} {audio} {measurements}"})", err));
+        CHECK(shape(s.build(values())) == "L3 | P300 | A | P300 | \"Peak is minus 12db, Average is minus 17db.\"");
+        CHECK(ParrotSummary::levelNumber(-1) == -1);
     }
 
     // Blocks of your own, and the one that is only there if the template asks

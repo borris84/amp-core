@@ -496,18 +496,35 @@ private:
     unsigned _captureQueueDepth = 0;
 
     // What is played back after a recording (see ParrotSummary): the pieces in order,
-    // the speech that the TTS made for each of those that is text (all of it is 
-    // made before any of it is played, so that there are no gaps in the transmission 
-    // for the radios to unkey in), and how many are done.
+    // the speech that the TTS made for each of those that is text, and how many are
+    // done. The pieces go on the play queue in order as soon as each is ready (the 
+    // recording and the level sounds right away, the speech when it has been made), 
+    // so the speech is made while what comes before it plays. While a piece's 
+    // speech isn't there yet the transmission goes on with silence (no gap for the
+    // radios to unkey in).
     std::vector<ParrotSummary::Piece> _summaryPieces;
     std::vector<std::vector<PCM16Frame>> _summarySpeech;
     unsigned _summarySpeechDone = 0;
+    bool _summaryActive = false;
+    size_t _summaryNext = 0;
+    unsigned _summaryTextIx = 0;
+    std::vector<PCM16Frame> _summaryRecording;
+    // The level sounds, in the order of their pieces
+    std::vector<std::vector<PCM16Frame>> _summaryLevelAudio;
+    unsigned _summaryLevelIx = 0;
+    uint64_t _summaryWaitMs = 0;
+    bool _summaryGiveUp = false;
+    bool _summaryCallerTalking = false;
     // When the talker changes between the parrot and the caller while that plays 
     // (the frame it happens at, and whether it is the caller)
     std::vector<std::pair<unsigned, bool>> _summaryTalkerEvents;
     unsigned _summaryTalkerEventIx = 0;
+    // The frames of the summary put on the play queue so far
     unsigned _summaryFramesTotal = 0;
-    void _assembleSummary();
+    void _startSummary();
+    void _feedSummary();
+    void _summaryPush(const PCM16Frame& f) { _playQueue.push(f); _summaryFramesTotal++; }
+    void _stopSummary();
     void _loadSilenceMs(unsigned ms, std::queue<PCM16Frame>& queue) const;
     void _applySquelchTrim();
 

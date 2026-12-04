@@ -197,6 +197,17 @@ public:
     void setParrotPingText(const char* text) { _parrotPingText = text ? text : ""; }
 
     void setParrotLevelThresholds(std::vector<int>& thresholds);
+
+    /**
+     * Sound files for the levels: dir/<n>/*.s48 (48 kHz 16-bit little-endian
+     * mono, no header), n the level number 0-6 (see ParrotSummary::levelNumber).
+     * {level_audio} in the summary plays one of them, picked at random. Empty
+     * turns this off.
+     */
+    void setParrotLevelAudioDir(const char* dir);
+    /** One of the level's files, at random (not the same as last time when
+        there are others). @returns False if there are none. */
+    bool loadParrotLevelAudio(int level, std::vector<PCM16Frame>& out);
     /** True: the level ("good", "high"...) is from the average, not the peak */
     void setParrotLevelFromAverage(bool a) { _parrotLevelFromAverage = a; }
 
@@ -449,6 +460,9 @@ private:
     ParrotSummary _parrotSummary;
     std::unique_ptr<WavArchive> _archive;
     void _reloadParrotSummary();
+    std::string _parrotLevelAudioDir;
+    std::map<int, std::string> _parrotLevelAudioLast;
+    std::vector<std::string> _parrotLevelAudioFiles(int level) const;
     bool _parrotListenEnabled = false;
     std::string _parrotListenPrompt;
     std::string _parrotListenExitPrompt = "Back to the parrot.";
