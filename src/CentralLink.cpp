@@ -38,6 +38,8 @@ static const unsigned SILENT_SEC = 45;
 static const unsigned REDIAL_MIN_SEC = 2;
 static const unsigned REDIAL_MAX_SEC = 60;
 static const size_t MAX_MESSAGE = 1 << 20;
+// The most of a file sent in one message
+static const size_t FETCH_MAX = 256 * 1024;
 
 static uint64_t nowMs() {
     return chrono::duration_cast<chrono::milliseconds>(
@@ -185,12 +187,12 @@ bool CentralLink::_session() {
     curl_socket_t sock = CURL_SOCKET_BAD;
     curl_easy_getinfo(curl, CURLINFO_ACTIVESOCKET, &sock);
 
-    auto send = [curl](const string& text) {
+    auto sendFrame = [curl](const string& text, unsigned flags) {
         size_t off = 0;
         const uint64_t deadline = nowMs() + 10000;
         while (off < text.size()) {
             size_t sent = 0;
-            CURLcode r = curl_ws_send(curl, text.data() + off, text.size() - off, &sent, 0, CURLWS_TEXT);
+            CURLcode r = curl_ws_send(curl, text.data() + off, text.size() - off, &sent, 0, flags);
             if (r == CURLE_AGAIN) {
                 if (nowMs() > deadline)
                     return false;
@@ -205,6 +207,7 @@ bool CentralLink::_session() {
         }
         return true;
     };
+    auto send = [&](const string& text) { return sendFrame(text, CURLWS_TEXT); };
 
     _connected = true;
     _log.info("Central: connected to %s", _url.c_str());
@@ -238,11 +241,18 @@ bool CentralLink::_session() {
                 listsInfo = l.dump();
             }
             s += listsInfo;
+            vector<string> parts;
+            for (const auto& p : _statusParts) {
+                parts.push_back(p.second());
+                s += parts.back();
+            }
             if (s != lastStatus) {
                 lastStatus = s;
                 json full = json::parse(statusJson(_nodeNumber, st, time(nullptr)));
                 if (!listsInfo.empty())
                     full["lists"] = json::parse(listsInfo);
+                for (size_t i = 0; i < _statusParts.size(); i++)
+                    full[_statusParts[i].first] = json::parse(parts[i], nullptr, false);
                 ok = send(full.dump());
             }
             lastStatusMs = now;
@@ -304,6 +314,34 @@ bool CentralLink::_session() {
                     r["id"] = j.contains("id") ? j["id"] : json(nullptr);
                     r["text"] = _commands.execute(line, _allowChanges);
                     ok = send(r.dump());
+                }
+                else if (type == "fetch") {
+                    // Part of a file (an archive download, central asks for 
+                    // each part in turn)
+                    json h;
+                    h["id"] = j.contains("id") ? j["id"] : json(nullptr);
+                    const string file = j.value("file", "");
+                    const uint64_t offset = j.value("offset", (uint64_t)0);
+                    const size_t len = std::min<size_t>(j.value("len", (size_t)FETCH_MAX), FETCH_MAX);
+                    string data, err;
+                    uint64_t size = 0;
+                    if (!_allowChanges)
+                        err = "this node doesn't allow it (AMP_CENTRAL_WRITE=OFF)";
+                    else if (!_fileReader)
+                        err = "this node has no archive";
+                    else if (_fileReader(file, offset, len, data, size, err)) {
+                        h["offset"] = offset;
+                        h["size"] = size;
+                        h["eof"] = offset + data.size() >= size;
+                        if (offset == 0)
+                            _log.info("Central: sending %s (%llu bytes)", file.c_str(), 
+                                (unsigned long long)size);
+                    }
+                    if (!err.empty()) {
+                        h["error"] = err;
+                        data.clear();
+                    }
+                    ok = sendFrame(h.dump() + "\n" + data, CURLWS_BINARY);
                 }
             } catch (json::exception& ex) {
                 _log.info("Central: a message that isn't JSON (%s)", ex.what());

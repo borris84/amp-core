@@ -26,6 +26,7 @@
 #include "kc1fsz-tools/Clock.h"
 
 #include "Bridge.h"
+#include "IAX2Util.h"
 
 using namespace std;
 
@@ -683,7 +684,7 @@ void Bridge::audioRateTick(uint32_t tickMs) {
     if (_parrotListenEnabled)
         _mixListenChannel(tickMs);
 
-    if (_tap)
+    if (!_taps.empty())
         _runTap();
 
     // Clear all contributions for this tick
@@ -901,6 +902,11 @@ void Bridge::_runTap() {
         BridgeTapSource& s = sources[n++];
         s.id = i;
         s.name = c._remoteNodeNumber.c_str();
+        // (0: not known, ex: a local link)
+        s.rate = codecSampleRate(c._bridgeIn.getCodec());
+        if (s.rate == 0)
+            s.rate = 48000;
+        s.keyed = c.isTransmitting();
         if (c.isNormal()) {
             // (a call muted for an RX timeout isn't streamed either)
             s.a = c._stageInSet && !c._rxMuted ? c._stageIn : nullptr;
@@ -922,7 +928,8 @@ void Bridge::_runTap() {
         s.b = nullptr;
         s.name = nullptr;
     }
-    _tap->tapAudio(sources, n);
+    for (BridgeTap* t : _taps)
+        t->tapAudio(sources, n);
 }
 
 void Bridge::oneSecTick() {

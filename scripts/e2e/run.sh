@@ -41,7 +41,7 @@ while [ $# -gt 0 ]; do
 done
 SUITES=("$@")
 if [ ${#SUITES[@]} -eq 0 ]; then
-    SUITES=(unit codecs auth app-greeting listen opus-fec stream stats control tones summary archive channels trim playback links trunks multinode lists rxtimeout bridging private speech echolink)
+    SUITES=(unit codecs auth app-greeting hub-archive listen opus-fec stream stats control tones summary archive channels trim playback links trunks multinode lists rxtimeout bridging private speech echolink)
     [ -n "$SERVER_DIR" ] && SUITES+=(server server-echolink)
     [ -n "$CENTRAL_DIR" ] && SUITES+=(central)
 fi

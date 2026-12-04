@@ -16,6 +16,7 @@
  */
 #pragma once
 
+#include <algorithm>
 #include <functional>
 #include <ctime>
 #include <map>
@@ -365,9 +366,14 @@ public:
      * BridgeTap). Parrot sessions contribute what the parrot sends the caller 
      * plus the caller's live audio, other calls contribute what they say.
      * The listen channel isn't included. Must be set before the Bridge is
-     * running. Pass null to turn it off.
+     * running. Pass null to take all of them off. There can be more than one
+     * (ex: streaming and the archive): addTap.
      */
-    void setTap(BridgeTap* tap) { _tap = tap; }
+    void setTap(BridgeTap* tap) { 
+        if (tap == nullptr) _taps.clear(); else addTap(tap); }
+    void addTap(BridgeTap* tap) {
+        if (tap && std::find(_taps.begin(), _taps.end(), tap) == _taps.end()) 
+            _taps.push_back(tap); }
 
     /**
      * The counters that go to the ASL stats server (keyups, TX time, 
@@ -563,7 +569,7 @@ private:
     StatsCounters::NodeStatus _lastStatus;
     bool _lastStatusSet = false;
 
-    BridgeTap* _tap = nullptr;
+    std::vector<BridgeTap*> _taps;
     StatsCounters* _stats = nullptr;
     std::vector<std::string> _kerchunkFilterNodes;
     unsigned _kerchunkFilterDelayMs;

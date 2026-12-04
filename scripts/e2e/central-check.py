@@ -9,6 +9,8 @@ Steps (each prints ok/FAIL lines and exits 1 on a failure):
   offline     hub A is shown offline (argument: expected state)
   online-a    hub A is back
   readonly    hub B (AMP_CENTRAL_WRITE=OFF) refuses changes
+  archive     hub A's archive: the list, on/off, downloads (by role, a big file in
+              parts, bad names), delete; hub B (read only) doesn't send files
 """
 import asyncio
 import json
@@ -181,6 +183,67 @@ async def step_readonly():
     await s.close()
 
 
+ARCH = "/tmp/e2e/central-arch"
+
+
+async def step_archive():
+    import os
+    adm = await login("admin", "admin-pass-1")
+    op = await login("net", "net-pass-12")
+    look = await login("look", "look-pass-1")
+    # Recordings are made as hub A's caller talks
+    files = []
+    for _ in range(40):
+        code, text = await cmd(look, A, "archive json 50")
+        j = json.loads(text) if code == 200 and text.strip().startswith("{") else {}
+        files = [f for f in j.get("list", []) if not f["name"].endswith("-big.wav")]
+        if files:
+            break
+        await asyncio.sleep(0.5)
+    check(code == 200 and j.get("state") == "on" and files, "a viewer sees the list: %d recording(s)" % len(files))
+    st = await wait_status(adm, lambda st: (st[A].get("status", {}).get("archive") or {}).get("files", 0) > 0)
+    check((st[A].get("status", {}).get("archive") or {}).get("state") == "on", "the hub's status has the archive")
+    name = files[0]["name"] if files else "none.wav"
+
+    async def get(s, hub, file):
+        r = await s.get(BASE + f"/api/archive/{hub}/{file}")
+        return r.status, await r.read(), r.headers
+
+    code, body, _ = await get(look, A, name)
+    check(code == 403, "a viewer can't download (%d)" % code)
+    code, body, hdr = await get(op, A, name)
+    want = open(os.path.join(ARCH, name), "rb").read()
+    check(code == 200 and body == want, "an operator downloads %s: %d bytes, the same as on the hub" % (name, len(body)))
+    check(f'filename="{A}-{name}"' in hdr.get("Content-Disposition", ""), "as an attachment")
+    code, body, _ = await get(op, A, "2020-01-01-00-00-00-big.wav")
+    want = open(os.path.join(ARCH, "2020-01-01-00-00-00-big.wav"), "rb").read()
+    check(code == 200 and body == want, "a big file (%d bytes) comes in parts, whole" % len(body))
+    for bad in ("..%2Fetc%2Fpasswd", ".hidden.wav", "nothere.wav", "x.txt"):
+        code, _, _ = await get(op, A, bad)
+        check(code == 404, f"{bad}: not found ({code})")
+    code, _, _ = await get(op, B, "x.wav")
+    check(code == 404, "hub B (read only) doesn't send files (%d)" % code)
+    # On and off
+    code, text = await cmd(look, A, "archive off")
+    check(code == 403, "a viewer can't turn it off")
+    code, text = await cmd(op, A, "archive off")
+    check(code == 200 and "Archive off" in text, "an operator turns it off")
+    st = await wait_status(op, lambda st: (st[A]["status"].get("archive") or {}).get("state") == "off")
+    check(st[A]["status"]["archive"]["state"] == "off", "the status says off")
+    code, text = await cmd(op, A, "archive on")
+    check(code == 200 and "Archive on" in text, "and on again")
+    # Delete: admins only
+    code, text = await cmd(op, A, f"archive delete {name}")
+    check(code == 403, "an operator can't delete")
+    code, text = await cmd(adm, A, f"archive delete {name}")
+    check(code == 200 and "deleted" in text and not os.path.exists(os.path.join(ARCH, name)), "an admin deletes it")
+    r = await adm.get(BASE + "/api/audit")
+    actions = [x["action"] for x in await r.json()]
+    check(any(a.startswith("archive download") for a in actions), "downloads are in the audit log")
+    for s in (adm, op, look):
+        await s.close()
+
+
 async def lists_view(s):
     r = await s.get(BASE + "/api/lists")
     return await r.json()
@@ -253,6 +316,8 @@ async def main():
         await step_offline("offline" if STEP == "offline" else "online")
     elif STEP == "readonly":
         await step_readonly()
+    elif STEP == "archive":
+        await step_archive()
     elif STEP == "lists":
         await step_lists()
     elif STEP == "lists-offline":

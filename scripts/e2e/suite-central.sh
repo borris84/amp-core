@@ -43,7 +43,13 @@ stop_central() { [ -n "$C_PID" ] && kill $C_PID 2>/dev/null; wait $C_PID 2>/dev/
 cat > /tmp/e2e/la-lists.json <<JSON
 {"allowlist": {"1001": "seed", "1002": "seed"}}
 JSON
-HUB_A="AMP_LISTS_FILE=/tmp/e2e/la-lists.json AMP_NODE_POLICY=allowlist AMP_APP_POLICY=open AMP_IAX_PORT=4570 AMP_CONTROL_SOCKET=/tmp/e2e/a.sock AMP_CENTRAL_URL=wss://127.0.0.1:8443/hub AMP_CENTRAL_TOKEN=$TA AMP_CENTRAL_CA_FILE=$D/ca.pem"
+rm -rf /tmp/e2e/central-arch; mkdir -p /tmp/e2e/central-arch
+# A big recording (1 MB of audio) to download in parts
+python3 -c "
+import struct
+body = bytes(1000000)
+open('/tmp/e2e/central-arch/2020-01-01-00-00-00-big.wav', 'wb').write(b'RIFF' + struct.pack('<I', 36 + len(body)) + b'WAVEfmt ' + struct.pack('<IHHIIHH', 16, 1, 1, 8000, 16000, 2, 16) + b'data' + struct.pack('<I', len(body)) + body)"
+HUB_A="AMP_ARCHIVE=ON AMP_ARCHIVE_DIR=/tmp/e2e/central-arch AMP_LISTS_FILE=/tmp/e2e/la-lists.json AMP_NODE_POLICY=allowlist AMP_APP_POLICY=open AMP_IAX_PORT=4570 AMP_CONTROL_SOCKET=/tmp/e2e/a.sock AMP_CENTRAL_URL=wss://127.0.0.1:8443/hub AMP_CENTRAL_TOKEN=$TA AMP_CENTRAL_CA_FILE=$D/ca.pem"
 start_central
 start_node $HUB $HUB_A
 env AMP_IAX_PORT=4571 AMP_NODE0_NUMBER=999998 AMP_CONTROL_SOCKET=/tmp/e2e/b.sock AMP_LINKS_FILE=/tmp/e2e/lb.json \
@@ -88,6 +94,9 @@ python3 /e2e/ui-check.py https://127.0.0.1:8443 admin admin-pass-1 $W/ui-shots |
 
 echo "==== A read-only hub"
 $CHECK readonly || fail
+
+echo "==== The archive: list, on/off, downloads, delete"
+$CHECK archive || fail
 
 echo "==== Hub A goes away and comes back"
 stop_node

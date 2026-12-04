@@ -33,6 +33,11 @@ struct BridgeTapSource {
     const int16_t* b;
     // The node (for fixed stereo positions), or null (ex: playback)
     const char* name = nullptr;
+    // The sampling rate of the call's CODEC (what it really carries: 8000 for 
+    // ulaw), 48000 for playback
+    unsigned rate = 48000;
+    // The call is keyed (it says it is transmitting)
+    bool keyed = false;
 };
 
 /**

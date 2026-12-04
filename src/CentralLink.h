@@ -17,6 +17,9 @@
 #pragma once
 
 #include <atomic>
+#include <functional>
+#include <utility>
+#include <vector>
 #include <ctime>
 #include <string>
 #include <thread>
@@ -47,7 +50,11 @@ class Log;
  *                   {"type": "result", "id", "text"}
  *                   {"type": "ping"}  (every 15 s)
  *   server -> node  {"type": "cmd", "id", "line"}  (any amp-hub-rx command)
+ *                   {"type": "fetch", "id", "file", "offset", "len"}  (part of an
+ *                     archive file, len up to 256 KB)
  *                   {"type": "pong"}
+ *   node -> server  (binary) for a fetch: a JSON line {"id", "offset", "size",
+ *                     "eof"} or {"id", "error"}, "\n", and the bytes
  *
  * A connection that is silent for 45 s is dropped and dialed again.
  */
@@ -74,6 +81,16 @@ public:
     /** The node's lists: their fingerprint and policies go in the status. */
     void setLists(const NodeLists* lists) { _lists = lists; }
 
+    /** Reads part of a file for a "fetch" (the node's archive). */
+    using FileReader = std::function<bool(const std::string& name, uint64_t offset, 
+        size_t len, std::string& data, uint64_t& size, std::string& err)>;
+    void setFileReader(FileReader f) { _fileReader = std::move(f); }
+
+    /** Something more in the status: key: the JSON object that f gives. */
+    void addStatus(const std::string& key, std::function<std::string()> f) {
+        _statusParts.push_back({ key, std::move(f) });
+    }
+
     /** The status message (also for tests). */
     static std::string statusJson(const std::string& node, const StatsCounters::NodeStatus& st,
         time_t now);
@@ -92,6 +109,8 @@ private:
     bool _allowChanges = true;
     const time_t _startTime;
     const NodeLists* _lists = nullptr;
+    FileReader _fileReader;
+    std::vector<std::pair<std::string, std::function<std::string()>>> _statusParts;
 
     std::atomic<bool> _running { false };
     std::atomic<bool> _connected { false };

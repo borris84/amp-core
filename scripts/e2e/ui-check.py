@@ -185,6 +185,15 @@ async def main():
                       "the lists view shows the denylist")
                 await p.shot("6-lists")
                 await audit(p, "lists")
+                await p.js("document.querySelector('nav button[data-view=archive]').click()")
+                await p.js("const s = document.querySelector('#archive-hub'); s.value = '999999'; s.dispatchEvent(new Event('change'))")
+                check(await p.wait_js("[...document.querySelectorAll('#archive caption')].some(c => c.textContent.startsWith('Recordings on Hub A'))"
+                                      " && !!document.querySelector('#archive a[download]')"),
+                      "the archive view lists hub A's recordings with download links")
+                check(await p.js("document.querySelector('#archive-state').textContent.includes('Hub A: archive on')"),
+                      "and says it is on")
+                await p.shot("7-archive")
+                await audit(p, "archive")
                 await p.js("document.querySelector('nav button[data-view=log]').click()")
                 check(await p.wait_js("document.querySelectorAll('#log tr').length > 1"), "the log view lists changes")
                 await p.shot("7-log")
