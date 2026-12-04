@@ -632,10 +632,18 @@ static int16_t saturate16(int32_t v) {
 
 void Bridge::_mixListenChannel(uint32_t tickMs) {
 
+    // A caller that is still hearing the listen channel's prompt hears only that
+    for (unsigned i = 0; i < _calls.size(); i++) {
+        if (_calls[i].isActive() && _calls[i].isListen() && !_calls[i].isListenJoined()) {
+            int16_t silent[BLOCK_SIZE_48K] = { 0 };
+            _calls[i].setConferenceOutput(silent, BLOCK_SIZE_48K, tickMs, 0);
+        }
+    }
+
     bool anyListeners = false;
     bool anyTalking = false;
     for (unsigned i = 0; i < _calls.size(); i++) {
-        if (_calls[i].isActive() && _calls[i].isListen()) {
+        if (_calls[i].isActive() && _calls[i].isListenJoined()) {
             anyListeners = true;
             if (_calls[i].hasListenInput())
                 anyTalking = true;
@@ -693,7 +701,7 @@ void Bridge::_mixListenChannel(uint32_t tickMs) {
     // The talkers are added on top of the parrot mix rather than averaged
     // with it, so that the parrot audio drops by exactly the duck amount.
     for (unsigned i = 0; i < _calls.size(); i++) {
-        if (!_calls[i].isActive() || !_calls[i].isListen())
+        if (!_calls[i].isActive() || !_calls[i].isListenJoined())
             continue;
         unsigned talkers = 0;
         for (unsigned j = 0; j < _calls.size(); j++)
@@ -802,7 +810,7 @@ void Bridge::_runTap() {
             BridgeTapSource& s = sources[n++];
             s.id = i;
             s.name = c._remoteNodeNumber.c_str();
-            s.a = c._stageInSet ? c._stageIn : nullptr;
+            s.a = c.isListenJoined() && c._stageInSet ? c._stageIn : nullptr;
             s.b = nullptr;
             continue;
         }

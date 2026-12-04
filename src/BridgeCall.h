@@ -120,7 +120,9 @@ public:
     /**
      * @returns true if a listen-channel caller provided audio this tick.
      */
-    bool hasListenInput() const { return isListen() && _stageInSet; }
+    bool hasListenInput() const { return isListenJoined() && _stageInSet; }
+    /** In the listen channel: its prompt is over, so it hears and is heard */
+    bool isListenJoined() const { return isListen() && _listenJoined; }
 
     bool isPermanent() const { return _permanent; }
 
@@ -366,6 +368,11 @@ private:
     time_t _keyAt = 0;
     time_t _unkeyAt = 0;
     Mode _mode = Mode::NORMAL;
+    // The listen channel: joined once its prompt has been played (until then
+    // the caller hears only the prompt)
+    bool _listenJoined = false;
+    bool _listenPromptDone = false;
+    uint64_t _listenEnterMs = 0;
     bool _permanent = false;
     uint64_t _callStartMs = 0;
     // Set this to zero for non max-duration

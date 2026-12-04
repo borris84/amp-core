@@ -25,7 +25,9 @@
  *   greeting has finished. L2 talks (2 kHz) for 3 seconds while A is talking.
  *
  * Checks:
- * - L1 hears A live (1 kHz) while A talks.
+ * - While the listen channel's prompt plays, L1 hears only the prompt, not
+ *   A (who is talking by then).
+ * - L1 hears A live (1 kHz) while A talks, once the prompt is over.
  * - While L2 talks, L1 hears L2 (2 kHz) and A's audio drops by the duck
  *   amount (default 20 dB), then comes back.
  * - L1 hears the parrot's playback of A afterwards (the parrot's output).
@@ -71,7 +73,8 @@ static const CODECType CODEC = CODECType::IAX2_CODEC_SLIN_16K;
 static const double RATE = 16000;
 
 // Relative to J, the time both listeners have pressed 0
-static const unsigned A_TALK_START = 6000, A_TALK_END = 16000;
+// (A starts while the listeners' prompt is still playing)
+static const unsigned A_TALK_START = 2000, A_TALK_END = 16000;
 static const unsigned L2_TALK_START = 11000, L2_TALK_END = 14000;
 // L1 goes back to the parrot
 static const unsigned L1_EXIT = 36000;
@@ -199,7 +202,18 @@ public:
         // reports levels, then plays back 10s
         const double playback = window(L1, 25000, 31000, false, &n4);
 
+        // The prompt: A's tone (steady at about -12 dBFS) isn't heard under it
+        unsigned promptFrames = 0, promptTone = 0;
+        for (const auto& f : _s[L1].rx)
+            if (f.ms >= _j + A_TALK_START + 500 && f.ms < _j + A_TALK_START + 2500) {
+                promptFrames++;
+                if (f.db1k > -16)
+                    promptTone++;
+            }
         cout << "-----------------------------------------------------------" << endl;
+        cout << "L1 during its prompt (A talking): " << promptFrames << " frames, " 
+             << promptTone << " with A's tone" << endl;
+        if (promptFrames < 50 || promptTone > promptFrames / 10) fail("L1 hears A during its prompt");
         cout << "L1 hears A live: " << before << " dBFS (" << n1 << " frames)" << endl;
         cout << "L1 while L2 talks: A " << during << " dBFS, L2 " << talker
              << " dBFS (" << n2 << " frames), duck " << (before - during)

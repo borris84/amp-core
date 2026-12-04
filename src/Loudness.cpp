@@ -114,5 +114,36 @@ double Loudness::normalize48k(vector<int16_t>& pcm, double targetLufs, double ce
     return gainDb;
 }
 
+void Loudness::trimSilence48k(std::vector<int16_t>& pcm, double thresholdDbfs,
+    unsigned keepLeadMs, unsigned keepTailMs, unsigned* leadMs, unsigned* tailMs) {
+    if (leadMs) *leadMs = 0;
+    if (tailMs) *tailMs = 0;
+    const size_t piece = 48 * 5;
+    const size_t pieces = pcm.size() / piece + (pcm.size() % piece ? 1 : 0);
+    const double threshold = 32768.0 * std::pow(10.0, thresholdDbfs / 20.0);
+    const double thresholdSq = threshold * threshold;
+    auto loud = [&](size_t k) {
+        const size_t from = k * piece, to = std::min(pcm.size(), from + piece);
+        double sum = 0;
+        for (size_t i = from; i < to; i++)
+            sum += (double)pcm[i] * (double)pcm[i];
+        return sum / (double)(to - from) > thresholdSq;
+    };
+    size_t first = pieces, last = 0;
+    for (size_t k = 0; k < pieces; k++)
+        if (loud(k)) { first = k; break; }
+    if (first == pieces)
+        return;
+    for (size_t k = pieces; k-- > 0; )
+        if (loud(k)) { last = k; break; }
+    const size_t keepLead = (size_t)keepLeadMs * 48, keepTail = (size_t)keepTailMs * 48;
+    const size_t start = first * piece > keepLead ? first * piece - keepLead : 0;
+    const size_t end = std::min(pcm.size(), std::min(pcm.size(), (last + 1) * piece) + keepTail);
+    if (leadMs) *leadMs = (unsigned)(start / 48);
+    if (tailMs) *tailMs = (unsigned)((pcm.size() - end) / 48);
+    pcm.erase(pcm.begin() + end, pcm.end());
+    pcm.erase(pcm.begin(), pcm.begin() + start);
+}
+
     }
 }

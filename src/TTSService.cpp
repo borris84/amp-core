@@ -207,6 +207,11 @@ void ttsLoop(Log* loga, threadsafequeue2<MessageCarrier>* ttsQueueReq,
     const double targetLufs = normalize ? atof(lufsSetting.c_str()) : 0;
     if (normalize)
         log.info("Speech is brought to %.1f LUFS", targetLufs);
+    // The quiet that the speech engines put before and after what they say is
+    // cut off (AMP_TTS_TRIM=OFF keeps it), so that what follows the speech (ex:
+    // the parrot's playback) comes right after it. The pre/post silence that a
+    // request asks for is still added.
+    const bool trim = env("AMP_TTS_TRIM", "ON") != "OFF";
 
     char path0[128];
     snprintf(path0, 128, "%s/en_US-amy-low.onnx", getenv("AMP_PIPER_DIR"));
@@ -304,6 +309,11 @@ void ttsLoop(Log* loga, threadsafequeue2<MessageCarrier>* ttsQueueReq,
                     log.info("TTS from %s: %.1f LUFS, %+.1f dB to %.1f LUFS", from, before, gain, after);
                 } else if (ok)
                     log.info("TTS from %s", from);
+                if (ok && trim) {
+                    unsigned leadMs = 0, tailMs = 0;
+                    Loudness::trimSilence48k(pcm48, -55.0, 10, 40, &leadMs, &tailMs);
+                    log.info("TTS silence trimmed: %u ms before, %u ms after", leadMs, tailMs);
+                }
 
                 // Some pre-noise 
                 queueComfortNoise(req, payload->preSilenceMs, ttsQueueRes);

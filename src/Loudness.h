@@ -44,6 +44,17 @@ public:
      */
     static double normalize48k(std::vector<int16_t>& pcm, double targetLufs, double ceilingDbfs,
         double* before = nullptr, double* after = nullptr);
+
+    /**
+     * Cuts the silence off the start and the end of audio (ex: the quiet that
+     * speech engines put before and after what they say). Silence is 5 ms
+     * pieces under thresholdDbfs (RMS). keepLeadMs/keepTailMs of it are left
+     * so the first sound and the last decay aren't clipped. Audio that is all
+     * silence is left as it is.
+     * @param leadMs, tailMs How much was cut from each end (may be null).
+     */
+    static void trimSilence48k(std::vector<int16_t>& pcm, double thresholdDbfs,
+        unsigned keepLeadMs, unsigned keepTailMs, unsigned* leadMs = nullptr, unsigned* tailMs = nullptr);
 };
 
     }

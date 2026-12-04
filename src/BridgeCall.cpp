@@ -594,6 +594,15 @@ void BridgeCall::audioRateTick(uint32_t tickMs) {
         _scheduledAudio = nullptr;
     }
 
+    // The listen channel is joined once its prompt has been played (or after
+    // 15 s, if the speech never comes)
+    if (_mode == Mode::LISTEN && !_listenJoined &&
+        ((_listenPromptDone && _playQueue.empty()) || 
+         _clock->timeMs() > _listenEnterMs + 15000)) {
+        _listenJoined = true;
+        _log->info("Call %u/%d joined the listen channel", _lineId, _callId);
+    }
+
     if (_mode == Mode::TONE) {
         _toneAudioRateTick(tickMs);
     } else if (_mode == Mode::PARROT) {
@@ -679,6 +688,8 @@ void BridgeCall::_processTTSAudio(const Message& frame) {
             _ttsOutstanding--;
         if (_mode == Mode::PARROT) 
             _processParrotTTS_END(frame);
+        else if (_mode == Mode::LISTEN)
+            _listenPromptDone = true;
         else if (_mode == Mode::PROGRAM) 
             _processProgramTTS_END();
     }
@@ -942,6 +953,10 @@ void BridgeCall::_enterParrotMode() {
 
 void BridgeCall::_enterListenMode() {
     _mode = Mode::LISTEN;
+    // Joined when the prompt is over (right away if there isn't one)
+    _listenJoined = _bridge->_parrotListenPrompt.empty();
+    _listenPromptDone = false;
+    _listenEnterMs = _clock->timeMs();
     // No session limit on the listen channel
     _callMaxDurationMs = 0;
     // Drop any parrot activity in progress
@@ -975,6 +990,7 @@ bool BridgeCall::isParrotGreetingOrGoodbye() const {
 
 void BridgeCall::_leaveListenMode() {
     _mode = Mode::PARROT;
+    _listenJoined = false;
     _playQueue = std::queue<PCM16Frame>();
     _captureQueue = std::queue<PCM16Frame>();
     _captureQueueDepth = 0;
