@@ -385,12 +385,12 @@ void Bridge::consume(const Message& msg) {
             } 
 
             // Announce the new connection to all of the *other* active calls
-            // who may have commanded this connection.
+            // who may have commanded this connection (if announcements are on)
             string prompt = payload.appClient ? "User " : "Node ";
             prompt += addSpaces(payload.remoteNumber);
             prompt += " connected.";
             
-            _calls.visitIf(
+            if (_linkAnnouncements) _calls.visitIf(
                 // Visitor
                 [&prompt](BridgeCall& call) { 
                     call.requestTTS(prompt.c_str());
@@ -436,11 +436,12 @@ void Bridge::consume(const Message& msg) {
         );
 
         // Announce the dropped connection to all of the *other* active calls
+        // (if announcements are on)
         string prompt = "Node ";
         prompt += addSpaces(payload.remoteNumber);
         prompt += " disconnected.";
         
-        _calls.visitIf(
+        if (_linkAnnouncements) _calls.visitIf(
             // Visitor
             [&prompt](BridgeCall& call) { 
                 call.requestTTS(prompt.c_str()); 

@@ -67,6 +67,7 @@ cc_test stats-counters-test $C/tests/stats-counters-test.cpp $C/StatsTask.cpp $T
 cc_test node-commands-test $C/tests/node-commands-test.cpp $C/SquelchTrim.cpp $C/PlaybackQueue.cpp $C/AudioFile.cpp itu-g711-codec/src/codec.cpp $C/NodeCommands.cpp $C/NodeLists.cpp $C/ControlServer.cpp $C/NodeControl.cpp $TOOLS
 c++ -std=c++23 -O2 -Wall -Wpedantic -o $W/bin/amp-rx $C/tools/amp-rx.cpp || { echo "amp-rx build failed"; exit 1; }
 cc_test gsm-test $C/tests/gsm-test.cpp $C/Transcoder_GSM.cpp
+cc_test loudness-test $C/tests/loudness-test.cpp $C/Loudness.cpp
 cc_test echolink-station-test $C/tests/echolink-station-test.cpp $C/Transcoder_GSM.cpp $C/RtcpPackets.cpp
 cc_test tone-detect-test $C/tests/tone-detect-test.cpp $C/SubAudibleDetector.cpp
 cc_test parrot-summary-test $C/tests/parrot-summary-test.cpp $C/ParrotSummary.cpp

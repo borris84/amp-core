@@ -1,0 +1,75 @@
+#!/bin/bash
+# Speech (hub): ElevenLabs (a stand-in server) with Piper when it fails, both brought to
+# -23 LUFS; and the link announcements, off unless AMP_LINK_ANNOUNCEMENTS=ON.
+. /e2e/common.sh
+export AMP_HTTP_PORT=0 AMP_NET_TEST_BIND_ADDR4=0.0.0.0
+CALLERS=$W/bin/stream-callers-test
+EL=/tmp/e2e/elevenlabs.log
+mkdir -p /tmp/e2e
+rm -f $EL
+python3 /e2e/elevenlabs-stub.py 8097 $EL &
+STUB_PID=$!
+sleep 0.5
+ELENV="AMP_TTS_ENGINE=ELEVENLABS AMP_ELEVENLABS_VOICE_ID=V1 AMP_ELEVENLABS_URL=http://127.0.0.1:8097"
+greet() {  # port base -> the caller's log
+    STREAM_CALLERS_PORT_BASE=$1 STREAM_CALLERS_RX_BUCKET_MS=500 STREAM_CALLERS_ALLOW_END=1 \
+        STREAM_CALLERS_SCRIPT="0:1:talk=off" $CALLERS 127.0.0.1:4570/999999 5 440 0.2 > $LOG/greet-$1.log 2>&1
+}
+level440() {  # caller log -> the loudest 440 Hz it heard
+    awk '$1 == "RX" && $3 == 1 {print $4}' $1 | sort -g | tail -1
+}
+
+echo "==== ElevenLabs (the stand-in), brought to -23 LUFS"
+start_node $HUB AMP_IAX_PORT=4570 $ELENV AMP_ELEVENLABS_API_KEY=testkey AMP_GREETING="Welcome to the test"
+grep -oE "Speech from ElevenLabs.*|Speech is brought to.*" $LOG/node.log | sed 's/^/  log: /'
+greet 4620
+python3 - $EL <<'PY' || fail
+import json, sys
+r = [json.loads(l) for l in open(sys.argv[1])]
+ok = len(r) == 1 and r[0]["voice"] == "V1" and r[0]["query"].get("output_format") == ["pcm_48000"] \
+    and r[0]["key"] == "testkey" and r[0]["model_id"] == "eleven_v4_turbo" and r[0]["text"] == "Welcome to the test"
+print(("  ok   " if ok else "  FAIL ") + "asked for: %s" % json.dumps(r))
+sys.exit(0 if ok else 1)
+PY
+grep -oE "TTS from ElevenLabs: .*" $LOG/node.log | head -1 | sed 's/^/  log: /'
+grep -qE "TTS from ElevenLabs: -4[0-9]\.[0-9] LUFS, \+[0-9.]+ dB to -23\.[0-9] LUFS" $LOG/node.log \
+    && echo "  ok   brought up to -23 LUFS" || { echo "  FAIL"; fail; }
+L=$(level440 $LOG/greet-4620.log)
+awk -v l="$L" 'BEGIN { exit !(l > -30 && l < -15) }' && echo "  ok   the caller hears it ($L dB at 440 Hz)" || { echo "  FAIL ($L)"; fail; }
+greet 4640
+grep -q "TTS from ElevenLabs (said before)" $LOG/node.log && [ $(wc -l < $EL) = 1 ] \
+    && echo "  ok   said again from what was said before (no second request)" || { echo "  FAIL"; cat $EL; fail; }
+
+echo "==== A wrong key: Piper instead, also at -23 LUFS"
+start_node $HUB AMP_IAX_PORT=4570 $ELENV AMP_ELEVENLABS_API_KEY=wrong AMP_GREETING="Welcome to the test"
+greet 4660
+grep -oE "ElevenLabs: HTTP 401.*" $LOG/node.log | head -1 | cut -c1-110 | sed 's/^/  log: /'
+grep -q "ElevenLabs: HTTP 401: .*invalid_api_key" $LOG/node.log && echo "  ok   the reason is logged" || { echo "  FAIL"; fail; }
+grep -qE "TTS from Piper: -[0-9.]+ LUFS, [-+][0-9.]+ dB to -23\.[0-9] LUFS" $LOG/node.log \
+    && echo "  ok   Piper said it, at -23 LUFS" || { echo "  FAIL"; grep "TTS from" $LOG/node.log; fail; }
+
+echo "==== AMP_TTS_LUFS=OFF: as it comes"
+start_node $HUB AMP_IAX_PORT=4570 AMP_TTS_LUFS=OFF AMP_GREETING="Welcome to the test"
+greet 4680
+grep -q "TTS from Piper$" $LOG/node.log && ! grep -q "Speech is brought to" $LOG/node.log \
+    && echo "  ok   not changed" || { echo "  FAIL"; grep "TTS from" $LOG/node.log; fail; }
+
+echo "==== Link announcements: off unless AMP_LINK_ANNOUNCEMENTS=ON"
+# The caller links 999999 to 999998 (another node of the hub) with *3: whoever gave the
+# command would be told "Node 9 9 9 9 9 8 connected."
+for setting in "" ON; do
+    rm -f /tmp/e2e/sp-links.json
+    start_node $HUB AMP_IAX_PORT=4570 AMP_NODE1_NUMBER=999998 AMP_LINKS_FILE=/tmp/e2e/sp-links.json \
+        ${setting:+AMP_LINK_ANNOUNCEMENTS=$setting}
+    STREAM_CALLERS_PORT_BASE=4700 STREAM_CALLERS_ALLOW_END=1 STREAM_CALLERS_SCRIPT="0:1:talk=off,1:1:dtmf=*3999998" \
+        $CALLERS 127.0.0.1:4570/999999 6 440 0.2 > $LOG/dtmf.log 2>&1
+    grep -q "Link: dialing 999998" $LOG/node.log || { echo "  FAIL the *3 didn't dial"; fail; }
+    if [ -z "$setting" ]; then
+        grep -q 'TTS request: "Node 9 9 9 9 9 8 connected."' $LOG/node.log && { echo "  FAIL announced"; fail; } \
+            || echo "  ok   not announced (the default)"
+    else
+        grep -q 'TTS request: "Node 9 9 9 9 9 8 connected."' $LOG/node.log && echo "  ok   announced with ON" \
+            || { echo "  FAIL"; grep "TTS request" $LOG/node.log; fail; }
+    fi
+done
+finish

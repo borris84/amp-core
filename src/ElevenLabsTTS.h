@@ -1,0 +1,67 @@
+/**
+ * Copyright (C) 2026, Ampersand project contributors
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+#pragma once
+
+#include <cstdint>
+#include <deque>
+#include <map>
+#include <string>
+#include <vector>
+
+namespace kc1fsz {
+    namespace amp {
+
+/**
+ * Speech from ElevenLabs: POST <url>/v1/text-to-speech/<voice>?output_format=
+ * pcm_48000 with the API key in xi-api-key, {"text", "model_id"} in the body,
+ * 48 kHz 16-bit mono back. What was said before is kept (the last 64 phrases)
+ * so that it isn't paid for again. Not thread-safe (the TTS thread uses it).
+ */
+class ElevenLabsTTS {
+public:
+
+    struct Config {
+        std::string apiKey;
+        std::string voiceId;
+        std::string model = "eleven_v4_turbo";
+        std::string url = "https://api.elevenlabs.io";
+        long timeoutSec = 20;
+    };
+
+    explicit ElevenLabsTTS(const Config& c) : _config(c) { }
+
+    bool configured() const { return !_config.apiKey.empty() && !_config.voiceId.empty(); }
+    const Config& config() const { return _config; }
+
+    /**
+     * @param pcm48k The speech (48 kHz).
+     * @param cached True if it came from what was said before.
+     * @returns false (and why) if there is none.
+     */
+    bool synthesize(const std::string& text, std::vector<int16_t>& pcm48k, bool& cached,
+        std::string& err);
+
+private:
+
+    Config _config;
+    std::map<std::string, std::vector<int16_t>> _cache;
+    std::deque<std::string> _order;
+    static const unsigned CACHE_MAX = 64;
+};
+
+    }
+}

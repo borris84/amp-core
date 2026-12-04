@@ -19,9 +19,16 @@
 #include <fstream>
 #include <thread>
 #include <chrono>
+#include <algorithm>
 #include <cmath>
 
 #include <piper.h>
+
+#include <vector>
+#include <string>
+
+#include "ElevenLabsTTS.h"
+#include "Loudness.h"
 
 #include "kc1fsz-tools/Log.h"
 #include "kc1fsz-tools/Clock.h"
@@ -37,33 +44,6 @@ using namespace std;
 namespace kc1fsz {
 
     namespace amp {
-
-/**
- * Converts one block of 16K PCM to an audio Message (TTS_AUDIO) that is encoded in 48K LE.
- */
-static MessageCarrier makeTTSAudioMsg(const Message& req, 
-    const int16_t* pcm16, unsigned pcm16Len, amp::Resampler& ttsResampler) {
-
-    assert(pcm16Len == BLOCK_SIZE_16K);
-
-    // Up-convert to 48K
-    int16_t pcm48[BLOCK_SIZE_48K];
-    // NOTE: We are using a resampler that exists at a higher level to ensure
-    // smooth transitions between consecutive frames.
-    ttsResampler.resample(pcm16, BLOCK_SIZE_16K, pcm48, BLOCK_SIZE_48K);
-
-    /*
-    Transcoder_SLIN_48K trans;
-    uint8_t buf[BLOCK_SIZE_48K * sizeof(int16_t)];
-    trans.encode(pcm48, BLOCK_SIZE_48K, buf, BLOCK_SIZE_48K * sizeof(int16_t));
-    */
-
-    MessageCarrier res(Message::Type::TTS_AUDIO, CODECType::IAX2_CODEC_PCM_48K, 
-        BLOCK_SIZE_48K * sizeof(int16_t), (const uint8_t*)pcm48, 0, 0);
-    res.setSource(req.getDestBusId(), req.getDestCallId());
-    res.setDest(req.getSourceBusId(), req.getSourceCallId());
-    return res;
-}
 
 static void queueComfortNoise(const Message& req, unsigned ms,
     threadsafequeue2<MessageCarrier>* ttsQueueRes) {    
@@ -205,7 +185,28 @@ void ttsLoop(Log* loga, threadsafequeue2<MessageCarrier>* ttsQueueReq,
 
     log.info("Start TTS thread");
 
-    // #### TODO: ADD PRIORITY LOWER CODE
+    // Where the speech comes from: Piper (here), or ElevenLabs (AMP_TTS_ENGINE=
+    // ELEVENLABS), with Piper when ElevenLabs can't be reached
+    auto env = [](const char* n, const char* d) { 
+        const char* v = getenv(n); return std::string(v && v[0] ? v : d); };
+    ElevenLabsTTS::Config ec;
+    ec.apiKey = env("AMP_ELEVENLABS_API_KEY", "");
+    ec.voiceId = env("AMP_ELEVENLABS_VOICE_ID", "");
+    ec.model = env("AMP_ELEVENLABS_MODEL", "eleven_v4_turbo");
+    ec.url = env("AMP_ELEVENLABS_URL", "https://api.elevenlabs.io");
+    ElevenLabsTTS eleven(ec);
+    const bool useEleven = env("AMP_TTS_ENGINE", "PIPER") == "ELEVENLABS";
+    if (useEleven && !eleven.configured())
+        log.error("AMP_TTS_ENGINE=ELEVENLABS needs AMP_ELEVENLABS_API_KEY and AMP_ELEVENLABS_VOICE_ID: Piper is used");
+    else if (useEleven)
+        log.info("Speech from ElevenLabs (%s, voice %s), Piper if that fails", ec.model.c_str(), 
+            ec.voiceId.c_str());
+    // Speech is brought to this loudness (AMP_TTS_LUFS, OFF: as it comes)
+    const std::string lufsSetting = env("AMP_TTS_LUFS", "-23");
+    const bool normalize = lufsSetting != "OFF";
+    const double targetLufs = normalize ? atof(lufsSetting.c_str()) : 0;
+    if (normalize)
+        log.info("Speech is brought to %.1f LUFS", targetLufs);
 
     char path0[128];
     snprintf(path0, 128, "%s/en_US-amy-low.onnx", getenv("AMP_PIPER_DIR"));
@@ -217,17 +218,54 @@ void ttsLoop(Log* loga, threadsafequeue2<MessageCarrier>* ttsQueueReq,
     piper_synthesizer *synth = piper_create(path0, path1, path2);
     if (synth == 0) {
         log.error("Failed to initialize piper TTS");
-        return;
+        if (!(useEleven && eleven.configured()))
+            return;
     }
 
     // Change options here:
     // options.length_scale = 2;
     // options.speaker_id = 5;
-    piper_synthesize_options options = piper_default_synthesize_options(synth);
+    piper_synthesize_options options;
+    if (synth)
+        options = piper_default_synthesize_options(synth);
 
     // Used for converting TTS audio to 48k
     amp::Resampler ttsResampler;
     ttsResampler.setRates(16000, 48000);
+
+    // Piper's speech (16K), as 48K
+    auto piperSpeech = [&](const char* text, std::vector<int16_t>& pcm48) {
+        pcm48.clear();
+        if (!synth)
+            return false;
+        ttsResampler.reset();
+        piper_synthesize_start(synth, text, &options);
+        int16_t pcm16[BLOCK_SIZE_16K];
+        unsigned ptr = 0;
+        auto flush = [&]() {
+            int16_t out[BLOCK_SIZE_48K];
+            ttsResampler.resample(pcm16, BLOCK_SIZE_16K, out, BLOCK_SIZE_48K);
+            pcm48.insert(pcm48.end(), out, out + BLOCK_SIZE_48K);
+        };
+        piper_audio_chunk chunk;
+        while (piper_synthesize_next(synth, &chunk) != PIPER_DONE) {
+            for (unsigned i = 0; i < chunk.num_samples; i++) {
+                // Samples are in native float32 format
+                const float v = std::max(-1.0f, std::min(1.0f, chunk.samples[i]));
+                pcm16[ptr++] = (int16_t)(32767.0f * v);
+                if (ptr == BLOCK_SIZE_16K) {
+                    flush();
+                    ptr = 0;
+                }
+            }
+        }
+        if (ptr > 0) {
+            for (unsigned i = ptr; i < BLOCK_SIZE_16K; i++)
+                pcm16[i] = 0;
+            flush();
+        }
+        return true;
+    };
 
     // Processing loop
     while (runFlag->load()) {
@@ -243,37 +281,43 @@ void ttsLoop(Log* loga, threadsafequeue2<MessageCarrier>* ttsQueueReq,
 
                 log.info("TTS request: \"%s\"", payload->req);
 
-                // There is state here so reset at the start of new speech
-                ttsResampler.reset();
+                // The whole of the speech first (it is measured to set its loudness)
+                std::vector<int16_t> pcm48;
+                const char* from = "Piper";
+                bool ok = false;
+                if (useEleven && eleven.configured()) {
+                    std::string err;
+                    bool cached = false;
+                    ok = eleven.synthesize(payload->req, pcm48, cached, err);
+                    if (ok)
+                        from = cached ? "ElevenLabs (said before)" : "ElevenLabs";
+                    else
+                        log.error("ElevenLabs: %s (Piper is used)", err.c_str());
+                }
+                if (!ok)
+                    ok = piperSpeech(payload->req, pcm48);
+
+                if (ok && normalize) {
+                    double before = 0, after = 0;
+                    // (peaks kept under -1 dBFS)
+                    const double gain = Loudness::normalize48k(pcm48, targetLufs, -1.0, &before, &after);
+                    log.info("TTS from %s: %.1f LUFS, %+.1f dB to %.1f LUFS", from, before, gain, after);
+                } else if (ok)
+                    log.info("TTS from %s", from);
 
                 // Some pre-noise 
                 queueComfortNoise(req, payload->preSilenceMs, ttsQueueRes);
 
-                // Here is where the actual speech synthesis happens
-                piper_synthesize_start(synth, payload->req, &options);
-
-                // Take the results of the synthesis (floats) and put it into 16K LE frames.
-                int16_t pcm16[BLOCK_SIZE_16K];
-                unsigned pcm16Ptr = 0;
-                piper_audio_chunk chunk;
-
-                while (piper_synthesize_next(synth, &chunk) != PIPER_DONE) {
-                    for (unsigned i = 0; i < chunk.num_samples; i++) {
-                        // Samples are in native float32 format
-                        pcm16[pcm16Ptr++] = 32767.0f * chunk.samples[i];
-                        // Filled a whole frame?
-                        if (pcm16Ptr == BLOCK_SIZE_16K) {
-                            ttsQueueRes->push(makeTTSAudioMsg(req, pcm16, BLOCK_SIZE_16K, ttsResampler));
-                            pcm16Ptr = 0;
-                        }
-                    }
-                }
-
-                // Complete the the last block
-                if (pcm16Ptr > 0) {
-                    for (unsigned i = pcm16Ptr; i < BLOCK_SIZE_16K; i++) 
-                        pcm16[i] = 0;
-                    ttsQueueRes->push(makeTTSAudioMsg(req, pcm16, BLOCK_SIZE_16K, ttsResampler));
+                // 20 ms at a time (the last one filled out with silence)
+                for (size_t i = 0; i < pcm48.size(); i += BLOCK_SIZE_48K) {
+                    int16_t frame[BLOCK_SIZE_48K] = { 0 };
+                    const size_t n = std::min((size_t)BLOCK_SIZE_48K, pcm48.size() - i);
+                    std::copy(pcm48.begin() + i, pcm48.begin() + i + n, frame);
+                    MessageCarrier res(Message::Type::TTS_AUDIO, CODECType::IAX2_CODEC_PCM_48K, 
+                        BLOCK_SIZE_48K * sizeof(int16_t), (const uint8_t*)frame, 0, 0);
+                    res.setSource(req.getDestBusId(), req.getDestCallId());
+                    res.setDest(req.getSourceBusId(), req.getSourceCallId());
+                    ttsQueueRes->push(res);
                 }
 
                 // Some post-noise 
@@ -305,7 +349,8 @@ void ttsLoop(Log* loga, threadsafequeue2<MessageCarrier>* ttsQueueReq,
         }
     }
 
-    piper_free(synth);
+    if (synth)
+        piper_free(synth);
 
     log.info("End TTS thread");
 }

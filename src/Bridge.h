@@ -94,6 +94,11 @@ public:
 
     void setLocalNodeNumber(const char* nodeNumber);
     /**
+     * "Node ... connected/disconnected" spoken to the callers who just gave a
+     * command (on unless this turns it off).
+     */
+    void setLinkAnnouncements(bool on) { _linkAnnouncements = on; }
+    /**
      * Where calls to EchoLink stations go (node numbers 3 and 6 digits): the
      * EchoLink line of this node. 0: there's none (they go to the network).
      */
@@ -380,6 +385,7 @@ private:
     unsigned _netTestLineId;
     unsigned _networkDestLineId;
     unsigned _echoLinkLineId = 0;
+    bool _linkAnnouncements = true;
     unsigned _statsLineId;
     unsigned _simpleTtsLineId;
 
