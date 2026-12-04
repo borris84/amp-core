@@ -34,8 +34,12 @@ using json = nlohmann::json;
 namespace kc1fsz {
     namespace amp {
 
-static const char* CATEGORIES[5] = { "veryHigh", "high", "good", "low", "veryLow" };
-static const char* CATEGORY_NAMES[5] = { "very high", "high", "good", "low", "very low" };
+// The level categories (see Values::levelCategory). 0-4 are the five-level scale
+// (four thresholds); the seven-level one (six thresholds) adds 5-7.
+static const char* CATEGORIES[ParrotSummary::LEVEL_COUNT] = { "veryHigh", "high", "good", "low", 
+    "veryLow", "wayTooHigh", "criticallyHigh", "nothing" };
+static const char* CATEGORY_NAMES[ParrotSummary::LEVEL_COUNT] = { "very high", "high", "good", "low", 
+    "very low", "way, way too high", "critically high", "nothing" };
 
 // The values that can be used in a template
 static const char* VARIABLES[] = { "peak_db", "average_db", "level_name", "pl_hz", "pl_db", 
@@ -69,6 +73,11 @@ ParrotSummary::Blocks ParrotSummary::_defaults() {
     b["level.good"] = { "Level is good." };
     b["level.low"] = { "Level is low." };
     b["level.veryLow"] = { "Level is very low." };
+    b["level.wayTooHigh"] = { "Level is way, way too high." };
+    b["level.criticallyHigh"] = { "Level is critically high." };
+    // Said instead of everything else (and the recording isn't played) when 
+    // there was nothing to hear (below the lowest of six thresholds)
+    b["level.nothing"] = { "Sorry, I didn't hear anything." };
     b["tone"] = { "{pl} {dcs}" };
     b["pl"] = { "PL tone detected, {pl_hz} hertz, at {pl_db}." };
     b["dcs"] = { "DCS code detected, {dcs_code}{dcs_inverted}, at {dcs_db}." };
@@ -279,7 +288,7 @@ bool ParrotSummary::_parseDoc(const string& text, Blocks& blocks, unsigned& gapM
 
 bool ParrotSummary::load(const string& text, string& err) {
     Blocks blocks = _defaults();
-    unsigned gapMs = 500;
+    unsigned gapMs = DEFAULT_GAP_MS;
     if (!_parseDoc(text, blocks, gapMs, err))
         return false;
     if (!_check(blocks, err))
@@ -354,6 +363,16 @@ static string spaced(const string& s) {
 }
 
 int ParrotSummary::levelCategory(int peakDb, const vector<int>& t) {
+    // Seven levels: way too high, critically high, high, good, low, very low, nothing
+    if (t.size() >= 6) {
+        if (peakDb >= t.at(0)) return LEVEL_WAY_TOO_HIGH;
+        if (peakDb >= t.at(1)) return LEVEL_CRITICALLY_HIGH;
+        if (peakDb >= t.at(2)) return 1;
+        if (peakDb >= t.at(3)) return 2;
+        if (peakDb >= t.at(4)) return 3;
+        if (peakDb >= t.at(5)) return 4;
+        return LEVEL_NOTHING;
+    }
     if (t.size() < 4)
         return -1;
     if (peakDb >= t.at(0)) return 0;
@@ -370,7 +389,7 @@ bool ParrotSummary::_variable(const string& name, const Values& v, string& out) 
     } else if (name == "average_db") {
         out = spokenDb(v.averageDb);
     } else if (name == "level_name") {
-        if (v.levelCategory < 0 || v.levelCategory > 4)
+        if (v.levelCategory < 0 || v.levelCategory >= LEVEL_COUNT)
             return false;
         out = CATEGORY_NAMES[v.levelCategory];
     } else if (name == "pl_hz") {
@@ -448,7 +467,7 @@ void ParrotSummary::_renderText(const string& tmpl, const Values& v, vector<Item
             parsePause(t.text, ms, hasMs);
             out.push_back({ Piece::PAUSE, "", ms });
         } else if (t.text == "level") {
-            if (v.levelCategory >= 0 && v.levelCategory <= 4)
+            if (v.levelCategory >= 0 && v.levelCategory < LEVEL_COUNT)
                 _renderBlock(string("level.") + CATEGORIES[v.levelCategory], v, out, depth);
         } else if (isVariable(t.text)) {
             string s;
@@ -503,7 +522,12 @@ static void splitText(const string& s, unsigned maxLen, vector<string>& out) {
 vector<ParrotSummary::Piece> ParrotSummary::build(const Values& values) {
 
     vector<Item> items;
-    _renderBlock("summary", values, items, 0);
+    // Nothing to hear: only that is said, and there is no recording to play
+    if (values.levelCategory == LEVEL_NOTHING)
+        _renderBlock("level.nothing", values, items, 0);
+    else
+        _renderBlock("summary", values, items, 0);
+    const bool nothing = values.levelCategory == LEVEL_NOTHING;
 
     // Text between the audio and the pauses
     vector<Piece> pieces;
@@ -538,15 +562,22 @@ vector<ParrotSummary::Piece> ParrotSummary::build(const Values& values) {
     }
     flush();
     // The recording is played at the end unless the template puts it somewhere
-    if (!haveAudio) {
+    // (or there was nothing to hear: it isn't played at all)
+    if (nothing) {
+        pieces.erase(std::remove_if(pieces.begin(), pieces.end(), 
+            [](const Piece& p) { return p.kind == Piece::AUDIO; }), pieces.end());
+    } else if (!haveAudio) {
         Piece x;
         x.kind = Piece::AUDIO;
         pieces.push_back(x);
     }
 
-    // A pause between the speech and the recording, unless there is one
+    // A pause between the speech and the recording, unless there is one.
+    // (A pause of no time isn't one.)
     vector<Piece> result;
     for (const Piece& p : pieces) {
+        if (p.kind == Piece::PAUSE && p.ms == 0)
+            continue;
         if (!result.empty() && _gapMs > 0) {
             const Piece::Kind prev = result.back().kind;
             if ((prev == Piece::TEXT && p.kind == Piece::AUDIO) ||

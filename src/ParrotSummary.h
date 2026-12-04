@@ -75,8 +75,10 @@ public:
     struct Values {
         float peakDb = -96;
         float averageDb = -96;
-        // 0 very high, 1 high, 2 good, 3 low, 4 very low, -1 if the levels aren't 
-        // being judged
+        // 0 very high, 1 high, 2 good, 3 low, 4 very low, and on the seven-level
+        // scale 5 way too high, 6 critically high, 7 nothing (nothing to hear: 
+        // only "level.nothing" is said and the recording isn't played). -1 if 
+        // the levels aren't being judged.
         int levelCategory = -1;
         bool havePl = false;
         float plHz = 0, plDb = 0;
@@ -94,6 +96,13 @@ public:
         std::string text;
         unsigned ms = 0;
     };
+
+    static constexpr int LEVEL_WAY_TOO_HIGH = 5;
+    static constexpr int LEVEL_CRITICALLY_HIGH = 6;
+    static constexpr int LEVEL_NOTHING = 7;
+    static constexpr int LEVEL_COUNT = 8;
+    // The pause between the speech and the recording unless gapMs says
+    static constexpr unsigned DEFAULT_GAP_MS = 0;
 
     // The longest piece of text that goes into one TTS request
     static constexpr unsigned MAX_TEXT_LEN = 230;
@@ -124,7 +133,8 @@ public:
     /** All of the text, as one string (for the log and tests). */
     static std::string text(const std::vector<Piece>& pieces);
 
-    /** Turns the peak dBFS into the category (see Values). */
+    /** Turns a level (dBFS: the peak or the average) into the category (see 
+        Values): four thresholds for five levels, six for seven. */
     static int levelCategory(int peakDb, const std::vector<int>& thresholds);
 
     /** "minus 12db", "less than minus 40db" or "0db". */
@@ -147,7 +157,7 @@ private:
         unsigned depth, bool& failed);
 
     Blocks _blocks;
-    unsigned _gapMs = 500;
+    unsigned _gapMs = DEFAULT_GAP_MS;
     std::map<std::string, size_t> _last;
     std::mt19937 _rng;
     std::string _path;

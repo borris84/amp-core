@@ -200,7 +200,13 @@ public:
         const double after = window(L1, 14800, 15900, false, &n3);
         // The playback: A stops at 16s, the parrot waits 5s of silence,
         // reports levels, then plays back 10s
-        const double playback = window(L1, 25000, 31000, false, &n4);
+        // (when it starts depends on how long the speech before it is: count
+        // the frames of A's tone from A's end until L1 leaves)
+        unsigned playbackFrames = 0;
+        for (const auto& f : _s[L1].rx)
+            if (f.ms >= _j + A_TALK_END + 1000 && f.ms < _j + L1_EXIT && f.db1k > -30)
+                playbackFrames++;
+        n4 = playbackFrames;
 
         // The prompt: A's tone (steady at about -12 dBFS) isn't heard under it
         unsigned promptFrames = 0, promptTone = 0;
@@ -219,7 +225,7 @@ public:
              << " dBFS (" << n2 << " frames), duck " << (before - during)
              << " dB (set " << duckDb << ")" << endl;
         cout << "L1 after L2 stops: A " << after << " dBFS (" << n3 << " frames)" << endl;
-        cout << "L1 hears the playback: " << playback << " dBFS (" << n4 << " frames)" << endl;
+        cout << "L1 hears the playback: " << n4 << " frames of A's tone" << endl;
         // L2 could only reach A while L2 talks, or in A's playback (if it 
         // had been recorded). The parrot's spoken prompts have 2 kHz content,
         // so the rest of the call isn't checked.
@@ -242,7 +248,7 @@ public:
         if (n2 < 80 || talker < -30) fail("L1 doesn't hear L2");
         if (fabs((before - during) - duckDb) > 3.0) fail("duck amount");
         if (n3 < 30 || fabs(after - before) > 3.0) fail("A doesn't come back after L2 stops");
-        if (n4 < 200 || playback < -30) fail("L1 doesn't hear the playback");
+        if (n4 < 250) fail("L1 doesn't hear the playback");
         if (a2k > -50 || a2kPlayback > -50) fail("A hears L2");
         if (_s[A].endMs == 0) fail("A's session didn't end at the limit");
         // L1 back in the parrot: its own playback, after it stops talking (5 s

@@ -72,7 +72,7 @@ int main(int, const char**) {
         ParrotSummary s;
         auto p = s.build(values());
         cout << shape(p) << endl;
-        CHECK(shape(p) == "\"Peak is minus 12db, Average is minus 17db. Level is good.\" | P500 | A");
+        CHECK(shape(p) == "\"Peak is minus 12db, Average is minus 17db. Level is good.\" | A");
         // Each level
         const char* names[] = { "very high", "high", "good", "low", "very low" };
         for (int c = 0; c < 5; c++)
@@ -110,6 +110,32 @@ int main(int, const char**) {
         CHECK(ParrotSummary::levelCategory(-30, t) == 3);
         CHECK(ParrotSummary::levelCategory(-31, t) == 4);
         CHECK(ParrotSummary::levelCategory(-5, {}) == -1);
+        // Seven levels (six thresholds, ex: on the average)
+        const vector<int> t7 = { -16, -19, -22, -30, -39, -59 };
+        CHECK(ParrotSummary::levelCategory(0, t7) == ParrotSummary::LEVEL_WAY_TOO_HIGH);
+        CHECK(ParrotSummary::levelCategory(-16, t7) == ParrotSummary::LEVEL_WAY_TOO_HIGH);
+        CHECK(ParrotSummary::levelCategory(-17, t7) == ParrotSummary::LEVEL_CRITICALLY_HIGH);
+        CHECK(ParrotSummary::levelCategory(-19, t7) == ParrotSummary::LEVEL_CRITICALLY_HIGH);
+        CHECK(ParrotSummary::levelCategory(-20, t7) == 1);
+        CHECK(ParrotSummary::levelCategory(-22, t7) == 1);
+        CHECK(ParrotSummary::levelCategory(-23, t7) == 2);
+        CHECK(ParrotSummary::levelCategory(-30, t7) == 2);
+        CHECK(ParrotSummary::levelCategory(-31, t7) == 3);
+        CHECK(ParrotSummary::levelCategory(-39, t7) == 3);
+        CHECK(ParrotSummary::levelCategory(-40, t7) == 4);
+        CHECK(ParrotSummary::levelCategory(-59, t7) == 4);
+        CHECK(ParrotSummary::levelCategory(-60, t7) == ParrotSummary::LEVEL_NOTHING);
+        CHECK(ParrotSummary::text(s.build(values(-12, -17, ParrotSummary::LEVEL_WAY_TOO_HIGH))) ==
+            "Peak is minus 12db, Average is minus 17db. Level is way, way too high.");
+        CHECK(ParrotSummary::text(s.build(values(-12, -17, ParrotSummary::LEVEL_CRITICALLY_HIGH))) ==
+            "Peak is minus 12db, Average is minus 17db. Level is critically high.");
+        // Nothing to hear: only that is said, and the recording isn't played
+        CHECK(shape(s.build(values(-50, -65, ParrotSummary::LEVEL_NOTHING))) == 
+            "\"Sorry, I didn't hear anything.\"");
+        string e2;
+        CHECK(s.load(R"({"blocks": {"level.nothing": "Nothing came through. {audio}"}})", e2));
+        CHECK(shape(s.build(values(-50, -65, ParrotSummary::LEVEL_NOTHING))) == "\"Nothing came through.\"");
+        CHECK(s.load("{}", e2));
     }
 
     // Any order, and the recording wherever it goes
@@ -121,26 +147,26 @@ int main(int, const char**) {
         CHECK(s.load(R"({"summary": "{tone} {audio} {level} {measurements}"})", err));
         auto p = s.build(v);
         cout << shape(p) << endl;
-        CHECK(shape(p) == "\"PL tone detected, 141 point 3 hertz, at minus 20db.\" | P500 | A | P500 | "
+        CHECK(shape(p) == "\"PL tone detected, 141 point 3 hertz, at minus 20db.\" | A | "
             "\"Level is good. Peak is minus 12db, Average is minus 17db.\"");
         // Audio first
         CHECK(s.load(R"({"summary": "{audio}{measurements}"})", err));
-        CHECK(shape(s.build(values())) == "A | P500 | \"Peak is minus 12db, Average is minus 17db.\"");
+        CHECK(shape(s.build(values())) == "A | \"Peak is minus 12db, Average is minus 17db.\"");
         // The pauses that are asked for replace the usual one
         CHECK(s.load(R"({"summary": "{level}{pause:1500}{audio}{pause}{peak}"})", err));
-        CHECK(shape(s.build(values())) == "\"Level is good.\" | P1500 | A | P500 | \"Peak is minus 12db\"");
+        CHECK(shape(s.build(values())) == "\"Level is good.\" | P1500 | A | \"Peak is minus 12db\"");
         CHECK(s.load(R"({"gapMs": 250, "summary": "{level} {audio} {peak}"})", err));
         CHECK(shape(s.build(values())) == "\"Level is good.\" | P250 | A | P250 | \"Peak is minus 12db\"");
         CHECK(s.load(R"({"gapMs": 0, "summary": "{level} {audio} {peak}"})", err));
         CHECK(shape(s.build(values())) == "\"Level is good.\" | A | \"Peak is minus 12db\"");
         // Without {audio} it's played at the end; with nothing to say it's just the recording
         CHECK(s.load(R"({"summary": "{peak}"})", err));
-        CHECK(shape(s.build(values())) == "\"Peak is minus 12db\" | P500 | A");
+        CHECK(shape(s.build(values())) == "\"Peak is minus 12db\" | A");
         CHECK(s.load(R"({"summary": "{tone}"})", err));
         CHECK(shape(s.build(values())) == "A");
         // Two recordings of the same thing are ok too
         CHECK(s.load(R"({"summary": "{audio} {level} {audio}"})", err));
-        CHECK(shape(s.build(values())) == "A | P500 | \"Level is good.\" | P500 | A");
+        CHECK(shape(s.build(values())) == "A | \"Level is good.\" | A");
     }
 
     // Blocks of your own, and the one that is only there if the template asks
@@ -151,16 +177,16 @@ int main(int, const char**) {
             "hi": ["Hey {node}!"]}, "summary": "{hi} {level} {playback} {audio}"})", err));
         auto v = values();
         v.node = "61057";
-        CHECK(shape(s.build(v)) == "\"Hey 6 1 0 5 7! Level is good. Here is what you sounded like.\" | P500 | A");
+        CHECK(shape(s.build(v)) == "\"Hey 6 1 0 5 7! Level is good. Here is what you sounded like.\" | A");
         // Not in the template: not said. (Without a node the greeting says nothing.)
         CHECK(s.load(R"({"blocks": {"playback": "Playback."}})", err));
         CHECK(ParrotSummary::text(s.build(values())).find("layback") == string::npos);
         // A phrase that needs something that isn't there says nothing
         CHECK(s.load(R"({"blocks": {"hi": "Hey {node}!"}, "summary": "{hi} {level} {audio}"})", err));
-        CHECK(shape(s.build(values())) == "\"Level is good.\" | P500 | A");
+        CHECK(shape(s.build(values())) == "\"Level is good.\" | A");
         // Braces in the text
         CHECK(s.load(R"({"summary": "{{braces}} {level} {audio}"})", err));
-        CHECK(shape(s.build(values())) == "\"{braces} Level is good.\" | P500 | A");
+        CHECK(shape(s.build(values())) == "\"{braces} Level is good.\" | A");
         // Blocks that use blocks, and the built-in ones can be replaced
         CHECK(s.load(R"({"blocks": {"peak": "Your peak was {peak_db}", "measurements": "{peak} and {average}."},
             "summary": "{measurements} {audio}"})", err));
