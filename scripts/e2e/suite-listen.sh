@@ -9,12 +9,15 @@ run() {  # label, duck dB, VAR=value ...
     $LISTEN 127.0.0.1:4570/999999 $duck > $LOG/lt.log 2>&1
     local rc=$?
     sed -n '/^-----/,$p' $LOG/lt.log | grep -vE "^(call-test|parrot-listen-test) I:" | grep -E "^(L1|A |PASS|FAIL)"
+    grep -q "leaving the listen channel" $LOG/node.log && echo "L1 left the listen channel (0 again)"
     return $rc
 }
 run "limit 30 s, listen on, duck 20 dB" 20 AMP_PARROT_SESSION_LIMIT_SEC=30 AMP_PARROT_LISTEN=ON \
     AMP_PARROT_LISTEN_DUCK_DB=20 || fail
-run "duck 10 dB" 10 AMP_PARROT_SESSION_LIMIT_SEC=30 AMP_PARROT_LISTEN=ON \
-    AMP_PARROT_LISTEN_DUCK_DB=10 || fail
+grep -q 'TTS request: "Back to the parrot."' $LOG/node.log && echo "said: Back to the parrot." || fail
+run "duck 10 dB, nothing said going back" 10 AMP_PARROT_SESSION_LIMIT_SEC=30 AMP_PARROT_LISTEN=ON \
+    AMP_PARROT_LISTEN_DUCK_DB=10 AMP_PARROT_LISTEN_EXIT_PROMPT= || fail
+grep -q 'TTS request: "Back to the parrot."' $LOG/node.log && fail || echo "nothing said going back"
 # These two are expected to fail the listen test: the point is what happens instead
 echo "---- listen channel off: 0 does nothing, callers stay parrot callers"
 run "listen off" 20 AMP_PARROT_SESSION_LIMIT_SEC=30 AMP_PARROT_LISTEN=OFF && { echo "UNEXPECTED: passed"; fail; }

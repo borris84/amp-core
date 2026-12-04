@@ -792,8 +792,20 @@ void Bridge::_runTap() {
     unsigned n = 0;
     for (unsigned i = 0; i < _calls.size() && n < 64; i++) {
         const BridgeCall& c = _calls[i];
-        if (!c.isActive() || c.isListen())
+        if (!c.isActive())
             continue;
+        // The listen channel: only what the listeners say, when that's wanted
+        // (what they hear is the parrot sessions, which are streamed already)
+        if (c.isListen()) {
+            if (!_parrotListenStream)
+                continue;
+            BridgeTapSource& s = sources[n++];
+            s.id = i;
+            s.name = c._remoteNodeNumber.c_str();
+            s.a = c._stageInSet ? c._stageIn : nullptr;
+            s.b = nullptr;
+            continue;
+        }
         // What is said in a channel of its own isn't streamed
         if (c.isNormal() && c.getChannel() != 0)
             continue;

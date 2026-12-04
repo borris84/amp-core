@@ -200,4 +200,24 @@ start_node $HUB AMP_IAX_PORT=4570 AMP_CONTROL_SOCKET=$PSOCK AMP_STREAM_POSITIONS
     AMP_STREAM_POSITIONS="1001:50" $(streams hub)
 $PRX "stream positions" | grep -q "1001 -100" && grep -q "AMP_STREAM_POSITIONS isn't used" $LOG/node.log \
     && echo "  ok   1001 is still at -100" || { echo "  FAIL"; $PRX "stream positions"; fail; }
+
+echo "==== 9. The parrot's listen channel in the stream: off, then only what listeners say"
+# parrot-listen-test: A (a parrot caller) says 1 kHz; listener L2 says 2 kHz for 3 s
+listen_capture() {  # AMP_PARROT_LISTEN_STREAM value
+    start_node $PARROT AMP_PARROT_SESSION_LIMIT_SEC=30 AMP_PARROT_LISTEN=ON \
+        AMP_PARROT_LISTEN_STREAM=$1 $(streams parrot)
+    wait_mounts 3 45 || fail
+    rm -f $LOG/mono.mp3
+    curl -s --max-time 90 http://127.0.0.1:8000/mono.mp3 -o $LOG/mono.mp3 &
+    $LISTEN 127.0.0.1:4570/999999 20 > $LOG/lt.log 2>&1 || { grep -E "^(FAIL|PASS)" $LOG/lt.log; fail; }
+    pkill -f "curl -s --max-time 90" 2>/dev/null
+    sleep 1
+}
+echo "---- AMP_PARROT_LISTEN_STREAM off: the listener isn't streamed, the parrot caller is"
+listen_capture OFF
+$CHECK run $LOG/mono.mp3 2000 max 2.0 || fail
+$CHECK run $LOG/mono.mp3 1000 min 5.0 || fail
+echo "---- AMP_PARROT_LISTEN_STREAM=ON: the listener's 3 s are streamed"
+listen_capture ON
+$CHECK run $LOG/mono.mp3 2000 min 2.5 || fail
 finish_suite

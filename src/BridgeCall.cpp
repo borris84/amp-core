@@ -552,6 +552,12 @@ void BridgeCall::consume(const Message& frame) {
                 _log->info("Done");
                 _parrotState = ParrotState::PLAYING_AFTER_RECORD;            
             }
+        } else if (_mode == Mode::LISTEN) {
+            // 0 again: back to the parrot
+            if (symbol == '0') {
+                _log->info("Call %u/%d leaving the listen channel", _lineId, _callId);
+                _leaveListenMode();
+            }
         } else if (_mode == Mode::PROGRAM) {
             if (symbol == '6') {
                 _countCommand("6");
@@ -947,6 +953,35 @@ void BridgeCall::_enterListenMode() {
         requestTTS(_bridge->_parrotListenPrompt.c_str());
 }
 
+void BridgeCall::_leaveListenMode() {
+    _mode = Mode::PARROT;
+    _playQueue = std::queue<PCM16Frame>();
+    _captureQueue = std::queue<PCM16Frame>();
+    _captureQueueDepth = 0;
+    // The session limit starts again
+    _callStartMs = _clock->timeMs();
+    _callMaxDurationMs = _permanent ? 0 : _bridge->_parrotSessionLimitMs;
+    // No greeting or network test again: the prompt (if any), then waiting
+    // for the caller to talk
+    if (!_bridge->_parrotListenExitPrompt.empty()) {
+        requestTTS(_bridge->_parrotListenExitPrompt.c_str());
+        _parrotState = ParrotState::TTS_GREETING_1;
+    } else {
+        _parrotState = ParrotState::WAITING_FOR_RECORD;
+    }
+    _parrotStateStartMs = _clock->time();
+}
+
+std::string BridgeCall::_pingPrompt(int ms) const {
+    std::string text = _bridge->_parrotPingText.empty() ? 
+        "Network test succeeded. Ping time {ms} milliseconds." : _bridge->_parrotPingText;
+    const std::string n = std::to_string(ms);
+    size_t at;
+    while ((at = text.find("{ms}")) != std::string::npos)
+        text.replace(at, 4, n);
+    return text + " ";
+}
+
 void BridgeCall::_processListenAudio(const Message& msg) {
     // Same as conference mode: stage it for the Bridge to mix
     _processNormalAudio(msg);
@@ -1079,11 +1114,7 @@ void BridgeCall::_parrotAudioRateTick(uint32_t tickMs) {
                 prompt += "Node is unregistered. ";
             else {
                 if (_netTestResult.code == 0) {
-                    prompt += "Network test succeeded. ";
-                    char msg[64];
-                    snprintf(msg, 64, "Ping time %d milliseconds. ", 
-                        _netTestResult.pokeTimeMs);
-                    prompt += msg;
+                    prompt += _pingPrompt(_netTestResult.pokeTimeMs);
                 }
                 else if (_netTestResult.code == -99) {
                     // Do nothing

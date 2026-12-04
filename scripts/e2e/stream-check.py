@@ -13,6 +13,10 @@
       With "peak", also requires that the audio never clips and that the 
       limiter is holding it at its ceiling.
 
+  stream-check.py run <mp3> <hz> <min|max> <seconds>
+      The longest stretch of the stream (mono, in 100 ms steps) that carries a
+      steady tone at hz (above -40 dBFS): at least (min) or under (max) seconds.
+
 Exit status 0 if everything passed.
 """
 import math, struct, subprocess, sys, tempfile, os
@@ -190,9 +194,28 @@ def cmd_tones(mp3, kind, hzs, want_peak, positions=None):
         # The tones add up to well over full scale, so the limiter has to be working
         check(db > -3.0, "limiter holds the level up under the ceiling")
 
+def cmd_run(mp3, hz, kind, seconds):
+    rate, chans = decode(mp3)
+    x = chans[0]
+    step = rate // 10
+    longest = run = 0
+    for t in range(0, len(x) - step, step):
+        if goertzel_db(x[t:t + step], rate, hz) > -40:
+            run += 1
+            longest = max(longest, run)
+        else:
+            run = 0
+    print("%s: %.1f s decoded, longest %d Hz stretch %.1f s" % (mp3, len(x) / rate, hz, longest / 10))
+    if kind == "min":
+        check(longest / 10 >= seconds, "%d Hz for at least %.1f s" % (hz, seconds))
+    else:
+        check(longest / 10 < seconds, "%d Hz for under %.1f s" % (hz, seconds))
+
 def main():
     a = sys.argv
-    if len(a) >= 6 and a[1] == "header":
+    if len(a) >= 6 and a[1] == "run":
+        cmd_run(a[2], int(a[3]), a[4], float(a[5]))
+    elif len(a) >= 6 and a[1] == "header":
         cmd_header(a[2], int(a[3]), int(a[4]), int(a[5]))
     elif len(a) >= 5 and a[1] == "tones":
         # Options: "peak" (check the limiter), "pos=1,0,-0.5" (where each call should be,

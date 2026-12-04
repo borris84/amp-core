@@ -31,6 +31,9 @@
  * - L1 hears the parrot's playback of A afterwards (the parrot's output).
  * - A never hears L2.
  * - A's session ends at the session limit, but L1/L2 stay connected.
+ * - L1 presses 0 again (back to the parrot), talks (1 kHz) for 4 seconds and
+ *   hears the parrot play it back; L1 isn't disconnected (its session limit
+ *   starts again).
  *
  * Usage: parrot-listen-test <host:port/node> [duckDb]
  */
@@ -70,7 +73,10 @@ static const double RATE = 16000;
 // Relative to J, the time both listeners have pressed 0
 static const unsigned A_TALK_START = 6000, A_TALK_END = 16000;
 static const unsigned L2_TALK_START = 11000, L2_TALK_END = 14000;
-static const unsigned END_MS = 46000;
+// L1 goes back to the parrot
+static const unsigned L1_EXIT = 36000;
+static const unsigned L1_TALK_START = 40000, L1_TALK_END = 44000;
+static const unsigned END_MS = 64000;
 
 static LineIAX2::Call callSpace[SIDES][2];
 
@@ -142,13 +148,7 @@ public:
         for (unsigned side : { (unsigned)L1, (unsigned)L2 }) {
             Side& s = _s[side];
             if (!s.pressed && ((s.lastRxMs && now > s.lastRxMs + 1500) || now > s.upMs + 15000)) {
-                PayloadDtmfGen p;
-                p.symbol = '0';
-                MessageWrapper m(Message::Type::SIGNAL, Message::SignalType::DTMF_GEN,
-                    sizeof(p), (const uint8_t*)&p, 0, 0);
-                m.setSource(LINE_ID_TEST, 0);
-                m.setDest(LINE_ID_BASE + side, s.callId);
-                s.line->consume(m);
+                _press(side, '0');
                 s.pressed = true;
                 _log.info("%s pressed 0", NAMES[side]);
             }
@@ -160,6 +160,12 @@ public:
         if (_j == 0)
             return;
         const uint64_t t = now - _j;
+        if (t >= L1_EXIT && !_l1Exited) {
+            _press(L1, '0');
+            _l1Exited = true;
+            _log.info("L1 pressed 0 again (back to the parrot)");
+        }
+        _talk(L1, t >= L1_TALK_START && t < L1_TALK_END, 1000, tickMs);
         _talk(A, t >= A_TALK_START && t < A_TALK_END, 1000, tickMs);
         _talk(L2, t >= L2_TALK_START && t < L2_TALK_END, 2000, tickMs);
     }
@@ -225,6 +231,14 @@ public:
         if (n4 < 200 || playback < -30) fail("L1 doesn't hear the playback");
         if (a2k > -50 || a2kPlayback > -50) fail("A hears L2");
         if (_s[A].endMs == 0) fail("A's session didn't end at the limit");
+        // L1 back in the parrot: its own playback, after it stops talking (5 s
+        // of quiet, the level report, then the 4 s recording)
+        unsigned l1Back = 0;
+        for (const auto& f : _s[L1].rx)
+            if (f.ms >= _j + L1_TALK_END + 1000 && f.db1k > -30)
+                l1Back++;
+        cout << "L1 back in the parrot: " << l1Back << " frames of its playback" << endl;
+        if (l1Back < 150) fail("L1 didn't get back to the parrot");
         if (_s[L1].endMs || _s[L2].endMs) fail("a listener was disconnected");
         cout << (ok ? "PASS" : "FAIL") << endl;
         return ok;
@@ -244,6 +258,17 @@ private:
         vector<RxFrame> rx;
         uint64_t sampleIx = 0;
     };
+
+    void _press(unsigned side, char symbol) {
+        Side& s = _s[side];
+        PayloadDtmfGen p;
+        p.symbol = symbol;
+        MessageWrapper m(Message::Type::SIGNAL, Message::SignalType::DTMF_GEN,
+            sizeof(p), (const uint8_t*)&p, 0, 0);
+        m.setSource(LINE_ID_TEST, 0);
+        m.setDest(LINE_ID_BASE + side, s.callId);
+        s.line->consume(m);
+    }
 
     void _talk(unsigned side, bool on, double hz, uint32_t tickMs) {
         Side& s = _s[side];
@@ -266,6 +291,7 @@ private:
     Clock& _clock;
     Side _s[SIDES];
     uint64_t _j = 0;
+    bool _l1Exited = false;
 };
 
 int main(int argc, const char** argv) {

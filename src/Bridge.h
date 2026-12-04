@@ -176,6 +176,26 @@ public:
      */
     void setParrotListen(bool enabled, const char* prompt, float duckDb);
 
+    /**
+     * @param prompt Spoken to a listener who presses 0 again to go back to the
+     * parrot (empty: nothing is said).
+     */
+    void setParrotListenExitPrompt(const char* prompt) { 
+        _parrotListenExitPrompt = prompt ? prompt : ""; }
+
+    /**
+     * @param on True: what the listeners say goes into the Icecast stream (which
+     * already carries the parrot sessions, so their audio isn't added again).
+     */
+    void setParrotListenStream(bool on) { _parrotListenStream = on; }
+
+    /**
+     * What the parrot says after a successful network test. {ms} is replaced by
+     * the ping time in milliseconds. Empty: the default
+     * ("Network test succeeded. Ping time {ms} milliseconds.").
+     */
+    void setParrotPingText(const char* text) { _parrotPingText = text ? text : ""; }
+
     void setParrotLevelThresholds(std::vector<int>& thresholds);
 
     /**
@@ -422,6 +442,9 @@ private:
     void _reloadParrotSummary();
     bool _parrotListenEnabled = false;
     std::string _parrotListenPrompt;
+    std::string _parrotListenExitPrompt = "Back to the parrot.";
+    bool _parrotListenStream = false;
+    std::string _parrotPingText;
     // Gain applied to the parrot audio while a listener is talking
     float _parrotListenDuckGain = 0.1f;
     // The current gain, which moves toward the target a frame at a time

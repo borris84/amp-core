@@ -436,6 +436,8 @@ private:
     // ----- Parrot Listen Channel Related -------------------------------------
 
     void _enterListenMode();
+    void _leaveListenMode();
+    std::string _pingPrompt(int ms) const;
     void _processListenAudio(const Message& msg);
 
     // What a PARROT call sent to its caller this tick (playback, prompts), 
