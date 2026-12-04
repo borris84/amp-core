@@ -32,6 +32,9 @@
  *                               fraction), starting 2 seconds after all are up.
  *   STREAM_CALLERS_DTMF=digits  The first call presses these keys, 1 second after 
  *                               all are up.
+ *   STREAM_CALLERS_FIRST=n      The first call's node number (default 1001; the others follow).
+ *   STREAM_CALLERS_PRINT_LINKS=1  Print "LINKS <call> <list>" when the list of links a
+ *                               call is told (app_rpt's "L") changes.
  *   STREAM_CALLERS_PORT_BASE=n  First local UDP port (default 4620). Use a different one for
  *                               each run against the same node while earlier calls are still up.
  *   STREAM_CALLERS_PL=hz        Every call also sends this CTCSS (PL) tone under its audio.
@@ -171,6 +174,17 @@ public:
             if (_timeline && side == 0 && _talkStartMs != 0 && _lastRxMs > _talkStartMs + _talkMs &&
                 msg.size() == 640)
                 _classifyRx(msg);
+        }
+        else if (msg.isSignal(Message::SignalType::LINK_REPORT)) {
+            if (getenv("STREAM_CALLERS_PRINT_LINKS")) {
+                const string list((const char*)msg.body(), msg.size());
+                if (!s.linksSeen || list != s.lastLinks) {
+                    s.linksSeen = true;
+                    s.lastLinks = list;
+                    printf("LINKS %u [%s]\n", side + 1, list.c_str());
+                    fflush(stdout);
+                }
+            }
         }
         else if (msg.isSignal(Message::SignalType::CALL_END)) {
             if (s.up && !s.ended) {
@@ -324,6 +338,8 @@ private:
         LineIAX2* line = nullptr;
         bool up = false, ended = false;
         unsigned callId = 0;
+        bool linksSeen = false;
+        std::string lastLinks;
         BridgeOut out;
         uint64_t sampleIx = 0;
         double dcsLp = 0;
@@ -534,7 +550,9 @@ int main(int argc, const char** argv) {
             unsigned side;
             while (tester.nextCallDue(side)) {
                 char local[16];
-                snprintf(local, sizeof(local), "%u", 1001 + side);
+                const unsigned first = getenv("STREAM_CALLERS_FIRST") ? 
+                    (unsigned)atoi(getenv("STREAM_CALLERS_FIRST")) : 1001;
+                snprintf(local, sizeof(local), "%u", first + side);
                 if (lines[side]->call(local, target.c_str(), CODEC) != 0)
                     log.error("Call %u failed to start", side + 1);
             }

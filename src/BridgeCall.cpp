@@ -269,6 +269,7 @@ void BridgeCall::reset() {
     _echoScale = 2048;
     _sourceAddrValidated = false;
     _appClient = false;
+    _backdoor = false;
     _peerIp.clear();
     _peerPort = 0;
     _originated = false;

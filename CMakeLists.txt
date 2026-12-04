@@ -110,6 +110,7 @@ add_executable(protocol-test
   src/RegisterTask.cpp
   src/Line.cpp
   src/LineIAX2.cpp
+  src/PrivateNodes.cpp
   src/IAX2FrameFull.cpp
   src/IAX2Util.cpp
   kc1fsz-tools-cpp/src/Common.cpp
@@ -476,6 +477,7 @@ add_executable(load-server-1
   src/EventLoop.cpp
   src/MultiRouter.cpp
   src/LineIAX2.cpp
+  src/PrivateNodes.cpp
   src/Transcoder_G711_ULAW.cpp
   src/Transcoder_SLIN_48K.cpp
   src/Transcoder_SLIN_16K.cpp
@@ -545,6 +547,7 @@ add_executable(load-client-1
   src/EventLoop.cpp
   src/MultiRouter.cpp
   src/LineIAX2.cpp
+  src/PrivateNodes.cpp
   src/Transcoder_G711_ULAW.cpp
   src/Transcoder_SLIN_48K.cpp
   src/Transcoder_SLIN_16K.cpp
@@ -725,6 +728,7 @@ target_include_directories(audio-file-test PRIVATE src include kc1fsz-tools-cpp/
 add_executable(call-test
   src/tests/call-test.cpp
   src/LineIAX2.cpp
+  src/PrivateNodes.cpp
   src/LineIAX2_base.cpp
   src/IAX2Util.cpp
   src/IAX2FrameFull.cpp
@@ -778,6 +782,7 @@ target_link_libraries(call-test -lopus -lgsm)
 add_executable(parrot-listen-test
   src/tests/parrot-listen-test.cpp
   src/LineIAX2.cpp
+  src/PrivateNodes.cpp
   src/LineIAX2_base.cpp
   src/IAX2Util.cpp
   src/IAX2FrameFull.cpp

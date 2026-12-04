@@ -55,6 +55,7 @@ struct udphdr {
 
 #include "LineIAX2.h"
 #include "LinksFile.h"
+#include "PrivateNodes.h"
 #include "IAX2FrameFull.h"
 #include "IAX2Util.h"
 #include "MessageConsumer.h"
@@ -340,6 +341,7 @@ int LineIAX2::call(const char* localNumber, const char* targetNode,
         // Check to see if there is a mapping in the local registry.
         // Presumably this would be used for private nodes.
         fixedstring localTarget;
+        std::string privateUri;
         if (_locReg && _locReg->lookup(targetNode, localTarget)) {
             _log.info("Local registry was used %s -> %s", targetNode, localTarget.c_str());
             targetParams = parseIAXURI(localTarget.c_str());
@@ -351,6 +353,11 @@ int LineIAX2::call(const char* localNumber, const char* targetNode,
                 _iaxListenPort, targetNode);
             _log.info("%s is a node on this port: %s", targetNode, uri);
             targetParams = parseIAXURI(uri);
+        }
+        // A private node: its URI
+        else if (_privateNodes && _privateNodes->lookup(targetNode, privateUri)) {
+            _log.info("%s is a private node: %s", targetNode, privateUri.c_str());
+            targetParams = parseIAXURI(privateUri.c_str());
         }
         // If there is no local mapping then all we have is the node number
         else 
@@ -1059,6 +1066,17 @@ void LineIAX2::_processFullFrame(const uint8_t* potentiallyDangerousBuf,
             call.callingName = callingName;
             call.trunkChannel = trunkChannel;
             call.trunk = !_trunkUser.empty() && !_trunkSecret.empty() && callingUser == _trunkUser.c_str();
+            // A node can have its own authentication mode (AMP_NODE<n>_AUTHMODE), a
+            // back door number its node's
+            {
+                const std::string called = targetNumber.c_str();
+                auto bd = _backdoorOf.find(called);
+                call.backdoor = bd != _backdoorOf.end();
+                auto m = _nodeAuth.find(call.backdoor ? bd->second : called);
+                const int mode = m == _nodeAuth.end() ? 0 : m->second;
+                call.authRequired = mode == 1 ? false : mode == 2 ? true : _authenticationRequired;
+                call.authChecked = mode == 1 ? false : mode == 2 ? true : _authenticationChecked;
+            }
             if (isAppCall) {
                 call.appClient = true;
                 // The app doesn't have a node number. Until it is validated 
@@ -1115,7 +1133,36 @@ void LineIAX2::_processFullFrame(const uint8_t* potentiallyDangerousBuf,
                 call.password = APPAUTH_SECRET;
                 _sendMD5AuthReq(call);
             }
-            else if (!_authenticationRequired && !_authenticationChecked) {
+            // This machine's own nodes, linked to each other over the loopback
+            // (ex: EchoLink's node and the conference): they are who they say
+            else if (_isLoopback(peerAddr) && _nodeLines.count(callingNumber.c_str())) {
+                _log.info("Call from %s, a node of this program (the loopback)", callingNumber.c_str());
+                call.setState(Call::State::STATE_CALLER_VALIDATED);
+                call.isRegistered = true;
+                call.active = true;
+            }
+            // A private node (rpt.conf's [nodes]): it is let in from its own host
+            else if (_privateNodes && _privateNodes->has(callingNumber.c_str())) {
+                char ip[64];
+                formatIPAddr(peerAddr, ip, sizeof(ip));
+                if (_privateNodes->fromAddress(callingNumber.c_str(), ip)) {
+                    _log.info("Call from private node %s at %s", callingNumber.c_str(), ip);
+                    call.setState(Call::State::STATE_CALLER_VALIDATED);
+                    call.isRegistered = true;
+                    call.active = true;
+                } else if (call.authRequired) {
+                    _log.info("Call from private node %s rejected: %s isn't its address", 
+                        callingNumber.c_str(), ip);
+                    _sendREJECT(destCallId, peerAddr, "Authentication failed");
+                    call.reset();
+                } else {
+                    _log.info("Call from private node %s at %s (not its address, not required)",
+                        callingNumber.c_str(), ip);
+                    call.setState(Call::State::STATE_CALLER_VALIDATED);
+                    call.active = true;
+                }
+            }
+            else if (!call.authRequired && !call.authChecked) {
                 _log.info("No authentication");
                 call.setState(Call::State::STATE_CALLER_VALIDATED);
                 // Needed so that the call is progressed (ACCEPT sent). The 
@@ -1409,7 +1456,7 @@ void LineIAX2::_processFullFrame(const uint8_t* potentiallyDangerousBuf,
                         untrustedCall.isRegistered = true;
                     }
                     else {
-                        if (_authenticationRequired) {
+                        if (untrustedCall.authRequired) {
                             _terminateCall(untrustedCall);
                         }
                         else {
@@ -1453,7 +1500,7 @@ void LineIAX2::_processFullFrame(const uint8_t* potentiallyDangerousBuf,
                     }
                     else {
                         // App callers and trunks must always pass (see STATE_APPAUTH_FAILED)
-                        if (_authenticationRequired || untrustedCall.appClient || untrustedCall.trunk) {
+                        if (untrustedCall.authRequired || untrustedCall.appClient || untrustedCall.trunk) {
                             _log.info("Call %u authentication failed", destCallId);
                             if (untrustedCall.appClient || untrustedCall.trunk)
                                 _rejectCall(untrustedCall, "Authentication failed");
@@ -2119,9 +2166,11 @@ void LineIAX2::_processFullFrameInCall(const IAX2FrameFull& frame, Call& call,
         //
         //  If no other nodes are connected, the list is empty and only L is sent.
         else if (textMessage[0] == 'L') {
+            // The initial "L " gets stripped here (a bare "L" is an empty list)
+            const unsigned tl = strlen(textMessage);
+            const char* list = tl >= 2 ? textMessage + 2 : "";
             MessageWrapper msg(Message::Type::SIGNAL, Message::SignalType::LINK_REPORT, 
-                // The initial "L " gets stripped here
-                strlen(textMessage) - 2, (const uint8_t*)textMessage + 2, 
+                strlen(list), (const uint8_t*)list, 
                 0, _clock.time());
             msg.setSource(_busId, call.localCallId);
             msg.setDest(_destLineFor(call), Message::UNKNOWN_CALL_ID);
@@ -2326,7 +2375,7 @@ void LineIAX2::_processDNSResponseA(Call& call,
             call.setState(Call::State::STATE_LOOKUP_FAILED);
         }
         else if (call.state == Call::State::STATE_AUTH_WAIT_0d) {
-            if (_authenticationRequired) {
+            if (call.authRequired) {
                 _log.info("Call %u IP validation failed", call.localCallId);
                 _terminateCall(call);
             }
@@ -2363,7 +2412,7 @@ void LineIAX2::_processDNSResponseA(Call& call,
             call.isRegistered = true;
         } 
         else {
-            if (_authenticationRequired) {
+            if (call.authRequired) {
                 _log.info("Call %u IP validation failed", call.localCallId);
                 _terminateCall(call);
             }
@@ -2649,7 +2698,7 @@ void LineIAX2::_progressCallee(Call& call) {
         // the DNS validation.
 
         if (_sendDNSRequestA(call.dnsRequestId, hostName) == 0) {
-            if (_authenticationRequired)
+            if (call.authRequired)
                 call.setState(Call::State::STATE_AUTH_WAIT_0d, DNS_REQUEST_TIMEOUT_MS,
                     Call::State::STATE_TERMINATED);
             else 
@@ -2658,7 +2707,7 @@ void LineIAX2::_progressCallee(Call& call) {
                     Call::State::STATE_CALLER_VALIDATED);
         } 
         else {
-            if (_authenticationRequired) {
+            if (call.authRequired) {
                 _log.error("Unable to start address validation, ignoring call");
                 call.active = false;
             }
@@ -2750,6 +2799,7 @@ void LineIAX2::_progressCallee(Call& call) {
         payload.startMs = call.localStartMs;
         payload.sourceAddrValidated = call.isRegistered;
         payload.appClient = call.appClient;
+        payload.backdoor = call.backdoor;
         strcpyLimited(payload.localNumber, call.localNumber.c_str(), sizeof(payload.localNumber));
         strcpyLimited(payload.remoteNumber, call.remoteNumber.c_str(), sizeof(payload.remoteNumber));
         payload.originated = false;
@@ -3385,6 +3435,14 @@ void LineIAX2::_publishCallFailed(const char* localNumber, const char* remoteNum
     _bus.consume(msg);
 }
 
+bool LineIAX2::_isLoopback(const sockaddr& a) {
+    if (a.sa_family == AF_INET)
+        return (ntohl(((const sockaddr_in&)a).sin_addr.s_addr) >> 24) == 127;
+    if (a.sa_family == AF_INET6)
+        return IN6_IS_ADDR_LOOPBACK(&((const sockaddr_in6&)a).sin6_addr);
+    return false;
+}
+
 void LineIAX2::_openCapture() {  
     // Create some uniqueness in the filename
     char fn[64];
@@ -3554,6 +3612,9 @@ void LineIAX2::Call::reset() {
     appClient = false;
     trunk = false;
     trunkChannel = 0;
+    backdoor = false;
+    authRequired = true;
+    authChecked = true;
     appAuthToken[0] = 0;
     appAuthCallsign[0] = 0;
     appAuthRequestId = 0;
@@ -3763,10 +3824,18 @@ void LineIAX2::Call::tenSecTick(Log& log, Clock& clock, LineIAX2& line) {
             },
             // Predicate: as app_rpt does, the other links of the same node (not 
             // the one it goes to, not another node's calls when several share the
-            // port, and not the channel calls between hubs)
-            [this](const Call& call) {
-                return call.localCallId != localCallId && call.localNumber == localNumber &&
-                    call.trunkChannel == 0;
+            // port, and not the channel calls between hubs). A call to a back door
+            // number only hears of the others on that number; the node's other
+            // calls hear of those as their own links.
+            [this, &line](const Call& call) {
+                if (call.localCallId == localCallId || call.trunkChannel != 0)
+                    return false;
+                if (backdoor)
+                    return call.localNumber == localNumber;
+                if (call.localNumber == localNumber)
+                    return true;
+                auto bd = line._backdoorOf.find(call.localNumber.c_str());
+                return bd != line._backdoorOf.end() && bd->second == localNumber.c_str();
             }
         );
         // Add terminating null which will cover the last comma (or end the

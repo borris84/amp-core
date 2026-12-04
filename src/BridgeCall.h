@@ -186,6 +186,9 @@ public:
      * than a node. In this case the "node number" is a callsign.
      */
     void setAppClient(bool a) { _appClient = a; }
+    /** A call to a back door number: it gets no announcements (no telemetry). */
+    void setBackdoor(bool b) { _backdoor = b; }
+    bool isBackdoor() const { return _backdoor; }
     bool isAppClient() const { return _appClient; }
 
     /** Where the far end is, and whether we made the call. */
@@ -350,6 +353,7 @@ private:
     int16_t _echoScale = 2048;
     bool _sourceAddrValidated = false;
     bool _appClient = false;
+    bool _backdoor = false;
     std::string _peerIp;
     unsigned _peerPort = 0;
     bool _originated = false;

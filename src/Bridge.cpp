@@ -277,7 +277,7 @@ void Bridge::consume(const Message& msg) {
             [&msg](const BridgeCall& c) { 
                 return c.isActive() && 
                     // Make sure this is a normal conference node (not a parrot)
-                    c.isNormal() &&
+                    c.isNormal() && !c.isBackdoor() &&
                     // Make sure this is a call that has been involved in
                     // recent command activity.
                     c.isRecentCommander();
@@ -355,6 +355,7 @@ void Bridge::consume(const Message& msg) {
                 payload.remoteNumber, payload.permanent, useKerchunkFilter,
                 _kerchunkFilterDelayMs);
             call.setAppClient(payload.appClient);
+            call.setBackdoor(payload.backdoor);
             call.setPeer(payload.peerIp, payload.peerPort, payload.originated);
             call.setTrunk(payload.trunk, payload.trunkChannel);
             if (payload.trunkChannel) {
@@ -370,7 +371,8 @@ void Bridge::consume(const Message& msg) {
 
             // Play the greeting to the new caller, but not for calls that 
             // we originated in the first place
-            if (!payload.originated && call.isNormal() && !payload.trunk) {
+            // (a back door call gets nothing: no telemetry)
+            if (!payload.originated && call.isNormal() && !payload.trunk && !payload.backdoor) {
                 if (!_greetingText.empty())       
                     call.requestTTS(_greetingText.c_str());
                 // App callers can get a sound file after a delay (like ASL3)
@@ -398,7 +400,7 @@ void Bridge::consume(const Message& msg) {
                 [&msg](const BridgeCall& c) { 
                     return c.isActive() && 
                         // Make sure this is a normal conference node (not a parrot)
-                        c.isNormal() &&
+                        c.isNormal() && !c.isBackdoor() &&
                         // Make sure this is a call that has been involved in
                         // recent command activity.
                         c.isRecentCommander() &&
@@ -448,7 +450,7 @@ void Bridge::consume(const Message& msg) {
             [&msg](const BridgeCall& c) { 
                 return c.isActive() && 
                     // Make sure this is a normal conference node (not parrot)
-                    c.isNormal() &&
+                    c.isNormal() && !c.isBackdoor() &&
                     // Make sure this is a call that has been involved in
                     // recent command activity.
                     c.isRecentCommander() &&

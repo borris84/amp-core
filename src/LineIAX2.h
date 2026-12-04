@@ -62,6 +62,8 @@ public:
  * to DNS to use the public registry). Presumably this would be used
  * private nodes.
  */
+namespace amp { class PrivateNodes; }
+
 class LocalRegistry {
 public:
     /**
@@ -234,6 +236,18 @@ public:
      * line given to the constructor.
      */
     void setNodeLine(const std::string& nodeNumber, unsigned lineId) { _nodeLines[nodeNumber] = lineId; }
+    /**
+     * A back door number of a node (also given to setNodeLine()): its calls are
+     * in that node's conference, but only hear of the other calls to the back
+     * door number in their link lists; the node's other calls hear of them as
+     * their own links.
+     */
+    void setBackdoor(const std::string& number, const std::string& node) { _backdoorOf[number] = node; }
+    bool isBackdoor(const std::string& number) const { return _backdoorOf.count(number) > 0; }
+    /** A node's own authentication mode: 0 the line's, 1 open, 2 required. */
+    void setNodeAuthMode(const std::string& node, int mode) { _nodeAuth[node] = mode; }
+    /** Private nodes (rpt.conf's [nodes]): called at their URI, let in from their host. */
+    void setPrivateNodes(amp::PrivateNodes* p) { _privateNodes = p; }
 
     /**
      * Who may connect to which node (allow/deny lists): asked for each 
@@ -475,6 +489,11 @@ public:
         // for a channel call the channel (0: the main trunk call, or not a trunk)
         bool trunk = false;
         unsigned trunkChannel = 0;
+        // The called number is a back door of a node
+        bool backdoor = false;
+        // How this call is authenticated (the called node's mode, or the line's)
+        bool authRequired = true;
+        bool authChecked = true;
         char appAuthToken[65] = { 0 };
         char appAuthCallsign[65] = { 0 };
         unsigned appAuthRequestId = 0;
@@ -586,6 +605,10 @@ private:
     // Used to authenticate incoming calls to private nodes
     LocalAuthenticator* _locAuth = 0;
     std::map<std::string, unsigned> _nodeLines;
+    std::map<std::string, std::string> _backdoorOf;
+    std::map<std::string, int> _nodeAuth;
+    amp::PrivateNodes* _privateNodes = nullptr;
+    static bool _isLoopback(const sockaddr& a);
     bool _linkReports = true;
     Admission _admission;
     unsigned _destLineFor(const Call& call) const;

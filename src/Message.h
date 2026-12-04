@@ -223,6 +223,8 @@ struct PayloadCallStart {
     // Where the far end is (for the status displays)
     char peerIp[48] = { 0 };
     uint16_t peerPort = 0;
+    // A call to a back door number of the node (see LineIAX2::setBackdoor())
+    bool backdoor = false;
     // A trunk call between hubs, and its channel (0: the main trunk call)
     bool trunk = false;
     uint8_t trunkChannel = 0;

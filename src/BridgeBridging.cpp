@@ -116,8 +116,12 @@ void Bridge::_bridgeCheckTick() {
     for (unsigned i = 0; i < _calls.size(); i++) {
         BridgeCall& c = _calls[i];
         const string node = c.getRemoteNodeNumber();
+        // (a back door is there on purpose, for a node that brings a network of its own;
+        // a link from another node of this program brings that node's links, as it should)
+        const bool ownNode = std::find(_localNodes.begin(), _localNodes.end(), node) != _localNodes.end() ||
+            std::find(_ownNodes.begin(), _ownNodes.end(), node) != _ownNodes.end();
         const bool checked = c.isActive() && c.isNormal() && !c.isTrunk() && !c.isPermanent() &&
-            !c.isAppClient() && !_isPermanentLink(node) &&
+            !c.isAppClient() && !c.isBackdoor() && !ownNode && !_isPermanentLink(node) &&
             !(_lists && _lists->has("bridgeignore", node));
         const vector<string> bridged = checked ? bridgedNodes(c.getLinkReport(), ours) : vector<string>();
         string list;

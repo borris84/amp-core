@@ -48,7 +48,7 @@ INC="-I$C -Iamp-core/include -Ikc1fsz-tools-cpp/include -Iitu-g711-codec/src -Ic
 CMSIS="cmsis-dsp-mock/src/main.cpp cmsis-dsp-mock/src/main-float.cpp"
 TRANS="$C/Transcoder_G711_ULAW.cpp $C/Transcoder_SLIN_8K.cpp $C/Transcoder_SLIN_16K.cpp \
        $C/Transcoder_SLIN_48K.cpp $C/Transcoder_G726.cpp $C/Transcoder_G722.cpp $C/Transcoder_Opus.cpp $C/Transcoder_GSM.cpp"
-IAX="$C/LineIAX2.cpp $C/LineIAX2_base.cpp $C/IAX2Util.cpp $C/IAX2FrameFull.cpp $C/Message.cpp $C/Line.cpp \
+IAX="$C/LineIAX2.cpp $C/PrivateNodes.cpp $C/LineIAX2_base.cpp $C/IAX2Util.cpp $C/IAX2FrameFull.cpp $C/Message.cpp $C/Line.cpp \
      $C/EventLoop.cpp $C/BridgeOut.cpp $C/Resampler.cpp"
 TOOLS="$K/Common.cpp $K/NetUtils.cpp $K/MicroDNS.cpp $K/StdPollTimer.cpp $K/TaggedBuffer.cpp \
        $K/fixed_math.cpp $K/linux/StdClock.cpp $K/linux/MTLog.cpp"
