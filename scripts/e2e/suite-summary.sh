@@ -97,4 +97,16 @@ run
 check ST
 saw "Parrot summary not changed" "the mistake is reported"
 saw "TTS request: \"Peak is minus" "and the one before is still used"
+rm -f $FILE
+
+echo "==== 7. The level from the peak or the average (peak about -14, average about -17)"
+start_node $PARROT AMP_PARROT_LEVEL_THRESHOLDS="-3,-8,-16,-30" AMP_PARROT_LEVEL_MEASURE=DBFS_PEAK
+run
+saw "TTS request: \".*Level is good" "DBFS_PEAK: good (the peak is above -16)"
+stop_node
+start_node $PARROT AMP_PARROT_LEVEL_THRESHOLDS="-3,-8,-16,-30" AMP_PARROT_LEVEL_MEASURE=DBFS_AVERAGE
+run
+grep -q "Parrot level from the average" $LOG/node.log && echo "  ok   DBFS_AVERAGE is used" || { echo "  FAIL DBFS_AVERAGE not used"; fail; }
+saw "TTS request: \".*Level is low" "DBFS_AVERAGE: low (the average is below -16)"
+stop_node
 finish

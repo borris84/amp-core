@@ -115,6 +115,8 @@ public:
     bool isNormal() const { return _mode == Mode::NORMAL; }
     bool isParrot() const { return _mode == Mode::PARROT; }
     bool isListen() const { return _mode == Mode::LISTEN; }
+    /** A parrot session's greeting (up to its first recording) or its goodbye */
+    bool isParrotGreetingOrGoodbye() const;
     /**
      * @returns true if a listen-channel caller provided audio this tick.
      */

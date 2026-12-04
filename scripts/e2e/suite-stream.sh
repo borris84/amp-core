@@ -220,4 +220,26 @@ $CHECK run $LOG/mono.mp3 1000 min 5.0 || fail
 echo "---- AMP_PARROT_LISTEN_STREAM=ON: the listener's 3 s are streamed"
 listen_capture ON
 $CHECK run $LOG/mono.mp3 2000 min 2.5 || fail
+
+echo "==== 10. The parrot's greeting and goodbye aren't streamed (unless AMP_PARROT_STREAM_GREETINGS=ON)"
+# One caller who talks (700 Hz, 4 s) after the greeting; the session limit then ends it
+greeting_capture() {  # AMP_PARROT_STREAM_GREETINGS value
+    start_node $PARROT AMP_PARROT_SESSION_LIMIT_SEC=30 AMP_PARROT_STREAM_GREETINGS=$1 $(streams parrot)
+    wait_mounts 3 45 || fail
+    rm -f $LOG/mono.mp3
+    curl -s --max-time 100 http://127.0.0.1:8000/mono.mp3 -o $LOG/mono.mp3 &
+    sleep 2
+    STREAM_CALLERS_WAIT_GREETING=1 STREAM_CALLERS_TALK_SEC=4 STREAM_CALLERS_ALLOW_END=1 \
+        $CALLERS 127.0.0.1:4570/999999 60 700 0.3 > $LOG/callers.log 2>&1
+    grep -q "Parrot session ended" $LOG/node.log && echo "  (the session ended at the limit)" || { echo "  FAIL no goodbye"; fail; }
+    sleep 4
+    pkill -f "curl -s --max-time 100" 2>/dev/null
+    sleep 1
+}
+echo "---- default: silence until the caller talks, and after the playback"
+greeting_capture OFF
+$CHECK edges $LOG/mono.mp3 700 quiet || fail
+echo "---- AMP_PARROT_STREAM_GREETINGS=ON: the greeting and goodbye are there"
+greeting_capture ON
+$CHECK edges $LOG/mono.mp3 700 loud || fail
 finish_suite

@@ -197,6 +197,15 @@ public:
     void setParrotPingText(const char* text) { _parrotPingText = text ? text : ""; }
 
     void setParrotLevelThresholds(std::vector<int>& thresholds);
+    /** True: the level ("good", "high"...) is from the average, not the peak */
+    void setParrotLevelFromAverage(bool a) { _parrotLevelFromAverage = a; }
+
+    /**
+     * True: the parrot's greeting (the network test, authentication, the CODEC...)
+     * and its goodbye go into the Icecast stream like the rest of a session.
+     * False (the default): the stream has a session from the first recording on.
+     */
+    void setParrotStreamGreetings(bool a) { _parrotStreamGreetings = a; }
 
     /**
      * Channels: a call can move itself (DTMF *0N, or *00 to get back) to a
@@ -551,6 +560,8 @@ private:
     uint64_t _lastCallListChangeMs;
 
     std::vector<int> _parrotLevelThresholds;
+    bool _parrotLevelFromAverage = false;
+    bool _parrotStreamGreetings = false;
 
     std::string _statusMessageText;
     uint64_t _statusMessageUpdateMs = 0;

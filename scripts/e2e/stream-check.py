@@ -17,6 +17,11 @@
       The longest stretch of the stream (mono, in 100 ms steps) that carries a
       steady tone at hz (above -40 dBFS): at least (min) or under (max) seconds.
 
+  stream-check.py edges <mp3> <hz> <quiet|loud>
+      What is in the stream before the tone at hz first shows up and after it
+      last shows up (300 ms away from the tone): silence (quiet) or something
+      (loud, ex: speech).
+
 Exit status 0 if everything passed.
 """
 import math, struct, subprocess, sys, tempfile, os
@@ -211,9 +216,46 @@ def cmd_run(mp3, hz, kind, seconds):
     else:
         check(longest / 10 < seconds, "%d Hz for under %.1f s" % (hz, seconds))
 
+def rms_db(x):
+    if not x:
+        return -200.0
+    return 10 * math.log10(sum(v * v for v in x) / len(x) / (32767.0 * 32767.0) + 1e-20)
+
+def cmd_edges(mp3, hz, want):
+    rate, chans = decode(mp3)
+    x = chans[0]
+    step = rate // 10
+    # The tone: stretches of at least a second (speech can have a little of hz in it)
+    hits = [t for t in range(0, len(x) - step, step) if goertzel_db(x[t:t + step], rate, hz) > -40]
+    on, run = [], []
+    for t in hits:
+        if run and t != run[-1] + step:
+            if len(run) >= 10:
+                on += run
+            run = []
+        run.append(t)
+    if len(run) >= 10:
+        on += run
+    if not on:
+        check(False, "the %d Hz tone is in the stream" % hz)
+        return
+    margin = 3 * step
+    before = [rms_db(x[t:t + step]) for t in range(0, max(0, on[0] - margin), step)]
+    after = [rms_db(x[t:t + step]) for t in range(on[-1] + step + margin, len(x) - step, step)]
+    b, a = max(before or [-200.0]), max(after or [-200.0])
+    print("%s: tone from %.1f s to %.1f s; loudest before %.1f dBFS (%.1f s of it), after %.1f dBFS (%.1f s)" %
+        (mp3, on[0] / rate, (on[-1] + step) / rate, b, len(before) / 10, a, len(after) / 10))
+    check(len(before) >= 20 and len(after) >= 20, "at least 2 s before and after the tone")
+    if want == "quiet":
+        check(b < -50 and a < -50, "silence before and after the tone")
+    else:
+        check(b > -40 and a > -40, "something before and after the tone")
+
 def main():
     a = sys.argv
-    if len(a) >= 6 and a[1] == "run":
+    if len(a) >= 5 and a[1] == "edges":
+        cmd_edges(a[2], int(a[3]), a[4])
+    elif len(a) >= 6 and a[1] == "run":
         cmd_run(a[2], int(a[3]), a[4], float(a[5]))
     elif len(a) >= 6 and a[1] == "header":
         cmd_header(a[2], int(a[3]), int(a[4]), int(a[5]))

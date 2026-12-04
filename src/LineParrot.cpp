@@ -200,7 +200,8 @@ void LineParrot::_endRecording() {
     for (auto it = captureCopy.begin(); it != captureCopy.end(); it++)
         _captureQueue.push((*it));
 
-    string prompt = summarizeAnalysis(stats, _levelThresholds);
+    string prompt = ParrotSummary::text(ParrotSummary().build(
+        summaryValues(stats, _levelThresholds, "", _levelFromAverage)));
 
     _requestTTS(prompt.c_str());
 
@@ -250,11 +251,15 @@ void LineParrot::_setState(State state) {
 }
 
 ParrotSummary::Values LineParrot::summaryValues(const AudioStats& stats, 
-    const std::vector<int>& levelThresholds, const std::string& node) {
+    const std::vector<int>& levelThresholds, const std::string& node,
+    bool levelFromAverage) {
     ParrotSummary::Values v;
     v.peakDb = stats.peakPower;
     v.averageDb = stats.avgPower;
-    v.levelCategory = ParrotSummary::levelCategory((int)std::round(stats.peakPower), 
+    // The level ("good", "high"...) is from the peak, or from the average (the
+    // loudest second's RMS), which follows how loud the voice sounds
+    v.levelCategory = ParrotSummary::levelCategory(
+        (int)std::round(levelFromAverage ? stats.avgPower : stats.peakPower), 
         levelThresholds);
     v.havePl = stats.ctcss.found;
     v.plHz = stats.ctcss.toneHz;

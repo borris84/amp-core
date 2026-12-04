@@ -818,8 +818,10 @@ void Bridge::_runTap() {
             s.b = nullptr;
         } else {
             // Parrot (and tone/program) sessions: what the caller hears 
-            // from us, and what they are saying
-            s.a = c._lastOutputSet ? c._lastOutput : nullptr;
+            // from us, and what they are saying. The parrot's greeting and
+            // goodbye aren't streamed unless that's wanted.
+            const bool quiet = !_parrotStreamGreetings && c.isParrotGreetingOrGoodbye();
+            s.a = c._lastOutputSet && !quiet ? c._lastOutput : nullptr;
             s.b = c._parrotLiveInSet ? c._parrotLiveIn : nullptr;
         }
     }

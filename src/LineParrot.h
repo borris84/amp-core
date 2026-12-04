@@ -52,6 +52,8 @@ public:
     int open();
     void close();
     void setParrotLevelThresholds(std::vector<int>& thresholds) { _levelThresholds = thresholds; }
+    /** True: the level ("good", "high"...) is from the average, not the peak */
+    void setParrotLevelFromAverage(bool a) { _levelFromAverage = a; }
     void setTrace(bool a) { _trace = a; }
 
     struct AudioStats {
@@ -76,7 +78,8 @@ public:
      * @returns What there is to say about an analysis, for ParrotSummary.
      */
     static ParrotSummary::Values summaryValues(const AudioStats& stats, 
-        const std::vector<int>& levelThresholds, const std::string& node = "");
+        const std::vector<int>& levelThresholds, const std::string& node = "",
+        bool levelFromAverage = false);
 
     /**
      * @returns A statement of the audio analysis, suitable for TTS, in the 
@@ -136,6 +139,7 @@ private:
 
     std::queue<PCM16Frame> _playQueue;
     std::vector<int> _levelThresholds;
+    bool _levelFromAverage = false;
 };
     }
 }

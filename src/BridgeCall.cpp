@@ -953,6 +953,26 @@ void BridgeCall::_enterListenMode() {
         requestTTS(_bridge->_parrotListenPrompt.c_str());
 }
 
+bool BridgeCall::isParrotGreetingOrGoodbye() const {
+    if (_mode != Mode::PARROT)
+        return false;
+    switch (_parrotState) {
+        case ParrotState::CONNECTED:
+        case ParrotState::WAITING_FOR_NET_TEST:
+        case ParrotState::GREETING_0:
+        case ParrotState::TTS_GREETING_0:
+        case ParrotState::PLAYING_GREETING_0:
+        case ParrotState::GREETING_1:
+        case ParrotState::TTS_GREETING_1:
+        case ParrotState::PLAYING_GREETING_1:
+        case ParrotState::TTS_GOODBYE:
+        case ParrotState::PLAYING_GOODBYE:
+            return true;
+        default:
+            return false;
+    }
+}
+
 void BridgeCall::_leaveListenMode() {
     _mode = Mode::PARROT;
     _playQueue = std::queue<PCM16Frame>();
@@ -1208,7 +1228,8 @@ void BridgeCall::_parrotAudioRateTick(uint32_t tickMs) {
             // (the file may have been edited since the last time)
             _bridge->_reloadParrotSummary();
             _summaryPieces = _bridge->_parrotSummary.build(LineParrot::summaryValues(
-                stats, _bridge->_parrotLevelThresholds, _remoteNodeNumber));
+                stats, _bridge->_parrotLevelThresholds, _remoteNodeNumber,
+                _bridge->_parrotLevelFromAverage));
 
             // Assert the talker
             setOutputTalkerId(PARROT_TALKER_ID);
