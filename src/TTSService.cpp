@@ -28,6 +28,7 @@
 #include <string>
 
 #include "ElevenLabsTTS.h"
+#include "TTSCancel.h"
 #include "Loudness.h"
 
 #include "kc1fsz-tools/Log.h"
@@ -289,6 +290,13 @@ void ttsLoop(Log* loga, threadsafequeue2<MessageCarrier>* ttsQueueReq,
         // timeout to avoid high CPU
         MessageCarrier req;
         if (ttsQueueReq->try_pop(req, 500)) {
+            // A call that has ended doesn't need what it asked for
+            if (TTSCancel::isCancelled(req.getSourceCallId())) {
+                if (req.getType() == Message::Type::TTS_REQ && req.size() == sizeof(PayloadTTS))
+                    log.info("TTS request dropped (the call has ended): \"%s\"", 
+                        ((const PayloadTTS*)req.body())->req);
+                continue;
+            }
             if (req.getType() == Message::Type::TTS_REQ) {
 
                 assert(req.size() == sizeof(PayloadTTS));

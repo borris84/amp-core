@@ -117,7 +117,18 @@ start_node $PARROT AMP_PARROT_LEVEL_THRESHOLDS= AMP_PARROT_LEVEL_MEASURE=DBFS_AV
 run
 grep -q "thresholds \[-16,-19,-22,-30,-39,-59\]" $LOG/node.log && echo "  ok   the default thresholds" || { echo "  FAIL"; grep "Parrot level" $LOG/node.log; fail; }
 saw "TTS request: \".*Average is minus 17db. Level is critically high" "average -17: critically high"
-echo "---- a kerchunk (0.3 s): nothing to measure, so nothing is played back"
+echo "---- a kerchunk (0.3 s): no reply at all"
+TALK_SEC=0.3 run
+saw "Record ignored (.* ms of audio, under 1000 ms)" "ignored"
+didnt "TTS request: \"\(Sorry\|Peak\)" "nothing said"
+didnt "Playback start\|Level 0 sound" "nothing played"
+echo "---- 1.2 s (under a whole second is measured): judged on what there is"
+TALK_SEC=1.2 run
+saw "TTS request: \".*Average is minus 1[0-9]db. Level is" "the level is said (not 'nothing heard')"
+didnt "TTS request: \"Sorry" "and not 'Sorry, I didn't hear anything'"
+stop_node
+echo "---- AMP_PARROT_MIN_RECORD_MS=0: 0.3 s is replied to, too short to measure: nothing heard"
+start_node $PARROT AMP_PARROT_LEVEL_THRESHOLDS= AMP_PARROT_LEVEL_MEASURE=DBFS_AVERAGE AMP_PARROT_MIN_RECORD_MS=0
 TALK_SEC=0.3 run
 check S
 saw "TTS request: \"Sorry, I didn't hear anything.\"" "said: Sorry, I didn't hear anything."
@@ -141,7 +152,7 @@ open('$LV/3/notes.txt', 'w').write('not a sound')
 "
 echo '{ "summary": "{level_audio} {audio} {measurements} {tone}" }' > $FILE
 start_node $PARROT AMP_PARROT_SUMMARY_FILE=$FILE AMP_PARROT_LEVEL_AUDIO_DIR=$LV \
-    AMP_PARROT_LEVEL_THRESHOLDS= AMP_PARROT_LEVEL_MEASURE=DBFS_AVERAGE
+    AMP_PARROT_LEVEL_THRESHOLDS= AMP_PARROT_LEVEL_MEASURE=DBFS_AVERAGE AMP_PARROT_MIN_RECORD_MS=0
 grep -q "Level 3 sounds: 2 file(s)" $LOG/node.log && echo "  ok   2 files for each level (notes.txt isn't one)" || { echo "  FAIL"; grep "Level . sounds" $LOG/node.log; fail; }
 gaps() {  # the longest quiet between the first sound and the end (ms)
     grep "^TIMELINE:" $LOG/callers.log | tail -1 | python3 -c "
@@ -162,7 +173,7 @@ F1=$(grep -o "Level 5 sound: [^ ]*" $LOG/new.log)
 run
 F2=$(grep -o "Level 5 sound: [^ ]*" $LOG/new.log)
 [ -n "$F1" ] && [ -n "$F2" ] && [ "$F1" != "$F2" ] && echo "  ok   $F1, then $F2" || { echo "  FAIL '$F1' '$F2'"; fail; }
-echo "---- a kerchunk: the level 0 sound instead of the words, and no playback"
+echo "---- 0.3 s (AMP_PARROT_MIN_RECORD_MS=0): the level 0 sound instead of the words, and no playback"
 TALK_SEC=0.3 run
 check S
 saw "Level 0 sound: $LV/0/" "the level 0 sound"
@@ -193,6 +204,25 @@ run
 didnt "TTS request: \"\(Hi there\|Hello. One\)" "the first part isn't said"
 saw "TTS request: \"\(Go ahead.\|Ready when you are.\) You are on 16K linear.\"" "the second part is"
 check ST
+stop_node
+
+echo "==== 11. A caller that hangs up while the parrot is talking: the rest isn't made"
+# Six long pieces of speech, made one after the other; the caller hangs up 1.1 s
+# after it stops talking, as they start to be made
+rm -f $FILE
+cat > $FILE <<'JSON'
+{ "summary": "{long}{pause:100}{long}{pause:100}{long}{pause:100}{long}{pause:100}{long}{pause:100}{long} {audio}",
+  "blocks": { "long": "This is a long sentence for the test, so that each piece of speech takes a while to make, and some of it is still waiting when the caller hangs up. {measurements}" } }
+JSON
+start_node $PARROT AMP_PARROT_SUMMARY_FILE=$FILE
+before=$(wc -l < $LOG/node.log)
+STREAM_CALLERS_PORT_BASE=4990 STREAM_CALLERS_SCRIPT="0:1:talk=off,14:1:talk=on,17:1:talk=off,18.1:1:hangup" \
+    STREAM_CALLERS_ALLOW_END=1 $CALLERS 127.0.0.1:4570/999999 21 500 0.2 > $LOG/callers.log 2>&1
+sleep 5
+tail -n +$((before + 1)) $LOG/node.log > $LOG/new.log
+grep -E "Record (start|end)|Call ended|TTS request" $LOG/new.log | cut -c1-140 | sed 's/^/  log: /'
+saw "Call ended" "the call ended"
+saw "TTS request dropped (the call has ended)" "what was still to be said wasn't made"
 stop_node
 rm -f $FILE
 finish

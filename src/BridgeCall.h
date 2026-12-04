@@ -172,7 +172,8 @@ public:
     bool belongsTo(const Message& msg) const {
         return _active && 
             ((msg.getSourceBusId() == _lineId && msg.getSourceCallId() == _callId) ||
-             (msg.getDestBusId() == _bridgeLineId && msg.getDestCallId() == _bridgeCallId));
+             (msg.getDestBusId() == _bridgeLineId && msg.getDestCallId() == _bridgeCallId) ||
+             (msg.getDestBusId() == _bridgeLineId && msg.getDestCallId() == _sessionCallId));
     }
 
     bool isEcho() const { return _echo; }
@@ -344,6 +345,12 @@ private:
     // network tester.
     unsigned _bridgeLineId = 0;
     unsigned _bridgeCallId = 0;
+    // The id that this call's requests (speech, the network test) come from:
+    // new for each call, so that what is still on its way for a call that has
+    // ended doesn't reach the next call in the same place
+    unsigned _sessionCallId = 0;
+    // When the recording started (the first audio)
+    uint32_t _recordStartMs = 0;
 
     // #### TODO: MOVE TO BRIDGE
     unsigned _ttsLineId = 0;

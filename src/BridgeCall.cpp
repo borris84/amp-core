@@ -22,10 +22,13 @@
 #include <random>
 #include <sstream>
 
+#include <atomic>
+
 #include "kc1fsz-tools/Common.h"
 #include "kc1fsz-tools/fixed_math.h"
 
 #include "Message.h"
+#include "TTSCancel.h"
 #include "BridgeCall.h"
 #include "Poker.h"
 #include "Bridge.h"
@@ -249,6 +252,10 @@ void BridgeCall::_archiveClose() {
 
 void BridgeCall::reset() {
 
+    // Speech asked for and not made yet isn't wanted now
+    if (_active && _sessionCallId != 0)
+        TTSCancel::cancel(_sessionCallId);
+
     _archiveClose();
 
     // A call that ends in mid-transmission still counts
@@ -341,6 +348,9 @@ void BridgeCall::setup(unsigned lineId, unsigned callId, uint32_t startMs, CODEC
     _active = true;
     _lineId = lineId;  
     _callId = callId; 
+    // (above the place numbers, which start at 2; never used again)
+    static std::atomic<unsigned> nextSessionCallId(0x10000);
+    _sessionCallId = nextSessionCallId++;
     _remoteNodeNumber = remoteNodeNumber;
     _bridgeIn.setTrimMs(0);
     // (a node with a squelch trim has it from its first transmission)
@@ -731,7 +741,7 @@ void BridgeCall::_processDtmfCommand(const string& cmd) {
                 PayloadTTS payload = { 0 };
                 MessageWrapper msg(Message::Type::TTS_REQ, 0, 
                     sizeof(payload), (const uint8_t*)&payload, 0, 0);
-                msg.setSource(_bridgeLineId, _bridgeCallId);
+                msg.setSource(_bridgeLineId, _sessionCallId);
                 msg.setDest(_bridge->_simpleTtsLineId, Message::UNKNOWN_CALL_ID);
                 _bridge->_bus.consume(msg);
             }
@@ -1078,6 +1088,7 @@ void BridgeCall::_processParrotAudio(const Message& msg) {
     if (_parrotState == ParrotState::WAITING_FOR_RECORD)  {
         if (vad) {
             _log->info("Record start");
+            _recordStartMs = _clock->time();
 
             _parrotState = ParrotState::RECORDING;
             // Synchronize with the last unkey in case we missed one
@@ -1115,7 +1126,7 @@ void BridgeCall::_parrotAudioRateTick(uint32_t tickMs) {
 
             MessageWrapper msg(Message::Type::NET_DIAG_1_REQ, 0, 
                 sizeof(req), (const uint8_t*)&req, 0, 0);
-            msg.setSource(_bridgeLineId, _bridgeCallId);
+            msg.setSource(_bridgeLineId, _sessionCallId);
             msg.setDest(_netTestLineId, Message::BROADCAST);
             _sink->consume(msg);     
 
@@ -1210,6 +1221,17 @@ void BridgeCall::_parrotAudioRateTick(uint32_t tickMs) {
             _parrotStateStartMs = _clock->time();
         }
     } 
+    else if (_parrotState == ParrotState::PAUSE_AFTER_RECORD &&
+        _clock->isPast(_parrotStateStartMs + 750) && 
+        _lastAudioRxMs - _recordStartMs + 20 < _bridge->_parrotMinRecordMs) {
+        // A kerchunk (too short to be anything): nothing is said or played
+        _log->info("Record ignored (%u ms of audio, under %u ms)", 
+            (unsigned)(_lastAudioRxMs - _recordStartMs + 20), _bridge->_parrotMinRecordMs);
+        _captureQueue = std::queue<PCM16Frame>();
+        _captureQueueDepth = 0;
+        _parrotState = ParrotState::WAITING_FOR_RECORD;
+        _parrotStateStartMs = _clock->time();
+    }
     else if (_parrotState == ParrotState::PAUSE_AFTER_RECORD) {
         if (_clock->isPast(_parrotStateStartMs + 750)) {
 
@@ -1471,7 +1493,7 @@ void BridgeCall::_requestTTS(Message::Type type, const char* arg,
     payload.postSilenceMs = postSilenceMs;
     _ttsOutstanding++;
     MessageWrapper req(type, 0, sizeof(payload), (const uint8_t*)&payload, 0, 0);
-    req.setSource(_bridgeLineId, _bridgeCallId);
+    req.setSource(_bridgeLineId, _sessionCallId);
     req.setDest(_ttsLineId, Message::BROADCAST);
     _sink->consume(req);
 }

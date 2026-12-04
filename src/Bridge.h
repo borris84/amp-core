@@ -210,6 +210,8 @@ public:
     bool loadParrotLevelAudio(int level, std::vector<PCM16Frame>& out);
     /** True: the level ("good", "high"...) is from the average, not the peak */
     void setParrotLevelFromAverage(bool a) { _parrotLevelFromAverage = a; }
+    // A recording with less audio than this (a kerchunk) gets no reply at all
+    void setParrotMinRecordMs(unsigned ms) { _parrotMinRecordMs = ms; }
 
     /**
      * True: the parrot's greeting (the network test, authentication, the CODEC...)
@@ -574,6 +576,7 @@ private:
 
     std::vector<int> _parrotLevelThresholds;
     bool _parrotLevelFromAverage = false;
+    unsigned _parrotMinRecordMs = 1000;
     bool _parrotStreamGreetings = false;
 
     std::string _statusMessageText;

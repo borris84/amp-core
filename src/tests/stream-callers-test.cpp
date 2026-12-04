@@ -61,7 +61,8 @@
  *                               hears, for each second (STREAM_CALLERS_RX_BUCKET_MS), when it's
  *                               done (then a last column: all of the audio). Also freq=<hz>
  *                               changes the tone that a call sends, and links=<a>/<b>/... sends
- *                               "L a,b,..." (what an ASL node says it is linked to).
+ *                               "L a,b,..." (what an ASL node says it is linked to), and
+ *                               hangup ends the call.
  *   STREAM_CALLERS_USER/_SECRET  Call as this user with this password (default: the
  *                               public user "radio").
  *   STREAM_CALLERS_SILENT=1     The calls never talk.
@@ -237,6 +238,12 @@ public:
                 else if (e.action.rfind("dtmf=", 0) == 0)
                     for (char c : e.action.substr(5))
                         _pendingKeys[e.call].push_back(c);
+                // This call hangs up
+                else if (e.action == "hangup" && _s[e.call].up) {
+                    _talkOn[e.call] = false;
+                    _s[e.call].line->dropCall(_s[e.call].callId);
+                    _log.info("Call %d hung up", e.call + 1);
+                }
             }
             // One key every 200 ms
             for (unsigned side = 0; side < _n; side++) {

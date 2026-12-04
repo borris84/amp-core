@@ -341,6 +341,11 @@ LineParrot::AudioStats LineParrot::analyzeRecording(const std::vector<PCM16Frame
         result.peakPower = 10.0 * log10((peak * peak) / (32767.0f * 32767.0f));
     }
 
+    // Less than a whole second (a short transmission): the average of what 
+    // there is, rather than nothing
+    if (peakAvgSquare == 0 && sampleCountBlock > 0)
+        peakAvgSquare = avgSquareBlock / (float)sampleCountBlock;
+
     if (peakAvgSquare == 0) {
         result.avgPower = -96.0;
     } else {
