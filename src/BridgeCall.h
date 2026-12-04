@@ -446,8 +446,9 @@ private:
 
     void _enterListenMode();
     void _leaveListenMode();
-    std::string _pingPrompt(int ms) const;
     void _processListenAudio(const Message& msg);
+    // What the greeting.* blocks of the summary file can use
+    ParrotSummary::Values _greetingValues() const;
 
     // What a PARROT call sent to its caller this tick (playback, prompts), 
     // and what its caller sent in (live). Used to feed the listen channel.

@@ -90,6 +90,12 @@ public:
         float dcsDb = 0;
         // Empty if not known
         std::string node;
+        // For the greeting: the block that {greeting.status} says (ex: 
+        // "greeting.unregistered", empty for none), the ping time (-1: none) 
+        // and the CODEC ("16K linear", empty if not known)
+        std::string status;
+        int pingMs = -1;
+        std::string codec;
     };
 
     struct Piece {
@@ -146,6 +152,19 @@ public:
     /** The pieces to play for a recording. */
     std::vector<Piece> build(const Values& values);
 
+    /**
+     * The words of a block (ex: "greeting"), for things said outside the 
+     * summary. Pauses and audio are left out. Empty if it says nothing.
+     */
+    std::string say(const std::string& block, const Values& values);
+
+    /**
+     * Changes a built-in block (the file can still change it). Used for the 
+     * settings that predate the file, ex: AMP_PARROT_PING_TEXT. 
+     * @returns false (and why) if the text has a mistake: nothing changes.
+     */
+    bool setDefaultBlock(const std::string& name, const std::string& text, std::string& err);
+
     /** All of the text, as one string (for the log and tests). */
     static std::string text(const std::vector<Piece>& pieces);
 
@@ -161,7 +180,7 @@ private:
     using Blocks = std::map<std::string, std::vector<std::string>>;
     struct Item { Piece::Kind kind; std::string text; unsigned ms; int level = -1; };
 
-    static Blocks _defaults();
+    Blocks _defaults() const;
     static bool _check(const Blocks& blocks, std::string& err);
     static bool _parseDoc(const std::string& json, Blocks& blocks, unsigned& gapMs, 
         std::string& err);
@@ -173,6 +192,7 @@ private:
         unsigned depth, bool& failed);
 
     std::function<bool(int)> _haveLevelAudio;
+    Blocks _defaultOverrides;
     Blocks _blocks;
     unsigned _gapMs = DEFAULT_GAP_MS;
     std::map<std::string, size_t> _last;

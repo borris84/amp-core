@@ -132,6 +132,20 @@ void Bridge::setParrotSummaryFile(const char* fileName) {
         _log.error("Parrot summary %s: %s", fileName, err.c_str());
 }
 
+// The ping sentence of the greeting: the summary file's greeting.ping, which 
+// this changes the built-in wording of ({ms} is the ping time)
+void Bridge::setParrotPingText(const char* text) {
+    if (text == nullptr || text[0] == 0)
+        return;
+    std::string t = text;
+    size_t at;
+    while ((at = t.find("{ms}")) != std::string::npos)
+        t.replace(at, 4, "{ping_ms}");
+    std::string err;
+    if (!_parrotSummary.setDefaultBlock("greeting.ping", t, err))
+        _log.error("AMP_PARROT_PING_TEXT: %s", err.c_str());
+}
+
 void Bridge::setParrotLevelAudioDir(const char* dir) {
     _parrotLevelAudioDir = dir ? dir : "";
     if (_parrotLevelAudioDir.empty()) {
@@ -740,6 +754,10 @@ void Bridge::_mixListenChannel(uint32_t tickMs) {
         const BridgeCall& c = _calls[j];
         if (!c.isActive() || !c.isParrot())
             continue;
+        // A new caller isn't heard here until the parrot has greeted them
+        // (and the network test), nor while it says goodbye
+        if (!_parrotStreamGreetings && c.isParrotGreetingOrGoodbye())
+            continue;
         if (c._lastOutputSet) {
             for (unsigned k = 0; k < BLOCK_SIZE_48K; k++)
                 parrotAcc[k] += c._lastOutput[k];
@@ -890,10 +908,11 @@ void Bridge::_runTap() {
         } else {
             // Parrot (and tone/program) sessions: what the caller hears 
             // from us, and what they are saying. The parrot's greeting and
-            // goodbye aren't streamed unless that's wanted.
+            // goodbye aren't streamed unless that's wanted, nor what the
+            // caller says meanwhile.
             const bool quiet = !_parrotStreamGreetings && c.isParrotGreetingOrGoodbye();
             s.a = c._lastOutputSet && !quiet ? c._lastOutput : nullptr;
-            s.b = c._parrotLiveInSet ? c._parrotLiveIn : nullptr;
+            s.b = c._parrotLiveInSet && !quiet ? c._parrotLiveIn : nullptr;
         }
     }
     if (_playbackSet && n < 64) {

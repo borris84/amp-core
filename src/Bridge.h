@@ -194,7 +194,7 @@ public:
      * the ping time in milliseconds. Empty: the default
      * ("Network test succeeded. Ping time {ms} milliseconds.").
      */
-    void setParrotPingText(const char* text) { _parrotPingText = text ? text : ""; }
+    void setParrotPingText(const char* text);
 
     void setParrotLevelThresholds(std::vector<int>& thresholds);
 
@@ -467,7 +467,6 @@ private:
     std::string _parrotListenPrompt;
     std::string _parrotListenExitPrompt = "Back to the parrot.";
     bool _parrotListenStream = false;
-    std::string _parrotPingText;
     // Gain applied to the parrot audio while a listener is talking
     float _parrotListenDuckGain = 0.1f;
     // The current gain, which moves toward the target a frame at a time

@@ -18,7 +18,7 @@
  * (AMP_PARROT_LISTEN=ON, AMP_PARROT_SESSION_LIMIT_SEC set below the length
  * of this test, ~30).
  *
- * Three calls (SLIN16):
+ * Four calls (SLIN16):
  * - A is an ordinary parrot caller. It talks (1 kHz) for 10 seconds, so the
  *   parrot records it and then plays it back.
  * - L1 and L2 press DTMF 0 to join the listen channel once their parrot
@@ -36,6 +36,9 @@
  * - L1 presses 0 again (back to the parrot), talks (1 kHz) for 4 seconds and
  *   hears the parrot play it back; L1 isn't disconnected (its session limit
  *   starts again).
+ * - B, a new parrot caller, calls later and talks (3 kHz) while the parrot
+ *   greets it: L2 doesn't hear that. Once the greeting is over B talks 
+ *   again, and L2 hears it.
  *
  * Usage: parrot-listen-test <host:port/node> [duckDb]
  */
@@ -47,6 +50,7 @@
 #include <vector>
 #include <algorithm>
 #include <memory>
+#include <functional>
 #include <string>
 
 #include "kc1fsz-tools/linux/StdClock.h"
@@ -64,9 +68,9 @@
 using namespace std;
 using namespace kc1fsz;
 
-static const unsigned SIDES = 3;
-enum { A = 0, L1 = 1, L2 = 2 };
-static const char* NAMES[SIDES] = { "A", "L1", "L2" };
+static const unsigned SIDES = 4;
+enum { A = 0, L1 = 1, L2 = 2, B = 3 };
+static const char* NAMES[SIDES] = { "A", "L1", "L2", "B" };
 static const unsigned LINE_ID_BASE = 1;
 static const unsigned LINE_ID_TEST = 20;
 static const CODECType CODEC = CODECType::IAX2_CODEC_SLIN_16K;
@@ -79,7 +83,14 @@ static const unsigned L2_TALK_START = 11000, L2_TALK_END = 14000;
 // L1 goes back to the parrot
 static const unsigned L1_EXIT = 36000;
 static const unsigned L1_TALK_START = 40000, L1_TALK_END = 44000;
-static const unsigned END_MS = 64000;
+// B calls, and talks while it is greeted (relative to B's call coming up)
+// (while L1 talks to the parrot: nothing else at 3 kHz is going on)
+static const unsigned B_CALL = 40000;
+static const unsigned B_GREET_TALK_START = 500, B_GREET_TALK_END = 3000;
+// and again once the greeting is over (relative to that)
+static const unsigned B_TALK_LEN = 3000;
+// (L1's session limit, 30 s from L1_EXIT, is after this)
+static const unsigned END_MS = 64500;
 
 static LineIAX2::Call callSpace[SIDES][2];
 
@@ -97,7 +108,7 @@ static double goertzelDb(const int16_t* x, unsigned n, double hz, double rate) {
 
 struct RxFrame {
     uint64_t ms;
-    double db1k, db2k;
+    double db1k, db2k, db3k;
 };
 
 class Tester : public MessageConsumer, public Runnable2 {
@@ -106,6 +117,7 @@ public:
     Tester(Log& log, Clock& clock) : _log(log), _clock(clock) { }
 
     void setLine(unsigned side, LineIAX2* l) { _s[side].line = l; }
+    void setCallB(std::function<void()> f) { _callB = f; }
 
     virtual void consume(const Message& msg) {
         const unsigned side = msg.getSourceBusId() - LINE_ID_BASE;
@@ -137,14 +149,18 @@ public:
             f.ms = _clock.timeMs();
             f.db1k = goertzelDb(pcm, 320, 1000, RATE);
             f.db2k = goertzelDb(pcm, 320, 2000, RATE);
+            f.db3k = goertzelDb(pcm, 320, 3000, RATE);
             s.rx.push_back(f);
+            // (a burst: audio after a second or more of none)
+            if (s.lastRxMs == 0 || f.ms > s.lastRxMs + 1000)
+                s.bursts++;
             s.lastRxMs = f.ms;
         }
     }
 
     virtual void audioRateTick(uint32_t tickMs) {
         const uint64_t now = _clock.timeMs();
-        if (!(_s[A].up && _s[L1].up && _s[L2].up))
+        if (!allUp())
             return;
         // Listeners press 0 once their greeting is over (audio then 1.5s of
         // quiet), or after 15 seconds
@@ -171,10 +187,29 @@ public:
         _talk(L1, t >= L1_TALK_START && t < L1_TALK_END, 1000, tickMs);
         _talk(A, t >= A_TALK_START && t < A_TALK_END, 1000, tickMs);
         _talk(L2, t >= L2_TALK_START && t < L2_TALK_END, 2000, tickMs);
+        // B
+        if (t >= B_CALL && !_bCalled) {
+            _bCalled = true;
+            _log.info("B calls");
+            _callB();
+        }
+        Side& b = _s[B];
+        if (b.up && !b.endMs) {
+            const uint64_t tb = now - b.upMs;
+            _talk(B, tb >= B_GREET_TALK_START && tb < B_GREET_TALK_END, 3000, tickMs);
+            // The greeting is over when B has heard both parts of it ("Parrot
+            // connected", and after a pause the rest) and then 1.5s of quiet
+            if (_bGreeted == 0 && b.bursts >= 2 && now > b.lastRxMs + 1500) {
+                _bGreeted = now;
+                _log.info("B's greeting is over");
+            }
+            _talk(B, _bGreeted && now >= _bGreeted && now < _bGreeted + B_TALK_LEN, 3000, tickMs);
+        }
     }
 
     bool isDone() const { return _j != 0 && _clock.timeMs() > _j + END_MS; }
     bool allUp() const { return _s[A].up && _s[L1].up && _s[L2].up; }
+    bool bUp() const { return _s[B].up; }
 
     bool report(double duckDb) {
         bool ok = true;
@@ -260,6 +295,41 @@ public:
         cout << "L1 back in the parrot: " << l1Back << " frames of its playback" << endl;
         if (l1Back < 150) fail("L1 didn't get back to the parrot");
         if (_s[L1].endMs || _s[L2].endMs) fail("a listener was disconnected");
+        // B: L2 doesn't hear it during B's greeting, and does after
+        const uint64_t bUp = _s[B].upMs;
+        unsigned bGreetFrames = 0, bGreetHeard = 0, bLaterFrames = 0, bLaterHeard = 0;
+        for (const auto& f : _s[L2].rx) {
+            if (bUp && f.ms >= bUp + B_GREET_TALK_START + 300 && f.ms < bUp + B_GREET_TALK_END) {
+                bGreetFrames++;
+                if (f.db3k > -30) bGreetHeard++;
+            }
+            if (_bGreeted && f.ms >= _bGreeted + 300 && f.ms < _bGreeted + B_TALK_LEN) {
+                bLaterFrames++;
+                if (f.db3k > -30) bLaterHeard++;
+            }
+        }
+        double bGreetMax = -200, bLaterMed = -200;
+        {
+            vector<double> later;
+            for (const auto& f : _s[L2].rx) {
+                if (bUp && f.ms >= bUp + B_GREET_TALK_START + 300 && f.ms < bUp + B_GREET_TALK_END)
+                    bGreetMax = std::max(bGreetMax, f.db3k);
+                if (_bGreeted && f.ms >= _bGreeted + 300 && f.ms < _bGreeted + B_TALK_LEN)
+                    later.push_back(f.db3k);
+            }
+            bLaterMed = median(later);
+        }
+        cout << "B up at J+" << (bUp ? (long long)(bUp - _j) : -1LL) << " ms, greeted at J+"
+             << (_bGreeted ? (long long)(_bGreeted - _j) : -1LL) << " ms" << endl;
+        cout << "L2 while B talks during its greeting: " << bGreetHeard << " of " << bGreetFrames
+             << " frames with B's tone (loudest " << bGreetMax << " dBFS); after the greeting: " 
+             << bLaterHeard << " of " << bLaterFrames << " (median " << bLaterMed << " dBFS)" << endl;
+        if (!bUp) fail("B's call didn't come up");
+        else if (!_bGreeted) fail("B's greeting didn't end");
+        else {
+            if (bGreetFrames < 50 || bGreetHeard > 0) fail("L2 hears B during B's greeting");
+            if (bLaterFrames < 50 || bLaterHeard < bLaterFrames * 8 / 10) fail("L2 doesn't hear B after B's greeting");
+        }
         cout << (ok ? "PASS" : "FAIL") << endl;
         return ok;
     }
@@ -273,6 +343,7 @@ private:
         CODECType codec = CODECType::IAX2_CODEC_UNKNOWN;
         uint64_t upMs = 0, endMs = 0, lastRxMs = 0;
         bool pressed = false;
+        unsigned bursts = 0;
         BridgeOut out;
         Transcoder_SLIN_16K dec;
         vector<RxFrame> rx;
@@ -312,6 +383,9 @@ private:
     Side _s[SIDES];
     uint64_t _j = 0;
     bool _l1Exited = false;
+    std::function<void()> _callB;
+    bool _bCalled = false;
+    uint64_t _bGreeted = 0;
 };
 
 int main(int argc, const char** argv) {
@@ -338,6 +412,8 @@ int main(int argc, const char** argv) {
             log.error("Unable to open line");
             return 3;
         }
+        if (i == B)
+            continue;
         char local[16];
         snprintf(local, sizeof(local), "%u", 1001 + i);
         if (lines[i]->call(local, target.c_str(), CODEC) != 0) {
@@ -345,10 +421,14 @@ int main(int argc, const char** argv) {
             return 3;
         }
     }
+    tester.setCallB([&]() {
+        if (lines[B]->call("1004", target.c_str(), CODEC) != 0)
+            log.error("B's call failed to start");
+    });
 
     const uint64_t startMs = clock.timeMs();
     bool timedOut = false;
-    Runnable2* tasks[] = { lines[0].get(), lines[1].get(), lines[2].get(), &tester };
+    Runnable2* tasks[] = { lines[0].get(), lines[1].get(), lines[2].get(), lines[3].get(), &tester };
     EventLoop::run(log, clock, 0, 0, tasks, std::size(tasks),
         [&](Log&, Clock&) {
             if (tester.isDone())

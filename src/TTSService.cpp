@@ -194,13 +194,23 @@ void ttsLoop(Log* loga, threadsafequeue2<MessageCarrier>* ttsQueueReq,
     ec.voiceId = env("AMP_ELEVENLABS_VOICE_ID", "");
     ec.model = env("AMP_ELEVENLABS_MODEL", "eleven_v4_turbo");
     ec.url = env("AMP_ELEVENLABS_URL", "https://api.elevenlabs.io");
+    // How fast the voice speaks: 0.7 to 1.2 (ElevenLabs' range), 1.0 normal
+    const std::string speedSetting = env("AMP_ELEVENLABS_SPEED", "");
+    if (!speedSetting.empty()) {
+        const double sp = atof(speedSetting.c_str());
+        if (sp >= 0.7 && sp <= 1.2)
+            ec.speed = sp;
+        else
+            log.error("AMP_ELEVENLABS_SPEED=%s isn't from 0.7 to 1.2: the voice's own speed is used", 
+                speedSetting.c_str());
+    }
     ElevenLabsTTS eleven(ec);
     const bool useEleven = env("AMP_TTS_ENGINE", "PIPER") == "ELEVENLABS";
     if (useEleven && !eleven.configured())
         log.error("AMP_TTS_ENGINE=ELEVENLABS needs AMP_ELEVENLABS_API_KEY and AMP_ELEVENLABS_VOICE_ID: Piper is used");
     else if (useEleven)
-        log.info("Speech from ElevenLabs (%s, voice %s), Piper if that fails", ec.model.c_str(), 
-            ec.voiceId.c_str());
+        log.info("Speech from ElevenLabs (%s, voice %s%s), Piper if that fails", ec.model.c_str(), 
+            ec.voiceId.c_str(), ec.speed > 0 ? (", speed " + speedSetting).c_str() : "");
     // Speech is brought to this loudness (AMP_TTS_LUFS, OFF: as it comes)
     const std::string lufsSetting = env("AMP_TTS_LUFS", "-23");
     const bool normalize = lufsSetting != "OFF";

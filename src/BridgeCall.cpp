@@ -1008,14 +1008,32 @@ void BridgeCall::_leaveListenMode() {
     _parrotStateStartMs = _clock->time();
 }
 
-std::string BridgeCall::_pingPrompt(int ms) const {
-    std::string text = _bridge->_parrotPingText.empty() ? 
-        "Network test succeeded. Ping time {ms} milliseconds." : _bridge->_parrotPingText;
-    const std::string n = std::to_string(ms);
-    size_t at;
-    while ((at = text.find("{ms}")) != std::string::npos)
-        text.replace(at, 4, n);
-    return text + " ";
+ParrotSummary::Values BridgeCall::_greetingValues() const {
+    ParrotSummary::Values v;
+    v.node = _remoteNodeNumber;
+    // Which of the greeting.* blocks {greeting.status} says
+    if (_appClient)
+        v.status = _sourceAddrValidated ? "greeting.appAuthenticated" : "greeting.appNotAuthenticated";
+    else if (!_sourceAddrValidated)
+        v.status = "greeting.unregistered";
+    else if (_netTestResult.code == 0) {
+        v.status = "greeting.ping";
+        v.pingMs = _netTestResult.pokeTimeMs;
+    }
+    else if (_netTestResult.code != -99 && _netTestResult.code <= -8)
+        v.status = "greeting.unreachable";
+    switch (_bridgeIn.getCodec()) {
+        case CODECType::IAX2_CODEC_G711_ULAW: v.codec = "8K mulaw"; break;
+        case CODECType::IAX2_CODEC_SLIN_16K: v.codec = "16K linear"; break;
+        case CODECType::IAX2_CODEC_SLIN_8K: v.codec = "8K linear"; break;
+        case CODECType::IAX2_CODEC_G726_AAL2: v.codec = "G 726"; break;
+        case CODECType::IAX2_CODEC_GSM_FULL: v.codec = "GSM"; break;
+        case CODECType::IAX2_CODEC_G722: v.codec = "G 722"; break;
+        case CODECType::IAX2_CODEC_OPUS: v.codec = "Opus"; break;
+        case CODECType::IAX2_CODEC_SLIN_48K: v.codec = "48K linear"; break;
+        default: break;
+    }
+    return v;
 }
 
 void BridgeCall::_processListenAudio(const Message& msg) {
@@ -1121,11 +1139,18 @@ void BridgeCall::_parrotAudioRateTick(uint32_t tickMs) {
         // clicks or pops on key.
         if (_clock->isPast(_parrotStateStartMs + 250)) {
             // Create the speech that will be sent to the caller
-            string prompt;
-            prompt = "Parrot connected. Stand by.";
-            requestTTS(prompt.c_str());
-            // Wait for the TTS_END signal
-            _parrotState = ParrotState::TTS_GREETING_0;
+            // (greeting.connected in the summary file)
+            _bridge->_reloadParrotSummary();
+            const string prompt = _bridge->_parrotSummary.say("greeting.connected", 
+                _greetingValues());
+            if (prompt.empty()) {
+                // Nothing to say: straight on
+                _parrotState = ParrotState::GREETING_1;
+            } else {
+                requestTTS(prompt.c_str());
+                // Wait for the TTS_END signal
+                _parrotState = ParrotState::TTS_GREETING_0;
+            }
             _parrotStateStartMs = _clock->time();
         }
     }
@@ -1139,48 +1164,20 @@ void BridgeCall::_parrotAudioRateTick(uint32_t tickMs) {
         // Per Jason N8EI, we only start after a bit of silence to let 
         // the telemetry pass.
         if (_clock->isPast(_parrotStateStartMs + PARROT_GREETING_PAUSE_MS)) {
-            string prompt;
-            if (_appClient) {
-                if (_sourceAddrValidated)
-                    prompt += "App user authenticated. ";
-                else 
-                    prompt += "App user not authenticated. ";
+            // The "greeting" block of the summary file: by default the
+            // authentication or network test result, the CODEC and "Ready
+            // to record."
+            _bridge->_reloadParrotSummary();
+            const string prompt = _bridge->_parrotSummary.say("greeting", _greetingValues());
+            if (prompt.empty()) {
+                // Nothing to say: the greeting is over
+                _parrotState = ParrotState::PLAYING_GREETING_1;
+            } else {
+                // Queue a TTS request
+                requestTTS(prompt.c_str());
+                // Waiting for TTS_END
+                _parrotState = ParrotState::TTS_GREETING_1;
             }
-            else if (!_sourceAddrValidated) 
-                prompt += "Node is unregistered. ";
-            else {
-                if (_netTestResult.code == 0) {
-                    prompt += _pingPrompt(_netTestResult.pokeTimeMs);
-                }
-                else if (_netTestResult.code == -99) {
-                    // Do nothing
-                } else if (_netTestResult.code <= -8) 
-                    prompt += "Your node is unreachable. ";
-            }
-
-            if (_bridgeIn.getCodec() == CODECType::IAX2_CODEC_G711_ULAW) 
-                prompt += "CODEC is 8K mulaw. ";
-            else if (_bridgeIn.getCodec() == CODECType::IAX2_CODEC_SLIN_16K) 
-                prompt += "CODEC is 16K linear. ";
-            else if (_bridgeIn.getCodec() == CODECType::IAX2_CODEC_SLIN_8K) 
-                prompt += "CODEC is 8K linear. ";
-            else if (_bridgeIn.getCodec() == CODECType::IAX2_CODEC_G726_AAL2) 
-                prompt += "CODEC is G 726. ";
-            else if (_bridgeIn.getCodec() == CODECType::IAX2_CODEC_GSM_FULL)
-                prompt += "CODEC is GSM. ";
-            else if (_bridgeIn.getCodec() == CODECType::IAX2_CODEC_G722) 
-                prompt += "CODEC is G 722. ";
-            else if (_bridgeIn.getCodec() == CODECType::IAX2_CODEC_OPUS)
-                prompt += "CODEC is Opus. ";
-            else if (_bridgeIn.getCodec() == CODECType::IAX2_CODEC_SLIN_48K) 
-                prompt += "CODEC is 48K linear. ";
-
-            prompt += "Ready to record.";
-
-            // Queue a TTS request
-            requestTTS(prompt.c_str());
-            // Waiting for TTS_END
-            _parrotState = ParrotState::TTS_GREETING_1;
             _parrotStateStartMs = _clock->time();
         }
     }

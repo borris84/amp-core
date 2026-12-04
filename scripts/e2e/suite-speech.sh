@@ -40,6 +40,33 @@ greet 4640
 grep -q "TTS from ElevenLabs (said before)" $LOG/node.log && [ $(wc -l < $EL) = 1 ] \
     && echo "  ok   said again from what was said before (no second request)" || { echo "  FAIL"; cat $EL; fail; }
 
+echo "==== AMP_ELEVENLABS_SPEED: the voice's own settings, with the speed"
+rm -f $EL
+start_node $HUB AMP_IAX_PORT=4570 $ELENV AMP_ELEVENLABS_API_KEY=testkey AMP_ELEVENLABS_SPEED=1.1 \
+    AMP_GREETING="Welcome to the speed test"
+grep -oE "Speech from ElevenLabs.*" $LOG/node.log | sed 's/^/  log: /'
+grep -q "Speech from ElevenLabs (eleven_v4_turbo, voice V1, speed 1.1)" $LOG/node.log \
+    && echo "  ok   logged" || { echo "  FAIL"; fail; }
+greet 4650
+python3 - $EL <<'PY' || fail
+import json, sys
+r = [json.loads(l) for l in open(sys.argv[1])]
+gets = [x for x in r if "get" in x]
+posts = [x for x in r if "get" not in x]
+want = {"stability": 0.3, "similarity_boost": 0.8, "style": 0.1, "use_speaker_boost": False, "speed": 1.1}
+ok = len(gets) == 1 and gets[0]["get"] == "/v1/voices/V1/settings" and gets[0]["key"] == "testkey" \
+    and len(posts) == 1 and posts[0]["voice_settings"] == want
+print(("  ok   " if ok else "  FAIL ") + "sent: %s" % json.dumps(r))
+sys.exit(0 if ok else 1)
+PY
+rm -f $EL
+start_node $HUB AMP_IAX_PORT=4570 $ELENV AMP_ELEVENLABS_API_KEY=testkey AMP_ELEVENLABS_SPEED=2 \
+    AMP_GREETING="Welcome to the speed test"
+greet 4650
+grep -q "AMP_ELEVENLABS_SPEED=2 isn't from 0.7 to 1.2" $LOG/node.log \
+    && python3 -c "import json,sys; r=[json.loads(l) for l in open(sys.argv[1])]; sys.exit(not (len(r)==1 and r[0]['voice_settings'] is None))" $EL \
+    && echo "  ok   out of range: logged, and no voice settings sent" || { echo "  FAIL"; cat $EL; fail; }
+
 echo "==== A wrong key: Piper instead, also at -23 LUFS"
 start_node $HUB AMP_IAX_PORT=4570 $ELENV AMP_ELEVENLABS_API_KEY=wrong AMP_GREETING="Welcome to the test"
 greet 4660

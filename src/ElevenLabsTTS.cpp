@@ -30,6 +30,52 @@ static size_t appendTo(void* data, size_t size, size_t n, void* user) {
     return size * n;
 }
 
+bool ElevenLabsTTS::_fetchVoiceSettings(string& err) {
+    CURL* curl = curl_easy_init();
+    if (!curl) {
+        err = "no curl";
+        return false;
+    }
+    const string url = _config.url + "/v1/voices/" + _config.voiceId + "/settings";
+    const string keyHeader = "xi-api-key: " + _config.apiKey;
+    curl_slist* headers = curl_slist_append(nullptr, keyHeader.c_str());
+    string reply;
+    curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
+    curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
+    curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, appendTo);
+    curl_easy_setopt(curl, CURLOPT_WRITEDATA, &reply);
+    curl_easy_setopt(curl, CURLOPT_TIMEOUT, _config.timeoutSec);
+    curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
+    curl_easy_setopt(curl, CURLOPT_USERAGENT, "ampersand");
+    const CURLcode rc = curl_easy_perform(curl);
+    long code = 0;
+    curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &code);
+    curl_slist_free_all(headers);
+    curl_easy_cleanup(curl);
+    if (rc != CURLE_OK) {
+        err = curl_easy_strerror(rc);
+        return false;
+    }
+    if (code != 200) {
+        err = "voice settings: HTTP " + to_string(code);
+        return false;
+    }
+    nlohmann::json j = nlohmann::json::parse(reply, nullptr, false);
+    if (!j.is_object()) {
+        err = "voice settings: not JSON";
+        return false;
+    }
+    // Only the known settings, in case the reply has other things in it
+    nlohmann::json vs = nlohmann::json::object();
+    for (const char* k : { "stability", "similarity_boost", "style", "use_speaker_boost" })
+        if (j.contains(k) && !j[k].is_null())
+            vs[k] = j[k];
+    vs["speed"] = _config.speed;
+    _voiceSettings = vs.dump();
+    _haveVoiceSettings = true;
+    return true;
+}
+
 bool ElevenLabsTTS::synthesize(const string& text, vector<int16_t>& pcm, bool& cached, string& err) {
     cached = false;
     if (!configured()) {
@@ -51,6 +97,15 @@ bool ElevenLabsTTS::synthesize(const string& text, vector<int16_t>& pcm, bool& c
     nlohmann::json body;
     body["text"] = text;
     body["model_id"] = _config.model;
+    if (_config.speed > 0) {
+        // The voice's other settings go with the speed. If they couldn't be
+        // read the speed goes alone (and they are asked for again next time).
+        string vsErr;
+        if (!_haveVoiceSettings && !_fetchVoiceSettings(vsErr))
+            body["voice_settings"] = { { "speed", _config.speed } };
+        else
+            body["voice_settings"] = nlohmann::json::parse(_voiceSettings);
+    }
     const string bodyStr = body.dump();
     const string keyHeader = "xi-api-key: " + _config.apiKey;
     curl_slist* headers = nullptr;

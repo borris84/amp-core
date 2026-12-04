@@ -45,6 +45,8 @@ check ST
 LEAD0=$LEAD
 saw "TTS request: \"Peak is minus .*db, Average is minus .*db. Level is good.\"" "the usual wording"
 didnt "TTS request: .*layback" "and no 'playback' said"
+saw "TTS request: \"Parrot connected. Stand by.\"" "the usual greeting"
+saw "TTS request: \".*CODEC is 16K linear. Ready to record.\"" "and the rest of it"
 stop_node
 
 echo "==== 2. The wait before it speaks: 1500 ms instead of 500"
@@ -165,6 +167,32 @@ TALK_SEC=0.3 run
 check S
 saw "Level 0 sound: $LV/0/" "the level 0 sound"
 didnt "TTS request: \"Sorry" "and not the words"
+stop_node
+
+echo "==== 10. The greeting from the file: phrases picked at random, in another order"
+rm -f $FILE
+cat > $FILE <<JSON
+{
+  "blocks": {
+    "greeting.connected": ["Hi there. Hang on.", "Hello. One moment."],
+    "greeting": "{greeting.ready} {greeting.codec}",
+    "greeting.ready": ["Go ahead.", "Ready when you are."],
+    "greeting.codec": "You are on {codec}."
+  }
+}
+JSON
+start_node $PARROT AMP_PARROT_SUMMARY_FILE=$FILE
+run
+saw "TTS request: \"\(Hi there. Hang on.\|Hello. One moment.\)\"" "the first part"
+saw "TTS request: \"\(Go ahead.\|Ready when you are.\) You are on 16K linear.\"" "the second part, in its order"
+didnt "TTS request: \"Parrot connected" "and not the built-in wording"
+echo "---- nothing to say first: straight on to the rest"
+sleep 1.2
+sed -i 's/\["Hi there. Hang on.", "Hello. One moment."\]/""/' $FILE
+run
+didnt "TTS request: \"\(Hi there\|Hello. One\)" "the first part isn't said"
+saw "TTS request: \"\(Go ahead.\|Ready when you are.\) You are on 16K linear.\"" "the second part is"
+check ST
 stop_node
 rm -f $FILE
 finish

@@ -43,7 +43,11 @@ static const char* CATEGORY_NAMES[ParrotSummary::LEVEL_COUNT] = { "very high", "
 
 // The values that can be used in a template
 static const char* VARIABLES[] = { "peak_db", "average_db", "level_name", "pl_hz", "pl_db", 
-    "dcs_code", "dcs_inverted", "dcs_db", "node" };
+    "dcs_code", "dcs_inverted", "dcs_db", "node", "ping_ms", "codec" };
+
+// The blocks that {greeting.status} can be
+static const char* STATUS_BLOCKS[] = { "greeting.appAuthenticated", "greeting.appNotAuthenticated",
+    "greeting.unregistered", "greeting.ping", "greeting.unreachable" };
 
 static bool isVariable(const string& n) {
     for (const char* v : VARIABLES)
@@ -53,7 +57,8 @@ static bool isVariable(const string& n) {
 }
 
 static bool isReserved(const string& n) {
-    return n == "audio" || n == "pause" || n == "level" || n == "level_audio" || isVariable(n);
+    return n == "audio" || n == "pause" || n == "level" || n == "level_audio" || 
+        n == "greeting.status" || isVariable(n);
 }
 
 ParrotSummary::ParrotSummary() 
@@ -62,8 +67,19 @@ ParrotSummary::ParrotSummary()
 }
 
 // What the parrot has always said (without the word "Playback")
-ParrotSummary::Blocks ParrotSummary::_defaults() {
+ParrotSummary::Blocks ParrotSummary::_defaults() const {
     Blocks b;
+    // The greeting: the first part when the call comes up, the rest once the
+    // network test is done
+    b["greeting.connected"] = { "Parrot connected. Stand by." };
+    b["greeting"] = { "{greeting.status} {greeting.codec} {greeting.ready}" };
+    b["greeting.appAuthenticated"] = { "App user authenticated." };
+    b["greeting.appNotAuthenticated"] = { "App user not authenticated." };
+    b["greeting.unregistered"] = { "Node is unregistered." };
+    b["greeting.ping"] = { "Network test succeeded. Ping time {ping_ms} milliseconds." };
+    b["greeting.unreachable"] = { "Your node is unreachable." };
+    b["greeting.codec"] = { "CODEC is {codec}." };
+    b["greeting.ready"] = { "Ready to record." };
     b["summary"] = { "{measurements} {level} {tone} {audio}" };
     b["measurements"] = { "{peak}, {average}." };
     b["peak"] = { "Peak is {peak_db}" };
@@ -81,6 +97,8 @@ ParrotSummary::Blocks ParrotSummary::_defaults() {
     b["tone"] = { "{pl} {dcs}" };
     b["pl"] = { "PL tone detected, {pl_hz} hertz, at {pl_db}." };
     b["dcs"] = { "DCS code detected, {dcs_code}{dcs_inverted}, at {dcs_db}." };
+    for (const auto& o : _defaultOverrides)
+        b[o.first] = o.second;
     return b;
 }
 
@@ -185,6 +203,9 @@ bool ParrotSummary::_check(const Blocks& blocks, string& err) {
                 } else if (t.text == "level" || t.text == "level_audio") {
                     for (const char* c : CATEGORIES)
                         uses[b.first].insert(string("level.") + c);
+                } else if (t.text == "greeting.status") {
+                    for (const char* s : STATUS_BLOCKS)
+                        uses[b.first].insert(s);
                 } else if (blocks.find(t.text) != blocks.end()) {
                     uses[b.first].insert(t.text);
                 } else {
@@ -419,6 +440,14 @@ bool ParrotSummary::_variable(const string& name, const Values& v, string& out) 
         if (v.node.empty())
             return false;
         out = spaced(v.node);
+    } else if (name == "ping_ms") {
+        if (v.pingMs < 0)
+            return false;
+        out = to_string(v.pingMs);
+    } else if (name == "codec") {
+        if (v.codec.empty())
+            return false;
+        out = v.codec;
     } else {
         return false;
     }
@@ -474,6 +503,9 @@ void ParrotSummary::_renderText(const string& tmpl, const Values& v, vector<Item
         } else if (t.text == "level" || t.text == "level_audio") {
             if (v.levelCategory >= 0 && v.levelCategory < LEVEL_COUNT)
                 _renderBlock(string("level.") + CATEGORIES[v.levelCategory], v, out, depth);
+        } else if (t.text == "greeting.status") {
+            if (!v.status.empty())
+                _renderBlock(v.status, v, out, depth);
         } else if (isVariable(t.text)) {
             string s;
             if (_variable(t.text, v, s))
@@ -522,6 +554,37 @@ static void splitText(const string& s, unsigned maxLen, vector<string>& out) {
     }
     if (!rest.empty())
         out.push_back(rest);
+}
+
+string ParrotSummary::say(const string& block, const Values& values) {
+    vector<Item> items;
+    _renderBlock(block, values, items, 0);
+    string s;
+    for (const Item& i : items)
+        if (i.kind == Piece::TEXT)
+            s += i.text;
+    return tidy(s);
+}
+
+bool ParrotSummary::setDefaultBlock(const string& name, const string& text, string& err) {
+    Blocks overrides = _defaultOverrides;
+    overrides[name] = { text };
+    std::swap(overrides, _defaultOverrides);
+    // The built-in blocks with it, then the file again on top
+    Blocks blocks = _defaults();
+    if (!_check(blocks, err)) {
+        std::swap(overrides, _defaultOverrides);
+        return false;
+    }
+    string e;
+    if (_path.empty()) {
+        _blocks = blocks;
+        _last.clear();
+    } else if (!loadFile(_path, e)) {
+        // (the file has a mistake: what was loaded before stays, with this)
+        _blocks[name] = { text };
+    }
+    return true;
 }
 
 vector<ParrotSummary::Piece> ParrotSummary::build(const Values& values) {

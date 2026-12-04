@@ -40,6 +40,10 @@ public:
         std::string model = "eleven_v4_turbo";
         std::string url = "https://api.elevenlabs.io";
         long timeoutSec = 20;
+        // How fast the voice speaks (1.0 normal); 0: the voice's own setting.
+        // The voice's other settings are read from ElevenLabs and sent with it,
+        // so that only the speed changes.
+        double speed = 0;
     };
 
     explicit ElevenLabsTTS(const Config& c) : _config(c) { }
@@ -56,6 +60,11 @@ public:
         std::string& err);
 
 private:
+
+    // The voice's stored settings (with the speed), when a speed is set
+    bool _fetchVoiceSettings(std::string& err);
+    std::string _voiceSettings;
+    bool _haveVoiceSettings = false;
 
     Config _config;
     std::map<std::string, std::vector<int16_t>> _cache;

@@ -88,7 +88,9 @@ capture() {  # target node, tones, amplitude
 }
 
 echo "==== 1. Parrot, server not running yet"
-start_node $PARROT $(streams parrot)
+# (the callers talk while they are greeted: that is streamed only with
+# AMP_PARROT_STREAM_GREETINGS=ON, see 10)
+start_node $PARROT AMP_PARROT_STREAM_GREETINGS=ON $(streams parrot)
 sleep 5
 echo "server down 5 s: $(count "can't connect") can't-connect lines (want 3, one per stream)"
 [ "$(count "can't connect")" -eq 3 ] || fail
@@ -132,7 +134,7 @@ sleep 1
 echo "reconnected: $(( $(count ": connected to") - CONN0 )) (want 3)"
 [ $(( $(count ": connected to") - CONN0 )) -eq 3 ] || fail
 echo "---- and it still carries audio (restart the parrot first: the calls above never hung up, and they keep their places)"
-start_node $PARROT $(streams parrot)
+start_node $PARROT AMP_PARROT_STREAM_GREETINGS=ON $(streams parrot)
 wait_mounts 3 45 || fail
 capture parrot 700,900 0.2 || fail
 $CHECK tones $LOG/hi.mp3 stereo 700,900 || fail

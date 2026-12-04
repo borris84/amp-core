@@ -335,6 +335,49 @@ int main(int, const char**) {
         remove(path.c_str());
     }
 
+    // The greeting
+    {
+        ParrotSummary s;
+        string err;
+        ParrotSummary::Values g;
+        g.node = "61057";
+        g.codec = "16K linear";
+        CHECK(s.say("greeting.connected", g) == "Parrot connected. Stand by.");
+        g.status = "greeting.unregistered";
+        CHECK(s.say("greeting", g) == "Node is unregistered. CODEC is 16K linear. Ready to record.");
+        g.status = "greeting.ping";
+        g.pingMs = 42;
+        CHECK(s.say("greeting", g) == "Network test succeeded. Ping time 42 milliseconds. CODEC is 16K linear. Ready to record.");
+        // No status and no CODEC: only "Ready to record."
+        ParrotSummary::Values none;
+        CHECK(s.say("greeting", none) == "Ready to record.");
+        // AMP_PARROT_PING_TEXT changes the built-in wording...
+        CHECK(s.setDefaultBlock("greeting.ping", "Ping from Dallas is {ping_ms} milliseconds.", err));
+        CHECK(s.say("greeting", g) == "Ping from Dallas is 42 milliseconds. CODEC is 16K linear. Ready to record.");
+        CHECK(!s.setDefaultBlock("greeting.ping", "Ping {oops}", err) && !err.empty());
+        CHECK(s.say("greeting.ping", g) == "Ping from Dallas is 42 milliseconds.");
+        // ...and the file changes it again; phrases picked at random, the order changed
+        CHECK(s.load(R"({"blocks": {
+            "greeting": "{greeting.ready} {greeting.status}",
+            "greeting.connected": "",
+            "greeting.ready": ["Go ahead.", "Ready when you are."],
+            "greeting.unregistered": "Hello {node}. Your node isn't registered."
+        }})", err));
+        CHECK(s.say("greeting.connected", g) == "");
+        g.status = "greeting.unregistered";
+        set<string> seen;
+        for (int i = 0; i < 40; i++)
+            seen.insert(s.say("greeting", g));
+        CHECK(seen.size() == 2);
+        CHECK(seen.count("Go ahead. Hello 6 1 0 5 7. Your node isn't registered."));
+        CHECK(seen.count("Ready when you are. Hello 6 1 0 5 7. Your node isn't registered."));
+        // The ping text set before still applies where the file doesn't say
+        g.status = "greeting.ping";
+        CHECK(s.say("greeting.ping", g) == "Ping from Dallas is 42 milliseconds.");
+        CHECK(loadFails(s, R"({"blocks": {"greeting.status": "x"}})") != "");
+        CHECK(loadFails(s, R"({"blocks": {"greeting": "{greeting.nope}"}})") != "");
+    }
+
     cout << "All parrot summary tests passed" << endl;
     return 0;
 }

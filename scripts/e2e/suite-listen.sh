@@ -8,7 +8,7 @@ run() {  # label, duck dB, VAR=value ...
     start_node $PARROT "$@"
     $LISTEN 127.0.0.1:4570/999999 $duck > $LOG/lt.log 2>&1
     local rc=$?
-    sed -n '/^-----/,$p' $LOG/lt.log | grep -vE "^(call-test|parrot-listen-test) I:" | grep -E "^(L1|A |PASS|FAIL)"
+    sed -n '/^-----/,$p' $LOG/lt.log | grep -vE "^(call-test|parrot-listen-test) I:" | grep -E "^(L1|L2|A |B |PASS|FAIL)"
     grep -q "leaving the listen channel" $LOG/node.log && echo "L1 left the listen channel (0 again)"
     return $rc
 }
@@ -22,6 +22,11 @@ grep -q 'TTS request: "Back to the parrot."' $LOG/node.log && fail || echo "noth
 echo "---- listen channel off: 0 does nothing, callers stay parrot callers"
 run "listen off" 20 AMP_PARROT_SESSION_LIMIT_SEC=30 AMP_PARROT_LISTEN=OFF && { echo "UNEXPECTED: passed"; fail; }
 grep -q "not enabled" $LOG/node.log && echo "0 ignored" || { echo "0 not reported as ignored"; fail; }
+echo "---- AMP_PARROT_STREAM_GREETINGS=ON: new callers are heard while they are greeted"
+run "greetings on" 20 AMP_PARROT_SESSION_LIMIT_SEC=30 AMP_PARROT_LISTEN=ON AMP_PARROT_STREAM_GREETINGS=ON \
+    && { echo "UNEXPECTED: passed"; fail; }
+grep -q "FAIL: L2 hears B during B's greeting" $LOG/lt.log && [ $(grep -c "^FAIL: " $LOG/lt.log) = 1 ] \
+    && echo "B heard during its greeting (and nothing else changed)" || { echo "UNEXPECTED"; fail; }
 echo "---- limit 0: no session limit"
 run "no limit" 20 AMP_PARROT_SESSION_LIMIT_SEC=0 AMP_PARROT_LISTEN=ON && { echo "UNEXPECTED: passed"; fail; }
 grep -q "session limit: none" $LOG/node.log && echo "no limit" || fail
