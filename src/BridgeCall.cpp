@@ -330,6 +330,7 @@ void BridgeCall::reset() {
     _txStartMs = _txEndMs = _txStartUnkeyMs = _txLastVadMs = 0;
     _recordLengthMs = 0;
     _captureFirstVad = -1;
+    _calTone = _calToneStopping = false;
     _echo = false;
     // Default to scale of 1 in q11 format
     _echoScale = 2048;
@@ -423,6 +424,7 @@ void BridgeCall::setup(unsigned lineId, unsigned callId, uint32_t startMs, CODEC
     _txStartMs = _txEndMs = _txStartUnkeyMs = _txLastVadMs = 0;
     _recordLengthMs = 0;
     _captureFirstVad = -1;
+    _calTone = _calToneStopping = false;
 
     _bridgeIn.setCodec(codec);
     if (bypassJitterBuffer)
@@ -599,6 +601,9 @@ void BridgeCall::consume(const Message& frame) {
         char symbol = (char)payload->symbol;
 
         if (_mode == Mode::PARROT) {
+            // Anything else stops the calibration tone
+            if (_calTone && symbol != '4')
+                _stopCalTone(true);
             if (symbol == '0') {
                 if (_bridge->_parrotListenEnabled) {
                     _countCommand("0");
@@ -625,6 +630,14 @@ void BridgeCall::consume(const Message& frame) {
                     _playQueue.push(PCM16Frame(*it));
                 _log->info("Done");
                 _parrotState = ParrotState::PLAYING_AFTER_RECORD;            
+            } else if (symbol == '4') {
+                _countCommand("4");
+                if (_calTone) {
+                    if (!_calToneStopping)
+                        _log->info("Calibration tone end (DTMF 4)");
+                    _calToneStopping = true;
+                } else
+                    _startCalTone();
             }
         } else if (_mode == Mode::LISTEN) {
             // 0 again: back to the parrot
@@ -1368,7 +1381,8 @@ void BridgeCall::_parrotAudioRateTick(uint32_t tickMs) {
                 _recordedTalkerId.c_str() : PARROT_TALKER_ID);
             _summaryTalkerEventIx++;
         }
-        if (_playQueue.empty() && !_summaryActive) {
+        _calToneTick();
+        if (_playQueue.empty() && !_summaryActive && !_calTone) {
             _log->info("Play end");
             // TODO
             _parrotState = ParrotState::WAITING_FOR_RECORD;
@@ -1591,6 +1605,69 @@ void BridgeCall::_loadCw(float amp, float hz, unsigned ticks, std::queue<PCM16Fr
         }
         // Pass into the output pipeline for transcoding, etc.
         queue.push(PCM16Frame(data, BLOCK_SIZE_48K));
+    }
+}
+
+// The calibration tone (DTMF 4): a sine at AMP_PARROT_CAL_TONE_HZ and _DBFS until
+// DTMF 4 again, or for AMP_PARROT_CAL_TONE_SEC. It fades in and out over 10 ms.
+#define CAL_TONE_RAMP (BLOCK_SIZE_48K / 2)
+
+void BridgeCall::_startCalTone() {
+    // In place of whatever was being played or said
+    _summaryActive = false;
+    _playQueue = std::queue<PCM16Frame>();
+    setOutputTalkerId(PARROT_TALKER_ID);
+    _calTone = true;
+    _calToneStopping = false;
+    _calToneStartMs = _clock->timeMs();
+    _calTonePhase = 0;
+    _calToneSamples = 0;
+    _parrotState = ParrotState::PLAYING_AFTER_RECORD;
+    _parrotStateStartMs = _clock->time();
+    _log->info("Calibration tone start (%.0f Hz, %.1f dBFS, up to %u s)", 
+        _bridge->_parrotCalToneHz, _bridge->_parrotCalToneDbfs, 
+        _bridge->_parrotCalToneMaxMs / 1000);
+    _calToneTick();
+}
+
+void BridgeCall::_stopCalTone(bool now) {
+    if (!_calTone)
+        return;
+    if (now) {
+        _log->info("Calibration tone end");
+        _calTone = _calToneStopping = false;
+        _playQueue = std::queue<PCM16Frame>();
+    } else
+        _calToneStopping = true;
+}
+
+void BridgeCall::_calToneTick() {
+    if (!_calTone)
+        return;
+    if (!_calToneStopping && 
+        _clock->timeMs() >= _calToneStartMs + _bridge->_parrotCalToneMaxMs) {
+        _log->info("Calibration tone end (after %u s)", _bridge->_parrotCalToneMaxMs / 1000);
+        _calToneStopping = true;
+    }
+    const double amp = pow(10.0, _bridge->_parrotCalToneDbfs / 20.0) * 32767.0;
+    const double w = 2.0 * M_PI * _bridge->_parrotCalToneHz / 48000.0;
+    // A block or two ahead
+    while (_calTone && _playQueue.size() < 2) {
+        int16_t data[BLOCK_SIZE_48K];
+        for (unsigned i = 0; i < BLOCK_SIZE_48K; i++) {
+            double env = 1.0;
+            if (_calToneSamples < CAL_TONE_RAMP)
+                env = 0.5 - 0.5 * cos(M_PI * _calToneSamples / CAL_TONE_RAMP);
+            // The last block: fades out, then nothing
+            if (_calToneStopping)
+                env *= i < CAL_TONE_RAMP ? 0.5 + 0.5 * cos(M_PI * i / CAL_TONE_RAMP) : 0.0;
+            data[i] = (int16_t)lround(amp * env * sin(_calTonePhase));
+            _calTonePhase = fmod(_calTonePhase + w, 2.0 * M_PI);
+            _calToneSamples++;
+        }
+        _playQueue.push(PCM16Frame(data, BLOCK_SIZE_48K));
+        if (_calToneStopping)
+            _calTone = _calToneStopping = false;
     }
 }
 

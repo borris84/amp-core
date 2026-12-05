@@ -473,6 +473,17 @@ private:
     float _tonePhi;
     float _toneLevel;
 
+    // The calibration tone (DTMF 4, again to stop it): made as it is played, a
+    // block or two ahead, so that it can be stopped at once (with a short fade)
+    bool _calTone = false;
+    bool _calToneStopping = false;
+    uint64_t _calToneStartMs = 0;
+    double _calTonePhase = 0;
+    unsigned _calToneSamples = 0;
+    void _startCalTone();
+    void _calToneTick();
+    void _stopCalTone(bool now);
+
     // ----- Parrot Mode Related ----------------------------------------------
 
     void _enterParrotMode();

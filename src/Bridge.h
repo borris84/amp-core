@@ -163,6 +163,10 @@ public:
      * Defaults to 120 seconds.
      */
     void setParrotSessionLimitMs(unsigned ms) { _parrotSessionLimitMs = ms; }
+    /** The calibration tone (DTMF 4): frequency, level (dBFS, of its peak: a full
+        scale sine is 0) and the longest it plays before it stops by itself. */
+    void setParrotCalTone(float hz, float dbfs, unsigned maxMs) {
+        _parrotCalToneHz = hz; _parrotCalToneDbfs = dbfs; _parrotCalToneMaxMs = maxMs; }
 
     /**
      * Turns on the parrot listen channel. A parrot caller who presses DTMF 0
@@ -456,6 +460,9 @@ private:
     unsigned _connectionCount() const;
 
     unsigned _parrotSessionLimitMs = 120 * 1000;
+    float _parrotCalToneHz = 1000;
+    float _parrotCalToneDbfs = -16;
+    unsigned _parrotCalToneMaxMs = 60 * 1000;
     bool _parrotToneDetect = true;
     unsigned _parrotSpeakDelayMs = 500;
     SquelchTrim* _squelchTrim = nullptr;
