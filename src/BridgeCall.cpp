@@ -249,6 +249,10 @@ void BridgeCall::_txTick() {
         _txEnd("Long silence");
     }
     else if (now > _txStartMs + TX_MAX_MS) {
+        // A stuck key: this is the parrot's time-out timer, and what is counted
+        // as a timeout in the stats (as app_rpt does)
+        if (_bridge->_stats)
+            _bridge->_stats->addTimeout();
         _txNeedsGap = true;
         _txEnd("too long");
     }
@@ -716,9 +720,9 @@ void BridgeCall::_normalOneSecTick() {
     // General timeout
     if (_callMaxDurationMs != 0 && 
         _clock->isPastWindow(_callStartMs, _callMaxDurationMs)) {
+        // (a session limit, not a timeout in the stats: that is a transmission
+        // that went on too long, as app_rpt's time-out timer)
         _log->info("Timing out call %u/%d", _lineId, _callId);
-        if (_bridge->_stats)
-            _bridge->_stats->addTimeout();
         _forceEnd();
     }
 }
@@ -1298,11 +1302,20 @@ void BridgeCall::_parrotAudioRateTick(uint32_t tickMs) {
                 _log->info("DCS code %03o%s at %.0f dBFS", stats.dcs.code, 
                     stats.dcs.inverted ? " inverted" : "", stats.dcs.levelDb);
 
+            const ParrotSummary::Values values = LineParrot::summaryValues(
+                stats, _bridge->_parrotLevelThresholds, _remoteNodeNumber,
+                _bridge->_parrotLevelFromAverage);
+
             // Re-queue the captured frames for the playback, from where the sound
-            // starts (the analysis had all of it)
-            if (_captureFirstVad >= 0)
-                for (size_t i = (size_t)_captureFirstVad; i < captureCopy.size(); i++)
+            // starts (the analysis had all of it). At level 1 (very low) all of it is
+            // played: what there is may be too quiet to count as sound anywhere (noise
+            // with nothing on it), and the caller should hear that.
+            const bool all = ParrotSummary::levelNumber(values.levelCategory) == 1;
+            if (all || _captureFirstVad >= 0)
+                for (size_t i = all ? 0 : (size_t)_captureFirstVad; i < captureCopy.size(); i++)
                     _captureQueue.push(captureCopy[i]);
+            _log->info("Recording to play: %u ms%s", (unsigned)(_captureQueue.size() * BLOCK_PERIOD_MS),
+                all ? " (all of it, level 1)" : "");
 
             // Capture the talker that was active during the recording
             _recordedTalkerId = _talkerId;
@@ -1310,9 +1323,7 @@ void BridgeCall::_parrotAudioRateTick(uint32_t tickMs) {
             // What will be said and played back, in the order that it is configured 
             // (the file may have been edited since the last time)
             _bridge->_reloadParrotSummary();
-            _summaryPieces = _bridge->_parrotSummary.build(LineParrot::summaryValues(
-                stats, _bridge->_parrotLevelThresholds, _remoteNodeNumber,
-                _bridge->_parrotLevelFromAverage));
+            _summaryPieces = _bridge->_parrotSummary.build(values);
 
             // Assert the talker
             setOutputTalkerId(PARROT_TALKER_ID);
@@ -1377,9 +1388,9 @@ void BridgeCall::_parrotOneSecTick() {
         if (_callMaxDurationMs != 0 &&
             _clock->isPastWindow(_callStartMs, _callMaxDurationMs)) {
 
+            // (the session limit: not counted as a timeout in the stats, see
+            // _normalOneSecTick)
             _log->info("Timing out call %u/%d", _lineId, _callId);
-            if (_bridge->_stats)
-                _bridge->_stats->addTimeout();
 
             requestTTS("Parrot session ended. Goodbye!");
 

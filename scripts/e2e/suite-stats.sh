@@ -46,13 +46,16 @@ wait_report 30 || fail
 $STATS report $SLOG totalkeyups=3:3 totalkerchunks=1:1 totaltxtime=19:22 keyed=0:0 || fail
 stop_node
 
-echo "==== 4. Parrot: the session limit counts as a time out (12 s limit, two calls)"
+echo "==== 4. Parrot: the session limit isn't a time out (12 s limit, two calls)"
+# (a time out in the stats is a transmission that went on too long, as app_rpt's
+# time-out timer: the parrot's is 10 minutes, too long to test here)
 rm -f $SLOG
 start_node $PARROT $STAT_ENV AMP_PARROT_SESSION_LIMIT_SEC=12
 # They just sit there: the limit is only enforced while a session is idle
 STREAM_CALLERS_SILENT=1 STREAM_CALLERS_ALLOW_END=1 $CALLERS 127.0.0.1:4570/999999 22 500,700 0.2 > $LOG/callers.log 2>&1
 wait_report 30 || fail
-$STATS report $SLOG timeouts=2:2 || fail
+$STATS report $SLOG timeouts=0:0 || fail
+[ $(grep -c "Timing out call" $LOG/node.log) = 2 ] && echo "  ok   both sessions were ended" || fail
 stop_node
 
 echo "==== 5. Hub: two callers talk together for exactly 10 s, one runs *70"

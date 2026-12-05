@@ -236,6 +236,14 @@ echo "---- 3 s of a tone at -63 dBFS (too quiet to count as sound)"
 TALK_SEC=3 AMPL=0.001 run
 saw "Record end (the audio stopped, [23][0-9][0-9][0-9] ms)" "recorded"
 saw "TTS request: \"Sorry, I didn't hear anything.\"" "said: Sorry, I didn't hear anything."
+echo "---- 3 s of a tone at -50 dBFS: level 1 (very low), too quiet for the playback to find
+---- where the sound starts: all of it is played"
+TALK_SEC=3 AMPL=0.0045 run
+saw "TTS request: \".*Level is very low" "level 1 (very low)"
+saw "Recording to play: [23][0-9][0-9][0-9] ms (all of it, level 1)" "all of it is played"
+echo "---- 3 s at -17 dBFS: from where the sound starts, as before"
+TALK_SEC=3 AMPL=0.2 run
+saw "Recording to play: [0-9]* ms\$" "trimmed as usual (not level 1)"
 echo "---- a station that sends silence all the time (like the Telephone Portal): nothing"
 before=$(wc -l < $LOG/node.log)
 STREAM_CALLERS_PORT_BASE=4995 STREAM_CALLERS_ALLOW_END=1 $CALLERS 127.0.0.1:4570/999999 30 500 0 > $LOG/callers.log 2>&1
