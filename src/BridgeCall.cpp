@@ -1095,7 +1095,7 @@ ParrotSummary::Values BridgeCall::_greetingValues() const {
     else if (_netTestResult.code != -99 && _netTestResult.code <= -8)
         v.status = "greeting.unreachable";
     switch (_bridgeIn.getCodec()) {
-        case CODECType::IAX2_CODEC_G711_ULAW: v.codec = "8K mulaw"; break;
+        case CODECType::IAX2_CODEC_G711_ULAW: v.codec = "8K mew law"; break;
         case CODECType::IAX2_CODEC_SLIN_16K: v.codec = "16K linear"; break;
         case CODECType::IAX2_CODEC_SLIN_8K: v.codec = "8K linear"; break;
         case CODECType::IAX2_CODEC_G726_AAL2: v.codec = "G 726"; break;
