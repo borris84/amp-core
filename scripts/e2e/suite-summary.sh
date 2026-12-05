@@ -21,7 +21,7 @@ run() {
     local before=$(wc -l < $LOG/node.log)
     STREAM_CALLERS_PORT_BASE=$PORT STREAM_CALLERS_WAIT_GREETING=1 STREAM_CALLERS_TALK_SEC=${TALK_SEC:-4} \
         STREAM_CALLERS_RX_TIMELINE=1 STREAM_CALLERS_ALLOW_END=1 \
-        $CALLERS 127.0.0.1:4570/999999 52 500 0.2 > $LOG/callers.log 2>&1
+        $CALLERS 127.0.0.1:4570/999999 52 500 ${AMPL:-0.2} > $LOG/callers.log 2>&1
     tail -n +$((before + 1)) $LOG/node.log > $LOG/new.log
     grep -E "TTS request: \"(Peak|Level|Your|Here|Okay|Hey|Oof|Whoa|Yeah|Sorry)" $LOG/new.log | cut -c1-170
 }
@@ -119,7 +119,7 @@ grep -q "thresholds \[-16,-19,-22,-30,-39,-59\]" $LOG/node.log && echo "  ok   t
 saw "TTS request: \".*Average is minus 17db. Level is critically high" "average -17: critically high"
 echo "---- a kerchunk (0.3 s): no reply at all"
 TALK_SEC=0.3 run
-saw "Record ignored (.* ms of audio, under 1000 ms)" "ignored"
+saw "Record ignored (a .* ms transmission, under 1000 ms)" "ignored"
 didnt "TTS request: \"\(Sorry\|Peak\)" "nothing said"
 didnt "Playback start\|Level 0 sound" "nothing played"
 echo "---- 1.2 s (under a whole second is measured): judged on what there is"
@@ -223,6 +223,25 @@ tail -n +$((before + 1)) $LOG/node.log > $LOG/new.log
 grep -E "Record (start|end)|Call ended|TTS request" $LOG/new.log | cut -c1-140 | sed 's/^/  log: /'
 saw "Call ended" "the call ended"
 saw "TTS request dropped (the call has ended)" "what was still to be said wasn't made"
+stop_node
+
+echo "==== 12. A transmission with no sound in it is still one: 'nothing heard'"
+rm -f $FILE
+start_node $PARROT AMP_PARROT_LEVEL_THRESHOLDS= AMP_PARROT_LEVEL_MEASURE=DBFS_AVERAGE
+echo "---- 3 s of digital silence (the frames are sent, every sample is 0)"
+TALK_SEC=3 AMPL=0 run
+saw "Record end (the audio stopped, [23][0-9][0-9][0-9] ms)" "the whole transmission is recorded"
+saw "TTS request: \"Sorry, I didn't hear anything.\"" "said: Sorry, I didn't hear anything."
+echo "---- 3 s of a tone at -63 dBFS (too quiet to count as sound)"
+TALK_SEC=3 AMPL=0.001 run
+saw "Record end (the audio stopped, [23][0-9][0-9][0-9] ms)" "recorded"
+saw "TTS request: \"Sorry, I didn't hear anything.\"" "said: Sorry, I didn't hear anything."
+echo "---- a station that sends silence all the time (like the Telephone Portal): nothing"
+before=$(wc -l < $LOG/node.log)
+STREAM_CALLERS_PORT_BASE=4995 STREAM_CALLERS_ALLOW_END=1 $CALLERS 127.0.0.1:4570/999999 30 500 0 > $LOG/callers.log 2>&1
+tail -n +$((before + 1)) $LOG/node.log > $LOG/new.log
+didnt "Record start" "no recording"
+didnt "TTS request: \"Sorry" "and nothing said"
 stop_node
 rm -f $FILE
 finish

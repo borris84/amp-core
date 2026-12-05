@@ -202,46 +202,95 @@ void BridgeCall::_countCommand(const std::string& command) {
         _bridge->_stats->addExecdCommand(command.c_str());
 }
 
-// The archive: a file for each transmission to the parrot, ended after this long 
-// without any audio (the far end stops sending when it unkeys), after this many 
-// blocks of nothing but digital silence (some stations send those all the time), 
-// or when it reaches this length (so that nothing grows forever).
-#define ARCHIVE_HANG_MS (300)
-#define ARCHIVE_MAX_SILENT_BLOCKS (50)
-#define ARCHIVE_MAX_FILE_MS (10 * 60 * 1000)
-
-void BridgeCall::_archiveFrame(const int16_t* pcm, unsigned samples, unsigned sampleRate, 
-    bool silent) {
-    // Only what is sent to the parrot, not what the parrot plays back
-    if (!_bridge || !_bridge->_archive || !_active || _mode != Mode::PARROT)
+// The archive: each transmission to the parrot (see _txTick), whole and as it 
+// came, silence included, so that what the caller sent can be checked later.
+void BridgeCall::_archiveFrame(const int16_t* pcm, unsigned samples, unsigned, bool) {
+    if (_archiveId == 0 || !_bridge || !_bridge->_archive)
         return;
-    const uint64_t now = _clock->timeMs();
-    if (_archiveId != 0 && now - _archiveStartMs >= ARCHIVE_MAX_FILE_MS)
-        _archiveClose();
-    if (_archiveId == 0) {
-        // A file starts with sound
-        if (silent)
-            return;
-        // The node number, or the call sign if this is an app
-        _archiveId = _bridge->_archive->open(_remoteNodeNumber, sampleRate);
-        _archiveStartMs = now;
-        _archiveSilentBlocks = 0;
-    }
-    if (silent) {
-        if (++_archiveSilentBlocks > ARCHIVE_MAX_SILENT_BLOCKS) {
-            _archiveClose();
-            return;
-        }
-    } else {
-        _archiveSilentBlocks = 0;
-    }
     _bridge->_archive->write(_archiveId, pcm, samples);
-    _archiveLastMs = now;
 }
 
-void BridgeCall::_archiveTick() {
-    if (_archiveId != 0 && _clock->timeMs() > _archiveLastMs + ARCHIVE_HANG_MS)
-        _archiveClose();
+// A transmission is frames arriving that aren't after an unkey, with no pause
+// in them longer than this
+#define TX_GAP_MS (300)
+// A transmission longer than this is ended (a stuck key)
+#define TX_MAX_MS (10 * 60 * 1000)
+
+void BridgeCall::_txTick() {
+    if (_mode != Mode::PARROT) {
+        _bridgeIn.setDropSilentFrames(true);
+        if (_tx)
+            _txEnd(nullptr);
+        return;
+    }
+    // (the parrot hears silence too)
+    _bridgeIn.setDropSilentFrames(false);
+    const uint64_t now = _clock->timeMs();
+    const uint64_t lastArr = _bridgeIn.getLastAudioMs();
+    const uint64_t unkey = _bridgeIn.getLastUnkeyMs();
+    const bool arriving = lastArr != 0 && now <= lastArr + TX_GAP_MS && lastArr > unkey;
+    if (!arriving)
+        _txNeedsGap = false;
+    if (!_tx) {
+        if (arriving && (!_txNeedsGap || _txLastVadMs > _txEndMs))
+            _txStart(lastArr, unkey);
+        return;
+    }
+    if (unkey > _txStartUnkeyMs && now >= unkey + 250)
+        _txEnd("UNKEY");
+    else if (now > lastArr + TX_GAP_MS)
+        _txEnd("the audio stopped");
+    // Frames still coming, but no sound for a while: after sound (an app that
+    // keeps sending), or from a station that has never unkeyed (one that sends
+    // silence all the time). A node that unkeys is waited for, sound or not.
+    else if ((_txHadVad || unkey == 0) && 
+        now > std::max(_txLastVadMs, _txStartMs) + PARROT_RECORD_TIMEOUT_MS) {
+        _txNeedsGap = true;
+        _txEnd("Long silence");
+    }
+    else if (now > _txStartMs + TX_MAX_MS) {
+        _txNeedsGap = true;
+        _txEnd("too long");
+    }
+}
+
+void BridgeCall::_txStart(uint64_t firstMs, uint64_t unkeyMs) {
+    _tx = true;
+    _txStartMs = firstMs;
+    _txStartUnkeyMs = unkeyMs;
+    _txHadVad = false;
+    // The archive: from the first frame
+    if (_bridge && _bridge->_archive && _active) {
+        const unsigned rate = codecSampleRate(_bridgeIn.getCodec());
+        if (rate)
+            // The node number, or the call sign if this is an app
+            _archiveId = _bridge->_archive->open(_remoteNodeNumber, rate);
+    }
+    if (_parrotState == ParrotState::WAITING_FOR_RECORD)
+        _startRecording();
+}
+
+void BridgeCall::_startRecording() {
+    _log->info("Record start");
+    _recordStartMs = _clock->timeMs();
+    _parrotState = ParrotState::RECORDING;
+    _parrotStateStartMs = _clock->time();
+    _captureQueue = std::queue<PCM16Frame>();
+    _captureQueueDepth = 0;
+    _captureFirstVad = -1;
+}
+
+void BridgeCall::_txEnd(const char* why) {
+    _tx = false;
+    _txEndMs = _bridgeIn.getLastAudioMs();
+    _archiveClose();
+    if (why && _parrotState == ParrotState::RECORDING) {
+        // How long it was: from when the recording started to the last frame
+        _recordLengthMs = (_txEndMs > _recordStartMs ? _txEndMs - _recordStartMs : 0) + BLOCK_PERIOD_MS;
+        _log->info("Record end (%s, %u ms)", why, (unsigned)_recordLengthMs);
+        _parrotState = ParrotState::PAUSE_AFTER_RECORD;
+        _parrotStateStartMs = _clock->time();
+    }
 }
 
 void BridgeCall::_archiveClose() {
@@ -271,6 +320,12 @@ void BridgeCall::reset() {
     _lineId = 0;  
     _callId = 0; 
     _lastAudioRxMs = 0;
+    _tx = false;
+    _txNeedsGap = false;
+    _txHadVad = false;
+    _txStartMs = _txEndMs = _txStartUnkeyMs = _txLastVadMs = 0;
+    _recordLengthMs = 0;
+    _captureFirstVad = -1;
     _echo = false;
     // Default to scale of 1 in q11 format
     _echoScale = 2048;
@@ -358,6 +413,12 @@ void BridgeCall::setup(unsigned lineId, unsigned callId, uint32_t startMs, CODEC
     _callStartMs = _clock->timeMs();
     _callMaxDurationMs = 0;
     _lastAudioRxMs = 0;
+    _tx = false;
+    _txNeedsGap = false;
+    _txHadVad = false;
+    _txStartMs = _txEndMs = _txStartUnkeyMs = _txLastVadMs = 0;
+    _recordLengthMs = 0;
+    _captureFirstVad = -1;
 
     _bridgeIn.setCodec(codec);
     if (bypassJitterBuffer)
@@ -591,7 +652,8 @@ void BridgeCall::consume(const Message& frame) {
 
 void BridgeCall::audioRateTick(uint32_t tickMs) {
 
-    _archiveTick();
+    // (before the audio of this tick is taken from the jitter buffer)
+    _txTick();
 
     _bridgeIn.audioRateTick(tickMs);
 
@@ -1082,25 +1144,18 @@ void BridgeCall::_processParrotAudio(const Message& msg) {
 
     bool vad = rms > 0.005;
 
-    if (vad)
+    if (vad) {
         _lastAudioRxMs = _clock->time();
+        _txLastVadMs = _clock->timeMs();
+        if (_tx)
+            _txHadVad = true;
+    }
 
-    if (_parrotState == ParrotState::WAITING_FOR_RECORD)  {
-        if (vad) {
-            _log->info("Record start");
-            _recordStartMs = _clock->time();
-
-            _parrotState = ParrotState::RECORDING;
-            // Synchronize with the last unkey in case we missed one
-            _lastUnkeyProcessedMs = _bridgeIn.getLastUnkeyMs();
-            _captureQueue = std::queue<PCM16Frame>(); 
-            _captureQueueDepth = 0;
-
-            _captureQueue.push(PCM16Frame(pcm48k, BLOCK_SIZE_48K));
-            _captureQueueDepth++;
-        }
-    } 
-    else if (_parrotState == ParrotState::RECORDING) {
+    // (a recording starts and ends with the transmission: see _txTick)
+    if (_parrotState == ParrotState::RECORDING) {
+        // Where the sound starts: the playback starts there
+        if (vad && _captureFirstVad < 0 && _captureQueueDepth < 1500)
+            _captureFirstVad = (int)_captureQueueDepth;
         // Limit the amount of sound that can be captured
         if (_captureQueueDepth < 1500) {
             _captureQueue.push(PCM16Frame(pcm48k, BLOCK_SIZE_48K));
@@ -1207,26 +1262,17 @@ void BridgeCall::_parrotAudioRateTick(uint32_t tickMs) {
             }
         }
     }
-    else if (_parrotState == ParrotState::RECORDING) {
-        if (_clock->isPast(_lastAudioRxMs + PARROT_RECORD_TIMEOUT_MS)) {
-            _log->info("Record end (Long silence)");
-            _parrotState = ParrotState::PAUSE_AFTER_RECORD;
-            _parrotStateStartMs = _clock->time();
-        }
-        else if (_bridgeIn.getLastUnkeyMs() > _lastUnkeyProcessedMs &&
-            _clock->isPast(_bridgeIn.getLastUnkeyMs() + 250)) {
-            _lastUnkeyProcessedMs = _bridgeIn.getLastUnkeyMs();
-            _log->info("Record end (UNKEY)");
-            _parrotState = ParrotState::PAUSE_AFTER_RECORD;
-            _parrotStateStartMs = _clock->time();
-        }
-    } 
+    else if (_parrotState == ParrotState::WAITING_FOR_RECORD && _tx) {
+        // Already transmitting (ex: talking as the greeting ended): from here
+        _startRecording();
+    }
     else if (_parrotState == ParrotState::PAUSE_AFTER_RECORD &&
         _clock->isPast(_parrotStateStartMs + 750) && 
-        _lastAudioRxMs - _recordStartMs + 20 < _bridge->_parrotMinRecordMs) {
-        // A kerchunk (too short to be anything): nothing is said or played
-        _log->info("Record ignored (%u ms of audio, under %u ms)", 
-            (unsigned)(_lastAudioRxMs - _recordStartMs + 20), _bridge->_parrotMinRecordMs);
+        _recordLengthMs < _bridge->_parrotMinRecordMs) {
+        // A kerchunk (too short to be anything): nothing is said or played. (A
+        // long transmission with no sound in it isn't one: it gets "nothing heard".)
+        _log->info("Record ignored (a %u ms transmission, under %u ms)", 
+            (unsigned)_recordLengthMs, _bridge->_parrotMinRecordMs);
         _captureQueue = std::queue<PCM16Frame>();
         _captureQueueDepth = 0;
         _parrotState = ParrotState::WAITING_FOR_RECORD;
@@ -1252,9 +1298,11 @@ void BridgeCall::_parrotAudioRateTick(uint32_t tickMs) {
                 _log->info("DCS code %03o%s at %.0f dBFS", stats.dcs.code, 
                     stats.dcs.inverted ? " inverted" : "", stats.dcs.levelDb);
 
-            // Re-queue the captured frames
-            for (auto it = captureCopy.begin(); it != captureCopy.end(); it++)
-                _captureQueue.push((*it));
+            // Re-queue the captured frames for the playback, from where the sound
+            // starts (the analysis had all of it)
+            if (_captureFirstVad >= 0)
+                for (size_t i = (size_t)_captureFirstVad; i < captureCopy.size(); i++)
+                    _captureQueue.push(captureCopy[i]);
 
             // Capture the talker that was active during the recording
             _recordedTalkerId = _talkerId;

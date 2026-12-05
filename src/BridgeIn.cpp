@@ -318,7 +318,7 @@ void BridgeIn::_handleJitBufOut(const Message& frame) {
 
         // A completely silent frame is ignored. This can happen for stations
         // that sent continuous silent frames, like the ASL Telephone Portal.
-        if (isSilence)
+        if (isSilence && _dropSilent)
             return;
        
         // Transcode to SLIN_48K

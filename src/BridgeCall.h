@@ -349,8 +349,8 @@ private:
     // new for each call, so that what is still on its way for a call that has
     // ended doesn't reach the next call in the same place
     unsigned _sessionCallId = 0;
-    // When the recording started (the first audio)
-    uint32_t _recordStartMs = 0;
+    // When the recording started
+    uint64_t _recordStartMs = 0;
 
     // #### TODO: MOVE TO BRIDGE
     unsigned _ttsLineId = 0;
@@ -536,14 +536,33 @@ private:
     void _loadSilenceMs(unsigned ms, std::queue<PCM16Frame>& queue) const;
     void _applySquelchTrim();
 
-    // The archive of what this caller sends to the parrot (see Bridge::setParrotArchive)
+    // The archive of what this caller sends to the parrot (see Bridge::setParrotArchive):
+    // each transmission whole, as it came (silence too)
     void _archiveFrame(const int16_t* pcm, unsigned samples, unsigned sampleRate, bool silent);
-    void _archiveTick();
     void _archiveClose();
     uint32_t _archiveId = 0;
-    uint64_t _archiveStartMs = 0;
-    uint64_t _archiveLastMs = 0;
-    unsigned _archiveSilentBlocks = 0;
+
+    // The transmission coming in to the parrot: frames arriving from a key (or a
+    // pause in the frames) to an unkey (or the frames stopping), whether there is 
+    // any sound in them or not. A radio with no audio still sends frames. The 
+    // recording, its length, and the archive follow it.
+    void _txTick();
+    void _txStart(uint64_t firstMs, uint64_t unkeyMs);
+    void _txEnd(const char* why);
+    void _startRecording();
+    bool _tx = false;
+    // After a transmission that ended while frames kept coming (ex: a station that
+    // sends silence all the time), a new one needs a pause in them, or sound
+    bool _txNeedsGap = false;
+    bool _txHadVad = false;
+    uint64_t _txStartMs = 0;
+    uint64_t _txEndMs = 0;
+    uint64_t _txStartUnkeyMs = 0;
+    uint64_t _txLastVadMs = 0;
+    // The recording: how long the transmission was, and the first frame with sound
+    // (where the playback starts)
+    uint64_t _recordLengthMs = 0;
+    int _captureFirstVad = -1;
 
     enum ParrotState {
         NONE,

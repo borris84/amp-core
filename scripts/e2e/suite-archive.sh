@@ -54,6 +54,26 @@ STREAM_CALLERS_PORT_BASE=$PORT STREAM_CALLERS_WAIT_GREETING=1 STREAM_CALLERS_TAL
 grep -c "TTS request" $LOG/node.log | sed 's/^/  parrot speech requests: /'
 $WAV $ARCH 1001 16000 1 4.0 500 || fail
 
+echo "==== 4b. A transmission with no sound in it is archived whole (4 s of zeros)"
+rm -f $ARCH/*.wav
+PORT=$((PORT + 10))
+STREAM_CALLERS_PORT_BASE=$PORT STREAM_CALLERS_WAIT_GREETING=1 STREAM_CALLERS_TALK_SEC=4 \
+    STREAM_CALLERS_ALLOW_END=1 $CALLERS 127.0.0.1:4570/999999 30 500 0 > $LOG/callers.log 2>&1
+python3 - $ARCH <<'PY' || fail
+import os, sys, wave
+d = sys.argv[1]
+files = [f for f in os.listdir(d) if f.endswith(".wav")]
+info = []
+for f in files:
+    w = wave.open(os.path.join(d, f))
+    data = w.readframes(w.getnframes())
+    info.append((f, w.getframerate(), w.getnframes() / w.getframerate(), any(data)))
+print("  files:", info)
+ok = len(info) == 1 and 3.8 <= info[0][2] <= 4.4 and not info[0][3]
+print(("  ok   " if ok else "  FAIL ") + "one file of about 4 s, all silence")
+sys.exit(0 if ok else 1)
+PY
+
 echo "==== 5. A folder that can't be used: reported, and the parrot carries on"
 stop_node
 start_node $PARROT AMP_PARROT_ARCHIVE=ON AMP_PARROT_ARCHIVE_DIR=/proc/nope/archive

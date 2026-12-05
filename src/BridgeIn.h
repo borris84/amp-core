@@ -89,6 +89,13 @@ public:
         unsigned sampleRate, bool silent)>;
     void setNativeTap(NativeTap tap) { _nativeTap = tap; }
 
+    /**
+     * Frames with nothing but zeros in them are dropped (some stations send them
+     * all the time), unless this is false (the parrot: a transmission with no
+     * sound in it is still a transmission, and its silence counts).
+     */
+    void setDropSilentFrames(bool d) { _dropSilent = d; }
+
     void setJitterBufferInitialMargin(unsigned ms);
 
     void setCodec(CODECType codecType);
@@ -191,7 +198,8 @@ private:
 
     // Last time audio was processed 
     uint64_t _lastAudioMs = 0;
-    NativeTap _nativeTap = nullptr; 
+    NativeTap _nativeTap = nullptr;
+    bool _dropSilent = true; 
 
     // Current status, used to detect transitions  
     bool _activeStatus = false;
