@@ -46,7 +46,17 @@ void BridgeOut::consume(const Message& frame) {
 
     if (frame.getType() == Message::Type::AUDIO) {
 
-        _lastActivityMs = _clock->timeMs();
+        // The start of a transmission: what the resampler's filter and the 
+        // adaptive encoders still have of the last one would be sent at the 
+        // start of this one (a click).
+        const uint64_t now = _clock->timeMs();
+        if (_lastActivityMs == 0 || now > _lastActivityMs + 2 * BLOCK_PERIOD_MS) {
+            _resampler.reset();
+            _transcoder1e.reset();
+            _transcoder1f.reset();
+            _transcoder1h.reset();
+        }
+        _lastActivityMs = now;
 
         // This is the existing path
         if (frame.getFormat() == CODECType::IAX2_CODEC_SLIN_48K) {

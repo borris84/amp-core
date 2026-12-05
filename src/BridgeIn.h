@@ -127,6 +127,7 @@ public:
         _kerchunkFilter.reset();
         _trimQueue.clear();
         _trimInTransmission = false;
+        _lastDecodeMs = 0;
     }
 
     // Statistics
@@ -247,6 +248,10 @@ private:
     // middle of one)
     unsigned _trimFrames = 0;
     bool _trimInTransmission = false;
+    // When a block last came out of the jitter buffer (audio or a concealed one).
+    // Audio after a pause is a new transmission: see _newTransmission().
+    uint64_t _lastDecodeMs = 0;
+    void _newTransmission();
     uint64_t _trimLastFrameMs = 0;
     std::deque<MessageCarrier> _trimQueue;
 };

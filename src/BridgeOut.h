@@ -91,7 +91,7 @@ private:
     Transcoder_G722 _transcoder1f;
     Transcoder_Opus _transcoder1g;
     amp::Resampler _resampler;
-    uint64_t _lastActivityMs;
+    uint64_t _lastActivityMs = 0;
 };
 
 }
