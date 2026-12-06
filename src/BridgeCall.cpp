@@ -790,6 +790,28 @@ void BridgeCall::_processDtmfCommand(const string& cmd) {
         cmd.starts_with("*70") || cmd == "*76")
         _countCommand(cmd);
 
+    // *77 archive on, *78 archive off: only for the nodes in the DTMF link list,
+    // and nothing at all if the node has no archive set up for it
+    if (cmd == "*77" || cmd == "*78") {
+        if (!_bridge->_dtmfArchive || _bridge->_dtmfLinkNodes.empty()) {
+            _log->info("DTMF %s from %s ignored (%s)", cmd.c_str(), _remoteNodeNumber.c_str(),
+                !_bridge->_dtmfArchive ? "no AMP_ARCHIVE=ON or OFF for this node" : "no AMP_DTMF_LINK_NODES");
+            return;
+        }
+        if (!_bridge->_dtmfLinkAllowed(*this)) {
+            _log->info("DTMF %s from %s ignored (not in AMP_DTMF_LINK_NODES)", 
+                cmd.c_str(), _remoteNodeNumber.c_str());
+            requestTTS("Not allowed.");
+            return;
+        }
+        _countCommand(cmd);
+        const string say = _bridge->_dtmfArchive(cmd == "*77");
+        _log->info("DTMF %s from %s: %s", cmd.c_str(), _remoteNodeNumber.c_str(), say.c_str());
+        if (!say.empty())
+            requestTTS(say.c_str());
+        return;
+    }
+
     // *1xxxx disconnect, *2xxxx monitor, *3xxxx connect to node (transceive)
     const bool linkFunction = cmd.length() > 2 && (cmd[1] == '1' || cmd[1] == '2' || cmd[1] == '3') &&
         cmd.find_first_not_of("0123456789", 2) == string::npos;

@@ -312,6 +312,13 @@ public:
     void setDtmfLinkNodes(const std::vector<std::string>& nodes) { _dtmfLinkNodes = nodes; }
 
     /**
+     * DTMF *77 and *78 turn this node's archive on and off: f(true) turns it on,
+     * f(false) off, and returns what to say. Only for the nodes in the DTMF link
+     * list (setDtmfLinkNodes): with no list, or no f, they do nothing.
+     */
+    void setDtmfArchive(std::function<std::string(bool)> f) { _dtmfArchive = f; }
+
+    /**
      * Shared channels: how long a spoke keeps a channel call to its core 
      * after the last of its nodes has left that channel.
      */
@@ -565,6 +572,7 @@ private:
     NodeLists* _lists = nullptr;
     HubActions* _actions = nullptr;
     std::vector<std::string> _dtmfLinkNodes;
+    std::function<std::string(bool)> _dtmfArchive;
     std::vector<PendingLink> _pending;
     std::map<std::string, Redial> _redial;
     std::vector<std::string> _permanentNodes;

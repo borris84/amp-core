@@ -111,6 +111,47 @@ call ulaw 1001 500 2 4 8; callers_done
 [ $(count) = 0 ] && echo "  ok   nothing recorded" || fail
 stop_node
 
+echo "==== DTMF *77 on, *78 off: only for the nodes in AMP_DTMF_LINK_NODES"
+# dcall <node> <keys>: presses the keys at 2 s, then talks from 5 to 7 s
+dcall() {
+    PORT=$((PORT + 10))
+    STREAM_CALLERS_PORT_BASE=$PORT STREAM_CALLERS_CODEC=ulaw STREAM_CALLERS_FIRST=$1 \
+        STREAM_CALLERS_SCRIPT="0:1:talk=off,2:1:dtmf=$2,5:1:talk=on,7:1:talk=off" STREAM_CALLERS_ALLOW_END=1 \
+        $CALLERS 127.0.0.1:4570/999999 11 500 0.2 > $LOG/call-$PORT.log 2>&1
+    sleep 3
+}
+rm -rf $DIR
+start_node $HUB AMP_CONTROL_SOCKET=$SOCK AMP_ARCHIVE=OFF AMP_ARCHIVE_DIR=$DIR AMP_DTMF_LINK_NODES=1001
+dcall 1002 '*77'
+grep -q "DTMF \*77 from 1002 ignored (not in AMP_DTMF_LINK_NODES)" $LOG/node.log && [ $(count) = 0 ] \
+    && echo "  ok   1002 (not in the list): not allowed, nothing recorded" || fail
+dcall 1001 '*77'
+grep -E "DTMF \*7[78] from" $LOG/node.log | cut -c1-150 | sed 's/^/  log: /'
+grep -q "DTMF \*77 from 1001: Archive on." $LOG/node.log && [ $(count) = 1 ] \
+    && echo "  ok   1001: on, and it recorded" || { files; fail; }
+$RX "archive" | grep -q "Archive: on" && echo "  ok   (the socket says on too)" || fail
+dcall 1001 '*78'
+# (the caller's first half second, before it presses *78, can still be recorded:
+# what it says after *78 isn't)
+grep -q "DTMF \*78 from 1001: Archive off." $LOG/node.log && [ $(files | awk '$4 >= 1.5' | wc -l) = 1 ] \
+    && echo "  ok   1001: off, and what it said after that isn't recorded" || { files; fail; }
+dcall 1001 '*78'
+grep -q "DTMF \*78 from 1001: Archive is already off." $LOG/node.log && echo "  ok   already off" || fail
+stop_node
+echo "---- no AMP_ARCHIVE: nothing happens"
+rm -rf $DIR
+start_node $HUB AMP_CONTROL_SOCKET=$SOCK AMP_ARCHIVE_DIR=$DIR AMP_DTMF_LINK_NODES=1001
+dcall 1001 '*77'
+grep -q "DTMF \*77 from 1001 ignored (no AMP_ARCHIVE=ON or OFF for this node)" $LOG/node.log && [ $(count) = 0 ] \
+    && echo "  ok   ignored, nothing recorded" || { files; fail; }
+stop_node
+echo "---- no AMP_DTMF_LINK_NODES: nothing happens"
+start_node $HUB AMP_CONTROL_SOCKET=$SOCK AMP_ARCHIVE=OFF AMP_ARCHIVE_DIR=$DIR
+dcall 1001 '*77'
+grep -q "DTMF \*77 from 1001 ignored (no AMP_DTMF_LINK_NODES)" $LOG/node.log && [ $(count) = 0 ] \
+    && echo "  ok   ignored, nothing recorded" || { files; fail; }
+stop_node
+
 echo "==== A node of its own (999998, AMP_NODE1_ARCHIVE=ON) linked to 999999 records it"
 rm -rf $DIR /tmp/e2e/harch-links.json
 start_node $HUB AMP_CONTROL_SOCKET=$SOCK AMP_NODE1_NUMBER=999998 AMP_NODE1_ARCHIVE=ON \
