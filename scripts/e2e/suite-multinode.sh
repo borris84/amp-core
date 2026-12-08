@@ -23,7 +23,7 @@ start_node $HUB AMP_IAX_PORT=4570 AMP_CONTROL_SOCKET=$SOCK \
     AMP_NODE1_NUMBER=999998 AMP_NODE1_PASSWORD=yyy AMP_NODE2_NUMBER=999997 \
     AMP_NODE1_GREETING="Node 1" \
     AMP_LINKS_FILE=/tmp/e2e/l0.json AMP_NODE1_LINKS_FILE=/tmp/e2e/l1.json AMP_NODE2_LINKS_FILE=/tmp/e2e/l2.json \
-    AMP_ASL_STAT_URL=http://127.0.0.1:8099/uhandler.php AMP_ASL_STAT_INTERVAL_SEC=5 \
+    AMP_ASL_STAT_URL=http://127.0.0.1:8099/uhandler.php AMP_ASL_STAT_INTERVAL_SEC=5 AMP_NODE2_ASL_STAT_URL=OFF \
     AMP_AMI_USERS_FILE=/tmp/e2e/ami.json AMP_AMI_BIND=127.0.0.1:5038
 grep "nodes on one port" $LOG/node.log | sed 's/^.*I /  log: /'
 
@@ -123,10 +123,12 @@ check(r.count("Output: 99999") == 3, "Command rpt localnodes")
 sys.exit(1 if failed else 0)
 PY
 
-echo "==== Stats: each node reports on its own"
+echo "==== Stats: each node reports on its own (999997 not at all: AMP_NODE2_ASL_STAT_URL=OFF)"
 sleep 7
-for n in 999999 999998 999997; do
+for n in 999999 999998; do
     grep -q "node=$n" $SLOG && echo "  ok   $n reported" || { echo "  FAIL $n not reported"; head -3 $SLOG; fail; }
 done
+grep -q "node=999997" $SLOG && { echo "  FAIL 999997 was reported"; fail; } || echo "  ok   999997 not reported"
+grep -q "Node 999997: not reported to the stats server" $LOG/node.log && echo "  ok   (and the log says so)" || fail
 kill $STUB_PID
 finish
