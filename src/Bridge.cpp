@@ -27,6 +27,7 @@
 
 #include "Bridge.h"
 #include "IAX2Util.h"
+#include "LinkList.h"
 
 using namespace std;
 
@@ -846,6 +847,7 @@ void Bridge::_publishStatus() {
             l.trunkChannel = c.getTrunkChannel();
             l.timedOut = c.isRxMuted();
             l.bridging = c._bridgeNodes;
+            l.report = c.getLinkReportOthers();
             s.links.push_back(l);
         }
     }
@@ -1122,47 +1124,38 @@ void Bridge::tenSecTick() {
 
     // #### TODO: REVIEW getConnectedNodes() and eliminate some redundancy
 
-    std::vector<std::string> connectList;
+    // The nodes that we are connected to: each link and the nodes that it says
+    // are linked to it, as app_rpt reports them (a hub's channel calls aren't 
+    // more nodes)
+    LinkListBuilder connectList({ _nodeNumber });
+    std::vector<std::pair<char, std::string>> behind;
 
     _visitActiveCalls(
-        [&connectList](BridgeCall& call) { 
+        [&connectList, &behind](BridgeCall& call) { 
 
             // Pass the tick down
             call.tenSecTick();
 
-            // Assemble a list of nodes that we are directly connected to.
-            // (a hub's channel calls aren't more nodes)
-            if (!call.isPermanent() && !call.isTrunkChannel())
-                connectList.push_back(call.getRemoteNodeNumber());
+            if (!call.isPermanent() && !call.isTrunkChannel()) {
+                const char mode = call.isMonitor() ? 'R' : 'T';
+                connectList.add(mode, call.getRemoteNodeNumber());
+                behind.push_back({ mode, call.getLinkReport() });
+            }
 
             return true;
         }
     );
+    for (const auto& b : behind)
+        connectList.addBehind(b.first, b.second);
 
     // The stats thread reads the node list directly. An empty list is 
     // reported too so that nodes that have left go away.
-    if (_stats) {
-        string nodes;
-        for (const string& s : connectList) {
-            if (!nodes.empty())
-                nodes += ",";
-            nodes += "T";
-            nodes += s;
-        }
-        _stats->setNodeList(nodes);
-    }
+    if (_stats)
+        _stats->setNodeList(connectList.str());
 
-    if (!connectList.empty()) {
+    if (!connectList.items().empty()) {
 
-        string linkReport;
-
-        for (std::string& s : connectList) {
-            if (!linkReport.empty()) {
-                linkReport += ",";
-            }
-            linkReport += "T";
-            linkReport += s;
-        }
+        const string linkReport = connectList.str();
 
         // Make a message that will be picked up by something that can forward it 
         // on to the stats server.

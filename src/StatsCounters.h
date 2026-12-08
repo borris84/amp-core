@@ -79,13 +79,15 @@ public:
         bool timedOut = false;
         // The nodes it is bridging to us (warned, about to be dropped), if any
         std::string bridging;
+        // What it says is linked to it (its "L" list: "T2000,R2001")
+        std::string report;
         bool operator==(const Link& o) const { 
             return name == o.name && mode == o.mode && keyed == o.keyed && ip == o.ip &&
                 port == o.port && outbound == o.outbound && connectedAt == o.connectedAt &&
                 keyAt == o.keyAt && unkeyAt == o.unkeyAt && channel == o.channel && 
                 app == o.app && permanent == o.permanent && talker == o.talker &&
                 trunk == o.trunk && trunkChannel == o.trunkChannel && timedOut == o.timedOut &&
-                bridging == o.bridging; }
+                bridging == o.bridging && report == o.report; }
     };
 
     /**

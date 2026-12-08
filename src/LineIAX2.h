@@ -491,6 +491,9 @@ public:
         unsigned trunkChannel = 0;
         // The called number is a back door of a node
         bool backdoor = false;
+        // The far end's last link list ("L" text, without the "L "): the nodes
+        // linked to it, which go into what the node's other calls are told
+        std::string linkList;
         // How this call is authenticated (the called node's mode, or the line's)
         bool authRequired = true;
         bool authChecked = true;

@@ -22,6 +22,7 @@
 #include <nlohmann/json.hpp>
 
 #include "NodeCommands.h"
+#include "LinkList.h"
 
 using json = nlohmann::json;
 
@@ -404,9 +405,13 @@ static string peerOf(const StatsCounters::Link& l) {
 }
 
 static string linkedNodes(const StatsCounters::NodeStatus& st, const char* sep) {
-    vector<string> v;
+    // Its links, and the nodes that they say are linked to them (as app_rpt)
+    LinkListBuilder b;
     for (const auto& l : st.links)
-        v.push_back(string(1, l.mode) + l.name);
+        b.add(l.mode, l.name);
+    for (const auto& l : st.links)
+        b.addBehind(l.mode, l.report);
+    vector<string> v = b.items();
     sort(v.begin(), v.end(), [](const string& a, const string& b) { 
         return a.substr(1) < b.substr(1); });
     if (v.empty())

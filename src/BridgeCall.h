@@ -312,6 +312,8 @@ public:
      * @return The latest link report for this call.
      */
     std::string getLinkReport() const { return _linkReport; }
+    /** The link report without this node (which a link may say it is linked to). */
+    const std::string& getLinkReportOthers() const { return _linkReportOthers; }
 
     unsigned getLineId() const { return _lineId; }
     unsigned getCallId() const { return _callId; }
@@ -401,6 +403,7 @@ private:
 
     // The latest list of linked nodes received from this call's peer.
     std::string _linkReport;
+    std::string _linkReportOthers;
     // The last time the link report changed
     uint64_t _linkReportChangeMs;
 

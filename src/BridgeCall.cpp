@@ -32,6 +32,7 @@
 #include "BridgeCall.h"
 #include "Poker.h"
 #include "Bridge.h"
+#include "LinkList.h"
 #include "ProgramUtils.h"
 #include "LineParrot.h"
 
@@ -386,6 +387,7 @@ void BridgeCall::reset() {
     _dtmfAccumulator.clear();
     _lastDtmfRxMs = 0;
     _linkReport.clear();
+    _linkReportOthers.clear();
     _linkReportChangeMs = 0;
     _talkerId.clear();
     _talkerIdChangeMs = 0;
@@ -579,6 +581,9 @@ void BridgeCall::consume(const Message& frame) {
         // Only update the report if it's different from last time
         if (_linkReport != r) {
             _linkReport = r;
+            LinkListBuilder others({ _bridge->_nodeNumber });
+            others.addBehind('T', r);
+            _linkReportOthers = others.str();
             _linkReportChangeMs = _clock->timeMs();
         }
     } 

@@ -58,6 +58,7 @@ struct udphdr {
 #include "PrivateNodes.h"
 #include "IAX2FrameFull.h"
 #include "IAX2Util.h"
+#include "LinkList.h"
 #include "MessageConsumer.h"
 #include "Message.h"
 #include "amp/SequencingBufferStd.h"
@@ -2169,6 +2170,7 @@ void LineIAX2::_processFullFrameInCall(const IAX2FrameFull& frame, Call& call,
             // The initial "L " gets stripped here (a bare "L" is an empty list)
             const unsigned tl = strlen(textMessage);
             const char* list = tl >= 2 ? textMessage + 2 : "";
+            call.linkList = list;
             MessageWrapper msg(Message::Type::SIGNAL, Message::SignalType::LINK_REPORT, 
                 strlen(list), (const uint8_t*)list, 
                 0, _clock.time());
@@ -3584,6 +3586,7 @@ void LineIAX2::Call::reset() {
     lastVoiceFrameElapsedMs = 0;
     localNumber.clear();
     remoteNumber.clear();
+    linkList.clear();
     callUser.clear();
     password.clear();
     calltoken.clear();
@@ -3811,16 +3814,17 @@ void LineIAX2::Call::tenSecTick(Log& log, Clock& clock, LineIAX2& line) {
         strcpy(textBuffer, "L ");
         unsigned textBufferLen = 2;
 
+        // Each of the other links and then, as app_rpt does, the nodes that it says
+        // are linked to it (so a node sees all of the nodes that it is connected to
+        // through this one, not only this one's own links). Not the node that this
+        // goes to, or this node, and each node once.
+        LinkListBuilder list({ remoteNumber.c_str(), localNumber.c_str() });
+        std::vector<const Call*> links;
         line._visitActiveCallsIf(
             // Visitor
-            [&textBuffer, textBufferCapacity, &textBufferLen](const Call& call) {
-                // This is a comma-separated list
-                char linkNode[128];
-                snprintf(linkNode, sizeof(linkNode), "T%s,", call.remoteNumber.c_str());
-                if (textBufferLen + strlen(linkNode) < textBufferCapacity) {
-                    strcpy(textBuffer + textBufferLen, linkNode);
-                    textBufferLen += strlen(linkNode);
-                }
+            [&list, &links](const Call& call) {
+                list.add('T', call.remoteNumber.c_str());
+                links.push_back(&call);
             },
             // Predicate: as app_rpt does, the other links of the same node (not 
             // the one it goes to, not another node's calls when several share the
@@ -3838,6 +3842,17 @@ void LineIAX2::Call::tenSecTick(Log& log, Clock& clock, LineIAX2& line) {
                 return bd != line._backdoorOf.end() && bd->second == localNumber.c_str();
             }
         );
+        for (const Call* c : links)
+            list.addBehind('T', c->linkList);
+        for (const std::string& item : list.items()) {
+            // (anything that doesn't fit is left out)
+            if (textBufferLen + item.size() + 1 < textBufferCapacity) {
+                strcpy(textBuffer + textBufferLen, item.c_str());
+                textBufferLen += item.size();
+                textBuffer[textBufferLen++] = ',';
+                textBuffer[textBufferLen] = 0;
+            }
+        }
         // Add terminating null which will cover the last comma (or end the
         // "L " of an empty list)
         if (textBuffer[textBufferLen - 1] == ',')
