@@ -43,14 +43,27 @@ public:
         /**
          * The result code
          *  0:  Successful POKE
-         * -1:  Node unknown
-         * -9:  Timeout waiting for PONG response
+         * -1:  Node unknown (or DNS failed)
+         * -2, -3: A DNS answer that couldn't be read
+         * -4, -5, -6: The socket couldn't be made (ex: a bad bind address)
+         * -8:  The POKE couldn't be sent
+         * -9:  Timeout waiting for PONG response (after all of the attempts)
+         * -10: Receive error
+         * -11, -12: Something came back, but not a PONG to our POKE
+         *
+         * isUnreachable() is what says that the node didn't answer; the 
+         * others mean that the test couldn't be done.
          */
         int code = 0;
 
         char addr4[64] = { 0 };
         int port = 0;
         uint32_t pokeTimeMs = 0;
+
+        /** The node was found and poked, and didn't answer */
+        static bool isUnreachable(int code) { 
+            return code == -9 || code == -10 || code == -11 || code == -12; 
+        }
     };
 
     /**

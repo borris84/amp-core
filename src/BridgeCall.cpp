@@ -50,6 +50,13 @@
 
 // The duration of a parrot session
 
+// How long the greeting waits for the network test
+static const int NET_TEST_TIMEOUT_MS = 5000;
+// _netTestResult.code: no test (ex: no AMP_NET_TEST_BIND_ADDR4, an app), and no
+// answer from the test in time (not codes that Poker gives)
+static const int NET_TEST_NOT_DONE = -99;
+static const int NET_TEST_TIMED_OUT = -98;
+
 // How long we wait between the initial greeting and the second greeting.
 // In theory, this is enough time to get past any telemetry that is happening.
 #define PARROT_GREETING_PAUSE_MS (3500)
@@ -571,10 +578,18 @@ void BridgeCall::consume(const Message& frame) {
     } 
     else if (frame.getType() == Message::Type::NET_DIAG_1_RES) {
         assert(frame.size() == sizeof(_netTestResult));
-        memcpy(&_netTestResult, frame.body(), sizeof(_netTestResult));
-        _log->info("Got a network diagnostic response %d", _netTestResult.code);
-        _parrotState = ParrotState::GREETING_0;
-        _parrotStateStartMs = _clock->time();
+        // Too late (the greeting went on without it): it would start the
+        // greeting again, whatever the parrot is doing now
+        if (_parrotState != ParrotState::WAITING_FOR_NET_TEST) {
+            Poker::Result late;
+            memcpy(&late, frame.body(), sizeof(late));
+            _log->info("Got a network diagnostic response %d too late, ignored", late.code);
+        } else {
+            memcpy(&_netTestResult, frame.body(), sizeof(_netTestResult));
+            _log->info("Got a network diagnostic response %d", _netTestResult.code);
+            _parrotState = ParrotState::GREETING_0;
+            _parrotStateStartMs = _clock->time();
+        }
     }
     else if (frame.isSignal(Message::SignalType::LINK_REPORT)) {
         string r((const char*)frame.body(), frame.size());
@@ -1136,8 +1151,12 @@ ParrotSummary::Values BridgeCall::_greetingValues() const {
         v.status = "greeting.ping";
         v.pingMs = _netTestResult.pokeTimeMs;
     }
-    else if (_netTestResult.code != -99 && _netTestResult.code <= -8)
+    else if (Poker::Result::isUnreachable(_netTestResult.code))
         v.status = "greeting.unreachable";
+    // The test was asked for and couldn't be done (DNS, the socket, or no
+    // answer from the test in time): the caller still hears that
+    else if (_netTestResult.code != NET_TEST_NOT_DONE)
+        v.status = "greeting.testFailed";
     switch (_bridgeIn.getCodec()) {
         case CODECType::IAX2_CODEC_G711_ULAW: v.codec = "8K mew law"; break;
         case CODECType::IAX2_CODEC_SLIN_16K: v.codec = "16K linear"; break;
@@ -1229,20 +1248,23 @@ void BridgeCall::_parrotAudioRateTick(uint32_t tickMs) {
             msg.setDest(_netTestLineId, Message::BROADCAST);
             _sink->consume(msg);     
 
-            _netTestResult.code = -99;
+            _netTestResult.code = NET_TEST_NOT_DONE;
             _parrotState = ParrotState::WAITING_FOR_NET_TEST;
             _parrotStateStartMs = _clock->time();
         }
         else {
             _parrotState = ParrotState::GREETING_0;
             // Set a code that will bypass this part of the greeting
-            _netTestResult.code = -99;
+            _netTestResult.code = NET_TEST_NOT_DONE;
         }
     }
     else if (_parrotState == ParrotState::WAITING_FOR_NET_TEST) {
         // Check for timeout
-        if (_clock->isPast(_parrotStateStartMs + 5000))
+        if (_clock->isPast(_parrotStateStartMs + NET_TEST_TIMEOUT_MS)) {
+            _log->info("No network diagnostic response in %d ms", NET_TEST_TIMEOUT_MS);
+            _netTestResult.code = NET_TEST_TIMED_OUT;
             _parrotState = ParrotState::GREETING_0;
+        }
     } 
     else if (_parrotState == ParrotState::GREETING_0) {
         // We only start after a bit of silence to address any initial

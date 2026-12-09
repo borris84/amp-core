@@ -47,7 +47,7 @@ static const char* VARIABLES[] = { "peak_db", "average_db", "level_name", "pl_hz
 
 // The blocks that {greeting.status} can be
 static const char* STATUS_BLOCKS[] = { "greeting.appAuthenticated", "greeting.appNotAuthenticated",
-    "greeting.unregistered", "greeting.ping", "greeting.unreachable" };
+    "greeting.unregistered", "greeting.ping", "greeting.unreachable", "greeting.testFailed" };
 
 static bool isVariable(const string& n) {
     for (const char* v : VARIABLES)
@@ -78,6 +78,9 @@ ParrotSummary::Blocks ParrotSummary::_defaults() const {
     b["greeting.unregistered"] = { "Node is unregistered." };
     b["greeting.ping"] = { "Network test succeeded. Ping time {ping_ms} milliseconds." };
     b["greeting.unreachable"] = { "Your node is unreachable." };
+    // The network test couldn't be done (ex: the node's address couldn't be
+    // looked up, or the test took too long)
+    b["greeting.testFailed"] = { "Network test could not be completed." };
     b["greeting.codec"] = { "CODEC is {codec}." };
     b["greeting.ready"] = { "Ready to record." };
     b["summary"] = { "{measurements} {level} {tone} {audio}" };

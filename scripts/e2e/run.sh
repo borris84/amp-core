@@ -41,7 +41,7 @@ while [ $# -gt 0 ]; do
 done
 SUITES=("$@")
 if [ ${#SUITES[@]} -eq 0 ]; then
-    SUITES=(unit codecs auth app-greeting caltone hub-archive listen opus-fec stream stats control tones summary archive channels trim playback links linklist trunks multinode lists rxtimeout bridging private speech echolink)
+    SUITES=(unit nettest codecs auth app-greeting caltone hub-archive listen opus-fec stream stats control tones summary archive channels trim playback links linklist trunks multinode lists rxtimeout bridging private speech echolink)
     [ -n "$SERVER_DIR" ] && SUITES+=(server server-echolink)
     [ -n "$CENTRAL_DIR" ] && SUITES+=(central)
 fi
@@ -57,7 +57,7 @@ docker run --rm ${PLATFORM[@]+"${PLATFORM[@]}"} "${MOUNTS[@]}" $IMAGE bash /e2e/
 [ $BUILD_ONLY -eq 1 ] && exit 0
 
 # Longest first, so that the last one to start isn't a long one
-ORDER="summary listen tones archive codecs stats trunks central multinode lists rxtimeout bridging private speech echolink server-echolink opus-fec stream trim channels links linklist control auth server playback app-greeting caltone unit"
+ORDER="summary listen tones archive codecs stats trunks central multinode lists rxtimeout bridging private speech echolink server-echolink opus-fec stream trim channels links linklist control auth server playback app-greeting caltone nettest unit"
 rank() { local i=0; for o in $ORDER; do [ "$o" = "$1" ] && { echo $i; return; }; i=$((i + 1)); done; echo 99; }
 SORTED=()
 for s in $(for s in "${SUITES[@]}"; do echo "$(rank $s) $s"; done | sort -n | awk '{print $2}'); do SORTED+=("$s"); done

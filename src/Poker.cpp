@@ -18,8 +18,10 @@
 #include <arpa/nameser.h>
 #include <resolv.h>
 #include <arpa/inet.h>
+#include <netdb.h>
 
 #include <cassert>
+#include <cerrno>
 #include <cstring>
 
 #include "kc1fsz-tools/Log.h"
@@ -42,10 +44,31 @@ Poker::Result Poker::poke(Log& log, Clock& clock, Poker::Request req) {
     return poke(log, clock, req.bindAddr, req.nodeNumber, req.timeoutMs);
 }
 
+// A DNS query, again once if the resolver says to try again (a timeout or a 
+// SERVFAIL, not "no such name"). The answer has to fit in the buffer: 
+// res_query() says how long the answer was, which can be more than it kept.
+static int dnsQuery(Log& log, const char* name, int type, unsigned char* answer, 
+    int answerSize) {
+    for (int attempt = 0; attempt < 2; attempt++) {
+        int len = res_query(name, ns_c_in, type, answer, answerSize);
+        if (len > answerSize) {
+            log.info("DNS answer for %s too long (%d)", name, len);
+            return -2;
+        }
+        if (len >= 0)
+            return len;
+        if (h_errno != TRY_AGAIN)
+            break;
+        log.info("DNS query for %s failed, trying again", name);
+    }
+    return -1;
+}
+
 Poker::Result Poker::poke(Log& log, Clock& clock, const char* bindAddr,
     const char* nodeNumber, unsigned timeoutMs) {
 
-    unsigned char answer[128];
+    // (an SRV answer can have extra records in it: room for all of a UDP answer)
+    unsigned char answer[NS_PACKETSZ * 4];
     int answerLen;
 
     log.info("Test requested for node %s from %s", 
@@ -54,9 +77,9 @@ Poker::Result Poker::poke(Log& log, Clock& clock, const char* bindAddr,
     // Query the SRV record
     char dname[64];
     snprintf(dname, 64, "_iax._udp.%s.nodes.allstarlink.org", nodeNumber);
-    answerLen = res_query(dname, 1, 33, answer, sizeof(answer));
+    answerLen = dnsQuery(log, dname, ns_t_srv, answer, sizeof(answer));
     if (answerLen < 0) 
-        return { .code = -1 };
+        return { .code = answerLen };
 
     uint16_t pri;
     uint16_t weight;
@@ -68,9 +91,9 @@ Poker::Result Poker::poke(Log& log, Clock& clock, const char* bindAddr,
         return { .code = -2 };
 
     // Resolve the hostname to an IP address
-    answerLen = res_query(hostname, 1, 1, answer, sizeof(answer));
+    answerLen = dnsQuery(log, hostname, ns_t_a, answer, sizeof(answer));
     if (answerLen < 0) 
-        return { .code = -1 };
+        return { .code = answerLen == -2 ? -3 : -1 };
     uint32_t addr;
     rc2 = microdns::parseDNSAnswer_A(answer, answerLen, &addr);
     if (rc2 < 0)
@@ -104,13 +127,6 @@ Poker::Result Poker::poke(Log& log, Clock& clock, const char* bindAddr,
         return { .code = -5 };
     }
 
-    // Set a timeout
-    struct timeval tv;
-    tv.tv_sec = 0;
-    tv.tv_usec = timeoutMs * 1000;
-    if (setsockopt(iaxSockFd, SOL_SOCKET, SO_RCVTIMEO,&tv,sizeof(tv)) < 0) 
-        return { .code = -5 };
-
     // Bind locally
     struct sockaddr_storage servaddr;
     memset(&servaddr, 0, sizeof(servaddr));
@@ -138,62 +154,99 @@ Poker::Result Poker::poke(Log& log, Clock& clock, const char* bindAddr,
     setIPPort(peerAddr, iaxPort);
     const sockaddr& peerAddr2 = (const sockaddr&)peerAddr;
 
-    const uint32_t originTime = clock.time();
+    // Up to POKE_ATTEMPTS pokes, each waiting timeoutMs for its PONG, so one 
+    // lost packet doesn't make the node unreachable. A PONG to an earlier poke 
+    // that comes late still counts (its time is from that poke).
+    const unsigned POKE_ATTEMPTS = 3;
+    uint32_t originTimes[POKE_ATTEMPTS];
+    uint64_t sendTimesUs[POKE_ATTEMPTS];
+    int lastError = -9;
 
-    // Make a poke message
-    IAX2FrameFull poke2;
-    poke2.setHeader(
-        // Call IDs unused
-        0, 0,
-        // Timestamp
-        originTime,
-        // SEQ UNUSED
-        0, 0, 
-        FrameType::IAX2_TYPE_IAX, 
-        IAXSubclass::IAX2_SUBCLASS_IAX_POKE);
+    for (unsigned attempt = 0; attempt < POKE_ATTEMPTS; attempt++) {
 
-    uint64_t startTimeUs = clock.timeUs();
-    
-    int rc = ::sendto(iaxSockFd, 
-        poke2.buf(), poke2.size(), 
-        0, &peerAddr2, getIPAddrSize(peerAddr2));
-    if (rc != (int)poke2.size())
-        return { .code = -8 };
-       
-    // Pull back a response
-    struct sockaddr_storage respAddr;
-    socklen_t respAddrLen = sizeof(respAddr);
-    const unsigned readBufferSize = 2048;
-    uint8_t readBuffer[readBufferSize];
+        // (each poke has its own timestamp, which its PONG has too)
+        originTimes[attempt] = clock.time() + attempt;
 
-    rc = recvfrom(iaxSockFd, readBuffer, readBufferSize, 0, 
-        (sockaddr*)&respAddr, &respAddrLen);
-    if (rc == -1)  {
-        if (errno == EWOULDBLOCK) 
-            return { .code = -9 };
-        else 
-            return { .code = -10 };
+        // Make a poke message
+        IAX2FrameFull poke2;
+        poke2.setHeader(
+            // Call IDs unused
+            0, 0,
+            // Timestamp
+            originTimes[attempt],
+            // SEQ UNUSED
+            0, 0, 
+            FrameType::IAX2_TYPE_IAX, 
+            IAXSubclass::IAX2_SUBCLASS_IAX_POKE);
+
+        sendTimesUs[attempt] = clock.timeUs();
+        int rc = ::sendto(iaxSockFd, 
+            poke2.buf(), poke2.size(), 
+            0, &peerAddr2, getIPAddrSize(peerAddr2));
+        if (rc != (int)poke2.size())
+            return { .code = -8 };
+
+        // Pull back responses until this poke's time is up
+        const uint64_t endUs = sendTimesUs[attempt] + (uint64_t)timeoutMs * 1000;
+        while (true) {
+            const uint64_t nowUs = clock.timeUs();
+            if (nowUs >= endUs)
+                break;
+            const uint64_t waitUs = endUs - nowUs;
+            struct timeval tv;
+            tv.tv_sec = waitUs / 1000000;
+            tv.tv_usec = waitUs % 1000000;
+            if (setsockopt(iaxSockFd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv)) < 0) 
+                return { .code = -5 };
+
+            struct sockaddr_storage respAddr;
+            socklen_t respAddrLen = sizeof(respAddr);
+            const unsigned readBufferSize = 2048;
+            uint8_t readBuffer[readBufferSize];
+
+            rc = recvfrom(iaxSockFd, readBuffer, readBufferSize, 0, 
+                (sockaddr*)&respAddr, &respAddrLen);
+            if (rc == -1)  {
+                if (errno == EWOULDBLOCK || errno == EAGAIN) 
+                    break;
+                if (errno == EINTR)
+                    continue;
+                lastError = -10;
+                break;
+            }
+            const uint64_t endTimeUs = clock.timeUs();
+
+            IAX2FrameFull respFrame(readBuffer, rc);
+
+            // Make sure we got a PONG back
+            if (!respFrame.isTypeClass(FrameType::IAX2_TYPE_IAX, IAXSubclass::IAX2_SUBCLASS_IAX_PONG)) {
+                lastError = -11;
+                continue;
+            }
+            // To which poke? (the timestamp matches)
+            int which = -1;
+            for (unsigned i = 0; i <= attempt; i++)
+                if (respFrame.getTimeStamp() == originTimes[i])
+                    which = i;
+            if (which < 0) {
+                lastError = -12;
+                continue;
+            }
+
+            if (which > 0 || attempt > 0)
+                log.info("PONG to poke %d (of %u sent)", which + 1, attempt + 1);
+
+            Result r;
+            r.code = 0;
+            strcpyLimited(r.addr4, dottedAddr, sizeof(r.addr4));
+            r.port = iaxPort;
+            r.pokeTimeMs = (endTimeUs - sendTimesUs[which]) / 1000;
+            return r;
+        }
+        log.info("No PONG to poke %u", attempt + 1);
     }
 
-    uint64_t endTimeUs = clock.timeUs();
-
-    IAX2FrameFull respFrame(readBuffer, rc);
-
-    // Make sure we got a PONG back
-    if (!respFrame.isTypeClass(FrameType::IAX2_TYPE_IAX, IAXSubclass::IAX2_SUBCLASS_IAX_PONG))         
-        return { .code = -11 };
-
-    // Make sure the timestamp matches
-    if (respFrame.getTimeStamp() != originTime)
-        return { .code = -12 };
-
-    Result r;
-    r.code = 0;
-    strcpyLimited(r.addr4, dottedAddr, sizeof(r.addr4));
-    r.port = iaxPort;
-    r.pokeTimeMs = (endTimeUs - startTimeUs) / 1000;
-    
-    return r;
+    return { .code = lastError };
 }
 
 void Poker::loop(Log* log, Clock* clock, 

@@ -348,6 +348,10 @@ int main(int, const char**) {
         g.status = "greeting.ping";
         g.pingMs = 42;
         CHECK(s.say("greeting", g) == "Network test succeeded. Ping time 42 milliseconds. CODEC is 16K linear. Ready to record.");
+        // The test couldn't be done: that is said too
+        g.status = "greeting.testFailed";
+        CHECK(s.say("greeting", g) == "Network test could not be completed. CODEC is 16K linear. Ready to record.");
+        g.status = "greeting.ping";
         // No status and no CODEC: only "Ready to record."
         ParrotSummary::Values none;
         CHECK(s.say("greeting", none) == "Ready to record.");
