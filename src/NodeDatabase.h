@@ -16,11 +16,11 @@
  */
 #pragma once
 
-#include <atomic>
 #include <map>
 #include <mutex>
 #include <string>
-#include <thread>
+
+#include "FileRefresher.h"
 
 namespace kc1fsz {
 
@@ -60,15 +60,10 @@ public:
 
 private:
 
-    void _run();
-    bool _fetch(std::string& err);
-
     Log& _log;
-    std::string _path, _url;
     mutable std::mutex _mutex;
     std::map<std::string, Info> _nodes;
-    std::atomic<bool> _running { false };
-    std::thread _thread;
+    FileRefresher _refresher;
 };
 
     }

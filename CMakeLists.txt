@@ -272,6 +272,9 @@ add_executable(bridge-test
   src/BridgeRxTimeout.cpp
   src/BridgeBridging.cpp
   src/NodeDatabase.cpp
+  src/FileRefresher.cpp
+  src/CallCountries.cpp
+  src/CallerLanguages.cpp
   src/LinksFile.cpp
   src/HubActions.cpp
   src/BridgeCall.cpp
@@ -468,6 +471,9 @@ add_executable(load-server-1
   src/BridgeRxTimeout.cpp
   src/BridgeBridging.cpp
   src/NodeDatabase.cpp
+  src/FileRefresher.cpp
+  src/CallCountries.cpp
+  src/CallerLanguages.cpp
   src/LinksFile.cpp
   src/HubActions.cpp
   src/BridgeCall.cpp
@@ -538,6 +544,9 @@ add_executable(load-client-1
   src/BridgeRxTimeout.cpp
   src/BridgeBridging.cpp
   src/NodeDatabase.cpp
+  src/FileRefresher.cpp
+  src/CallCountries.cpp
+  src/CallerLanguages.cpp
   src/LinksFile.cpp
   src/HubActions.cpp
   src/BridgeCall.cpp
@@ -634,6 +643,9 @@ add_executable(unit-test
   src/BridgeRxTimeout.cpp
   src/BridgeBridging.cpp
   src/NodeDatabase.cpp
+  src/FileRefresher.cpp
+  src/CallCountries.cpp
+  src/CallerLanguages.cpp
   src/LinksFile.cpp
   src/HubActions.cpp
   src/BridgeCall.cpp

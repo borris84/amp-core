@@ -430,6 +430,8 @@ void BridgeCall::setup(unsigned lineId, unsigned callId, uint32_t startMs, CODEC
     static std::atomic<unsigned> nextSessionCallId(0x10000);
     _sessionCallId = nextSessionCallId++;
     _remoteNodeNumber = remoteNodeNumber;
+    _language.clear();
+    _languageTag.clear();
     _bridgeIn.setTrimMs(0);
     // (a node with a squelch trim has it from its first transmission)
     _applySquelchTrim();
@@ -1244,6 +1246,15 @@ void BridgeCall::_parrotAudioRateTick(uint32_t tickMs) {
     if (_parrotState == ParrotState::CONNECTED) {
 
         setOutputTalkerId(PARROT_TALKER_ID);
+
+        // Which language the caller is spoken to in (their call sign's country)
+        if (_bridge->_callerLanguages) {
+            const CallerLanguages::Result r = _bridge->_callerLanguages->find(_remoteNodeNumber);
+            _language = r.language;
+            _languageTag = r.tag;
+            _log->info("Caller language: %s", 
+                CallerLanguages::describe(_remoteNodeNumber, r).c_str());
+        }
 
         if (!_netTestBindAddr.empty() && !_appClient) {
             // Launch the network test for this new connection

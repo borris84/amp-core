@@ -45,6 +45,7 @@
 #include "LinksFile.h"
 #include "NodeLists.h"
 #include "NodeDatabase.h"
+#include "CallerLanguages.h"
 #include "HubActions.h"
 
 using json = nlohmann::json;
@@ -254,6 +255,12 @@ public:
      * was loaded last).
      */
     void setParrotSummaryFile(const char* fileName);
+
+    /**
+     * Which language each parrot caller is spoken to in, from their call sign
+     * (logged when the call comes up). Not owned.
+     */
+    void setCallerLanguages(const CallerLanguages* l) { _callerLanguages = l; }
 
     /**
      * How long the parrot waits after it starts transmitting before it says anything, 
@@ -480,6 +487,7 @@ private:
     // The tap's id for the playback (call slots are below this)
     static constexpr unsigned PLAYBACK_TAP_ID = 100000;
     ParrotSummary _parrotSummary;
+    const CallerLanguages* _callerLanguages = nullptr;
     std::unique_ptr<WavArchive> _archive;
     void _reloadParrotSummary();
     std::string _parrotLevelAudioDir;
