@@ -623,7 +623,8 @@ private:
     void _countCommand(const std::string& command);
     Poker::Result _netTestResult;
     // The language the caller is spoken to in ("en"), and the tag that goes in
-    // front of what is said ("[Australian accent]"), from their call sign
+    // front of what is said ("[Australian accent]"), from their call sign and
+    // what the speech can say
     std::string _language;
     std::string _languageTag;
     static constexpr const char* PARROT_TALKER_ID = "ASL Parrot";

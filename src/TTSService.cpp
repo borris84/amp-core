@@ -190,11 +190,7 @@ void ttsLoop(Log* loga, threadsafequeue2<MessageCarrier>* ttsQueueReq,
     // ELEVENLABS), with Piper when ElevenLabs can't be reached
     auto env = [](const char* n, const char* d) { 
         const char* v = getenv(n); return std::string(v && v[0] ? v : d); };
-    ElevenLabsTTS::Config ec;
-    ec.apiKey = env("AMP_ELEVENLABS_API_KEY", "");
-    ec.voiceId = env("AMP_ELEVENLABS_VOICE_ID", "");
-    ec.model = env("AMP_ELEVENLABS_MODEL", "eleven_v4_turbo");
-    ec.url = env("AMP_ELEVENLABS_URL", "https://api.elevenlabs.io");
+    ElevenLabsTTS::Config ec = ElevenLabsTTS::configFromEnv();
     // How fast the voice speaks: 0.7 to 1.2 (ElevenLabs' range), 1.0 normal
     const std::string speedSetting = env("AMP_ELEVENLABS_SPEED", "");
     if (!speedSetting.empty()) {

@@ -3,6 +3,8 @@
 # asked for on the control socket): a node's call sign from AllStarLink's list of
 # nodes, its country from the country file (cty.dat's format), the language from
 # the table. Nothing is fetched (the URLs are OFF: the files are already there).
+# What the speech can say decides what is used: the ElevenLabs model's languages
+# (a stand-in server), or English without the accent tags (Piper).
 . /e2e/common.sh
 export AMP_IAX_PORT=4570 AMP_HTTP_PORT=0 AMP_PARROT_SESSION_LIMIT_SEC=0
 SOCK=/tmp/e2e/lang.sock
@@ -15,6 +17,7 @@ cat > $D/astdb.txt <<'X'
 1002|VE2XYZ|Quebec|Montreal
 1003|vk2abc|Australia|Sydney
 2000|N2DYI|Parrot|NJ
+2001|HS1ABC|Thailand|Bangkok
 X
 cat > $D/cty.dat <<'X'
 United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
@@ -27,19 +30,34 @@ Australia:                30:  59:  OC:  -23.70:  -132.33:   -10.0:  VK:
     AX,VI,VJ,VK,VL,AX4[55],VI4[55];
 Scotland:                 14:  27:  EU:   56.82:     4.18:     0.0:  GM:
     2A,2M,GM,GS,MA,MM,MS;
+Thailand:                 26:  49:  AS:   12.60:   -99.70:    -7.0:  HS:
+    E2,HS;
 X
 # The table that the parrot ships
 cp /parrot/etc/parrot-languages.json $D/languages.json
 
-start_node $PARROT AMP_CONTROL_SOCKET=$SOCK AMP_PARROT_LANGUAGES_FILE=$D/languages.json \
-    AMP_ASTDB_FILE=$D/astdb.txt AMP_ASTDB_URL=OFF AMP_CTY_FILE=$D/cty.dat AMP_CTY_URL=OFF
+EL=/tmp/e2e/elevenlabs-lang.log
+rm -f $EL
+python3 /e2e/elevenlabs-stub.py 8098 $EL &
+STUB_PID=$!
+sleep 0.5
+LANGENV="AMP_CONTROL_SOCKET=$SOCK AMP_PARROT_LANGUAGES_FILE=$D/languages.json AMP_ASTDB_FILE=$D/astdb.txt
+    AMP_ASTDB_URL=OFF AMP_CTY_FILE=$D/cty.dat AMP_CTY_URL=OFF"
+ELENV="AMP_TTS_ENGINE=ELEVENLABS AMP_ELEVENLABS_VOICE_ID=V1 AMP_ELEVENLABS_URL=http://127.0.0.1:8098"
+
+echo "==== ElevenLabs (the stand-in: its model speaks en, fr, de, es, it, pt, nl, ja)"
+start_node $PARROT $LANGENV $ELENV AMP_ELEVENLABS_API_KEY=testkey
 
 echo "---- what was read"
 grep -E "Node list|Country file|Caller languages" $LOG/node.log | cut -c1-140 | sed 's/^/  /'
-grep -q "Node list: 4 nodes" $LOG/node.log && grep -q "Country file: 5 countries" $LOG/node.log \
+grep -q "Node list: 5 nodes" $LOG/node.log && grep -q "Country file: 6 countries" $LOG/node.log \
     && grep -q "Caller languages: 346 countries, 20 prefixes" $LOG/node.log \
     && echo "  ok   all three read" || { echo "  FAIL not read"; fail; }
 grep -E "not fetched|fetched from" $LOG/node.log && { echo "  FAIL something was fetched"; fail; } || echo "  ok   nothing fetched"
+grep "Speech languages" $LOG/node.log | cut -c1-140 | sed 's/^/  /'
+grep -q "Speech languages: ElevenLabs (eleven_v4_turbo) speaks 8 (de, en, es, fr, it, ja, nl, pt)" $LOG/node.log \
+    && echo "  ok   the model's languages" || { echo "  FAIL the model's languages"; fail; }
+grep -q '"get": "/v1/models", "key": "testkey"' $EL && echo "  ok   asked with the key" || { echo "  FAIL not asked"; fail; }
 
 echo "---- the control socket"
 # ask <who> <want>
@@ -55,7 +73,9 @@ ask 3000 "3000: no call sign: en, by default"
 ask MM0ABC "MM0ABC: Scotland (GM): en [Scottish accent], by its country"
 ask VA3ABC "VA3ABC: Canada (VE): en [Canadian accent], by its country"
 ask "f/n2dyi" "f/n2dyi: France (F): fr, by its country"
-ask "" "Usage: language <node number or call sign>"
+ask 2001 "2001: HS1ABC, Thailand (HS): th, by its country; spoken to in en (ElevenLabs (eleven_v4_turbo) doesn't speak th)"
+ask "" "ElevenLabs (eleven_v4_turbo): 8 languages: de, en, es, fr, it, ja, nl, pt"
+ask "a b" "Usage: language [<node number or call sign>]"
 # The other commands still work
 $RX "rpt stats 999999" | grep -q "Selected system state" && echo "  ok   other commands" || { echo "  FAIL other commands"; fail; }
 $RX help | grep -q "^language <node or call sign>" && echo "  ok   in help" || { echo "  FAIL not in help"; fail; }
@@ -80,7 +100,24 @@ for want in "1001: F6ABC, France (F): fr, by its country" \
     grep -q "Caller language: $want" $LOG/node.log && echo "  ok   $want" || { echo "  FAIL $want"; fail; }
 done
 
-echo "---- off: nothing is looked up or fetched"
+echo "==== Piper: English, without the accent tags"
+start_node $PARROT $LANGENV
+ask "" "Piper: 1 language: en"
+ask 1001 "1001: F6ABC, France (F): fr, by its country; spoken to in en (Piper doesn't speak fr)"
+ask 1003 "1003: VK2ABC, Australia (VK): de, by node; spoken to in en (Piper doesn't speak de)"
+ask VK3ABC "VK3ABC: Australia (VK): en [Australian accent], by its country; spoken to without the tag"
+ask 2000 "2000: N2DYI, United States (K): en, by its country"
+
+echo "==== ElevenLabs refuses the key: English until it answers"
+start_node $PARROT $LANGENV $ELENV AMP_ELEVENLABS_API_KEY=wrongkey
+grep "Speech languages" $LOG/node.log | cut -c1-140 | sed 's/^/  /'
+grep -q "Speech languages: couldn't ask ElevenLabs (eleven_v4_turbo): models: HTTP 401" $LOG/node.log \
+    && echo "  ok   logged" || { echo "  FAIL not logged"; fail; }
+ask "" "ElevenLabs (eleven_v4_turbo): its languages aren't known yet (everyone gets English)"
+ask 1001 "1001: F6ABC, France (F): fr, by its country; spoken to in en (ElevenLabs (eleven_v4_turbo)'s languages aren't known yet)"
+ask VK3ABC "VK3ABC: Australia (VK): en [Australian accent], by its country"
+
+echo "==== off: nothing is looked up or fetched"
 start_node $PARROT AMP_CONTROL_SOCKET=$SOCK
 ask 1001 "Caller languages are off (AMP_PARROT_LANGUAGES_FILE)"
 STREAM_CALLERS_ALLOW_END=1 STREAM_CALLERS_SCRIPT="0:1:talk=off" \

@@ -14,6 +14,9 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
+#include <cctype>
+#include <cstdlib>
+
 #include <curl/curl.h>
 
 #include <nlohmann/json.hpp>
@@ -28,6 +31,83 @@ namespace kc1fsz {
 static size_t appendTo(void* data, size_t size, size_t n, void* user) {
     static_cast<string*>(user)->append(static_cast<char*>(data), size * n);
     return size * n;
+}
+
+ElevenLabsTTS::Config ElevenLabsTTS::configFromEnv() {
+    auto env = [](const char* n, const char* d) { 
+        const char* v = getenv(n); return string(v && v[0] ? v : d); };
+    Config c;
+    c.apiKey = env("AMP_ELEVENLABS_API_KEY", "");
+    c.voiceId = env("AMP_ELEVENLABS_VOICE_ID", "");
+    c.model = env("AMP_ELEVENLABS_MODEL", c.model.c_str());
+    c.url = env("AMP_ELEVENLABS_URL", c.url.c_str());
+    return c;
+}
+
+bool ElevenLabsTTS::parseModelLanguages(const string& reply, const string& model,
+    set<string>& languages, string& err) {
+    languages.clear();
+    nlohmann::json j = nlohmann::json::parse(reply, nullptr, false);
+    if (!j.is_array()) {
+        err = "the list of models isn't a JSON list";
+        return false;
+    }
+    for (const auto& m : j) {
+        if (!m.is_object() || !m.contains("model_id") || !m["model_id"].is_string() ||
+            m["model_id"].get<string>() != model)
+            continue;
+        if (m.contains("languages") && m["languages"].is_array()) {
+            for (const auto& l : m["languages"]) {
+                if (!l.is_object() || !l.contains("language_id") || !l["language_id"].is_string())
+                    continue;
+                string id;
+                for (char c : l["language_id"].get<string>())
+                    id += (char)tolower((unsigned char)c);
+                if (!id.empty())
+                    languages.insert(id);
+            }
+        }
+        if (languages.empty()) {
+            err = "the model " + model + " has no languages in the list";
+            return false;
+        }
+        return true;
+    }
+    err = "the model " + model + " isn't in the list of models";
+    return false;
+}
+
+bool ElevenLabsTTS::fetchModelLanguages(const Config& config, set<string>& languages, string& err) {
+    CURL* curl = curl_easy_init();
+    if (!curl) {
+        err = "no curl";
+        return false;
+    }
+    const string url = config.url + "/v1/models";
+    const string keyHeader = "xi-api-key: " + config.apiKey;
+    curl_slist* headers = curl_slist_append(nullptr, keyHeader.c_str());
+    string reply;
+    curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
+    curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
+    curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, appendTo);
+    curl_easy_setopt(curl, CURLOPT_WRITEDATA, &reply);
+    curl_easy_setopt(curl, CURLOPT_TIMEOUT, config.timeoutSec);
+    curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
+    curl_easy_setopt(curl, CURLOPT_USERAGENT, "ampersand");
+    const CURLcode rc = curl_easy_perform(curl);
+    long code = 0;
+    curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &code);
+    curl_slist_free_all(headers);
+    curl_easy_cleanup(curl);
+    if (rc != CURLE_OK) {
+        err = curl_easy_strerror(rc);
+        return false;
+    }
+    if (code != 200) {
+        err = "models: HTTP " + to_string(code);
+        return false;
+    }
+    return parseModelLanguages(reply, config.model, languages, err);
 }
 
 bool ElevenLabsTTS::_fetchVoiceSettings(string& err) {

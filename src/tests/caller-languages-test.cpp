@@ -26,6 +26,9 @@
 #include <cstdlib>
 #include <fstream>
 #include <iostream>
+#include <atomic>
+#include <chrono>
+#include <set>
 #include <string>
 
 #include "kc1fsz-tools/Log.h"
@@ -33,6 +36,8 @@
 #include "NodeDatabase.h"
 #include "CallCountries.h"
 #include "CallerLanguages.h"
+#include "ElevenLabsTTS.h"
+#include <thread>
 
 using namespace std;
 using namespace kc1fsz;
@@ -222,6 +227,92 @@ int main(int, const char**) {
     // A bad table leaves the good one
     CHECK(!langs.loadText(R"({"default": "x"})", err));
     CHECK(langOf(langs, "2000") == "fr");
+
+    // ---- What the speech can say
+    CHECK(CallerLanguages::speaks({ "en", "fr" }, "fr"));
+    CHECK(!CallerLanguages::speaks({ "en", "fr" }, "th"));
+    CHECK(CallerLanguages::speaks({ "pt-br" }, "pt"));
+    CHECK(CallerLanguages::speaks({ "pt" }, "pt-br"));
+    CHECK(!CallerLanguages::speaks({}, "en"));
+    {
+        // Nothing said about it: anything goes
+        CHECK(langs.find("2000").spoken == "fr");
+        CHECK(langs.find("2000").fallback.empty());
+        CHECK(langs.find("2001").spokenTag == "[Quebec French accent]");
+        CHECK(langs.speechSummary() == "The speech's languages aren't checked");
+        // Piper: English, without the tags
+        langs.setSpeechLanguages("Piper", { "en" }, false);
+        CallerLanguages::Result r = langs.find("2000");
+        CHECK(r.language == "fr" && r.spoken == "en" && r.spokenTag.empty());
+        CHECK(r.fallback == "Piper doesn't speak fr");
+        CHECK(langs.describe("2000") == "2000: F6ABC, France (F): fr, by its country; spoken to in en (Piper doesn't speak fr)");
+        r = langs.find("2003");     // it, by node
+        CHECK(r.spoken == "en");
+        r = langs.find("VK2ABC");
+        CHECK(r.spoken == "en" && r.spokenTag.empty() && r.tag == "[Australian accent]" && r.fallback.empty());
+        CHECK(langs.describe("VK2ABC") == "VK2ABC: Australia (VK): en [Australian accent], by its country; spoken to without the tag");
+        CHECK(langs.speechSummary() == "Piper: 1 language: en");
+        // ElevenLabs: its model's languages, with the tags
+        langs.setSpeechLanguages("ElevenLabs (m)", { "en", "fr", "de" }, true);
+        CHECK(langs.find("2000").spoken == "fr");
+        CHECK(langs.find("2001").spoken == "fr" && langs.find("2001").spokenTag == "[Quebec French accent]");
+        CHECK(langs.find("VK2ABC").spokenTag == "[Australian accent]");
+        r = langs.find("2003");
+        CHECK(r.spoken == "en" && r.fallback == "ElevenLabs (m) doesn't speak it");
+        CHECK(langs.speechSummary() == "ElevenLabs (m): 3 languages: de, en, fr");
+    }
+    {
+        // Asked for on a thread: English until they're known
+        CallerLanguages l(log, &nodes, &cty);
+        string e;
+        CHECK(l.loadText(R"({"countries": {"France": "fr", "Australia": "en [Australian accent]"}})", e));
+        std::atomic<int> calls { 0 };
+        std::atomic<bool> answer { false };
+        l.startSpeechLanguages("ElevenLabs (m)", [&](set<string>& langs, string& err) {
+            calls++;
+            while (!answer) this_thread::sleep_for(chrono::milliseconds(5));
+            langs = { "en", "fr" };
+            (void)err;
+            return true;
+        });
+        CallerLanguages::Result r = l.find("2000");
+        CHECK(r.spoken == "en" && r.fallback == "ElevenLabs (m)'s languages aren't known yet");
+        CHECK(l.find("VK2ABC").spokenTag == "[Australian accent]");   // English is: the tag goes
+        CHECK(l.speechSummary() == "ElevenLabs (m): its languages aren't known yet (everyone gets English)");
+        answer = true;
+        for (int i = 0; i < 200 && l.find("2000").spoken != "fr"; i++)
+            this_thread::sleep_for(chrono::milliseconds(10));
+        CHECK(l.find("2000").spoken == "fr");
+        CHECK(calls == 1);
+        l.stop();       // (doesn't wait out the day)
+        // A fetch that fails: still English
+        CallerLanguages l2(log, &nodes, &cty);
+        CHECK(l2.loadText(R"({"countries": {"France": "fr"}})", e));
+        l2.startSpeechLanguages("ElevenLabs (m)", [](set<string>&, string& err) { err = "HTTP 401"; return false; });
+        this_thread::sleep_for(chrono::milliseconds(50));
+        CHECK(l2.find("2000").spoken == "en");
+    }
+
+    // ---- ElevenLabs' list of models
+    {
+        set<string> got;
+        string err;
+        const string reply = R"J([
+            {"model_id": "eleven_multilingual_v2", "languages": [{"language_id": "en", "name": "English"}]},
+            {"model_id": "eleven_v4_turbo", "can_do_text_to_speech": true,
+             "languages": [{"language_id": "en", "name": "English"}, {"language_id": "FR", "name": "French"},
+                           {"language_id": "pt-br", "name": "Portuguese (Brazil)"}, {"name": "no id"}, 7]},
+            {"model_id": "empty", "languages": []},
+            "junk"])J";
+        CHECK(ElevenLabsTTS::parseModelLanguages(reply, "eleven_v4_turbo", got, err));
+        CHECK(got == set<string>({ "en", "fr", "pt-br" }));
+        CHECK(ElevenLabsTTS::parseModelLanguages(reply, "eleven_multilingual_v2", got, err) && got.size() == 1);
+        CHECK(!ElevenLabsTTS::parseModelLanguages(reply, "nope", got, err));
+        CHECK(err == "the model nope isn't in the list of models");
+        CHECK(!ElevenLabsTTS::parseModelLanguages(reply, "empty", got, err));
+        CHECK(!ElevenLabsTTS::parseModelLanguages("{\"detail\": 1}", "x", got, err));
+        CHECK(!ElevenLabsTTS::parseModelLanguages("not json", "x", got, err));
+    }
 
     // ---- The file: re-read when it changes
     {

@@ -1250,8 +1250,8 @@ void BridgeCall::_parrotAudioRateTick(uint32_t tickMs) {
         // Which language the caller is spoken to in (their call sign's country)
         if (_bridge->_callerLanguages) {
             const CallerLanguages::Result r = _bridge->_callerLanguages->find(_remoteNodeNumber);
-            _language = r.language;
-            _languageTag = r.tag;
+            _language = r.spoken;
+            _languageTag = r.spokenTag;
             _log->info("Caller language: %s", 
                 CallerLanguages::describe(_remoteNodeNumber, r).c_str());
         }

@@ -180,9 +180,121 @@ bool CallerLanguages::_lookup(const map<string, Setting>& m, const string& key, 
     return true;
 }
 
+bool CallerLanguages::speaks(const set<string>& languages, const string& language) {
+    if (languages.count(language))
+        return true;
+    auto base = [](const string& s) { return s.substr(0, s.find_first_of("-_")); };
+    for (const auto& l : languages)
+        if (base(l) == base(language))
+            return true;
+    return false;
+}
+
+void CallerLanguages::setSpeechLanguages(const string& engine, const set<string>& languages, bool tags) {
+    lock_guard<mutex> g(_mutex);
+    _engine = engine;
+    _speech = languages;
+    _speechChecked = _speechKnown = true;
+    _speechTags = tags;
+}
+
+static string joined(const set<string>& s) {
+    string r;
+    for (const auto& x : s)
+        r += (r.empty() ? "" : ", ") + x;
+    return r;
+}
+
+void CallerLanguages::startSpeechLanguages(const string& engine,
+    function<bool(set<string>&, string&)> fetch) {
+    stop();
+    {
+        lock_guard<mutex> g(_mutex);
+        _engine = engine;
+        _speech.clear();
+        _speechChecked = true;
+        _speechKnown = false;
+        _speechTags = true;
+    }
+    _running = true;
+    _speechThread = thread([this, engine, fetch]() {
+        string lastErr;
+        while (_running) {
+            set<string> langs;
+            string err;
+            unsigned waitSec;
+            if (fetch(langs, err)) {
+                bool changed;
+                {
+                    lock_guard<mutex> g(_mutex);
+                    changed = !_speechKnown || langs != _speech;
+                    _speech = langs;
+                    _speechKnown = true;
+                }
+                if (changed)
+                    _log.info("Speech languages: %s speaks %u (%s)", engine.c_str(), 
+                        (unsigned)langs.size(), joined(langs).c_str());
+                lastErr.clear();
+                waitSec = 24 * 3600;
+            } else {
+                // (the last list that was had is kept)
+                if (err != lastErr)
+                    _log.info("Speech languages: couldn't ask %s: %s", engine.c_str(), err.c_str());
+                lastErr = err;
+                waitSec = 600;
+            }
+            unique_lock<mutex> lk(_waitMutex);
+            _wait.wait_for(lk, chrono::seconds(waitSec), [this]() { return !_running; });
+        }
+    });
+}
+
+void CallerLanguages::stop() {
+    {
+        lock_guard<mutex> lk(_waitMutex);
+        _running = false;
+    }
+    _wait.notify_all();
+    if (_speechThread.joinable())
+        _speechThread.join();
+}
+
+string CallerLanguages::speechSummary() const {
+    lock_guard<mutex> g(_mutex);
+    if (!_speechChecked)
+        return "The speech's languages aren't checked";
+    if (!_speechKnown)
+        return _engine + ": its languages aren't known yet (everyone gets English)";
+    return _engine + ": " + to_string(_speech.size()) + " language" + (_speech.size() == 1 ? "" : "s") +
+        ": " + joined(_speech);
+}
+
 CallerLanguages::Result CallerLanguages::find(const string& caller) const {
     _reloadIfChanged();
     Result r;
+    _find(caller, r);
+    lock_guard<mutex> g(_mutex);
+    // What it can be said in
+    r.spoken = r.language;
+    r.spokenTag = r.tag;
+    if (_speechChecked) {
+        string why;
+        if (!_speechKnown)
+            why = _engine + "'s languages aren't known yet";
+        else if (!speaks(_speech, r.language))
+            why = _engine + " doesn't speak " + r.language;
+        if (!why.empty() && r.language != "en") {
+            r.spoken = "en";
+            r.spokenTag.clear();
+            r.fallback = why;
+        }
+        if (!_speechTags)
+            r.spokenTag.clear();
+    }
+    return r;
+}
+
+void CallerLanguages::_find(const string& caller, Result& r) const {
     // Who it is (outside the lock: the other lists have their own)
     string node;
     if (isNodeNumber(caller)) {
@@ -202,7 +314,7 @@ CallerLanguages::Result CallerLanguages::find(const string& caller) const {
     lock_guard<mutex> g(_mutex);
     if (!node.empty() && _lookup(_byNode, node, r)) {
         r.why = "node";
-        return r;
+        return;
     }
     if (!r.call.empty()) {
         // As it is, or without /P...
@@ -215,24 +327,23 @@ CallerLanguages::Result CallerLanguages::find(const string& caller) const {
         if (_lookup(_byCall, r.call, r) || _lookup(_byCall, base, r) || 
             (!prefixPart.empty() && _lookup(_byCall, prefixPart, r))) {
             r.why = "call";
-            return r;
+            return;
         }
         for (size_t len = prefixPart.size(); len > 0; len--) {
             if (_lookup(_byPrefix, prefixPart.substr(0, len), r)) {
                 r.why = "prefix " + prefixPart.substr(0, len);
-                return r;
+                return;
             }
         }
         if (!r.countryPrefix.empty() && (_lookup(_byCountry, upper(r.countryPrefix), r) ||
             _lookup(_byCountry, upper(r.country), r))) {
             r.why = "country";
-            return r;
+            return;
         }
     }
     r.language = _default.language;
     r.tag = _default.tag;
     r.why = "default";
-    return r;
 }
 
 string CallerLanguages::describe(const string& caller, const Result& r) {
@@ -249,6 +360,10 @@ string CallerLanguages::describe(const string& caller, const Result& r) {
     if (!r.tag.empty())
         s += " " + r.tag;
     s += ", by " + string(r.why == "country" ? "its country" : r.why == "default" ? "default" : r.why);
+    if (!r.fallback.empty())
+        s += "; spoken to in en (" + r.fallback + ")";
+    else if (r.spokenTag != r.tag)
+        s += "; spoken to without the tag";
     return s;
 }
 

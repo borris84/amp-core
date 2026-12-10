@@ -19,6 +19,7 @@
 #include <cstdint>
 #include <deque>
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -47,6 +48,24 @@ public:
     };
 
     explicit ElevenLabsTTS(const Config& c) : _config(c) { }
+
+    /**
+     * The key, voice, model and URL from AMP_ELEVENLABS_API_KEY, _VOICE_ID, 
+     * _MODEL and _URL (not the speed).
+     */
+    static Config configFromEnv();
+
+    /**
+     * The languages that the model speaks (GET <url>/v1/models: a list of
+     * models, each with its "model_id" and "languages": [{"language_id", "name"}]).
+     * @param languages Their ids, lower case ("en", "fr", "pt-br"...).
+     */
+    static bool fetchModelLanguages(const Config& config, std::set<std::string>& languages,
+        std::string& err);
+
+    /** The model's languages in a reply from /v1/models (public for tests). */
+    static bool parseModelLanguages(const std::string& reply, const std::string& model,
+        std::set<std::string>& languages, std::string& err);
 
     bool configured() const { return !_config.apiKey.empty() && !_config.voiceId.empty(); }
     const Config& config() const { return _config; }

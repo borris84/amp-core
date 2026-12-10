@@ -16,10 +16,15 @@
  */
 #pragma once
 
+#include <atomic>
+#include <condition_variable>
 #include <ctime>
+#include <functional>
 #include <map>
 #include <mutex>
+#include <set>
 #include <string>
+#include <thread>
 
 namespace kc1fsz {
 
@@ -48,7 +53,11 @@ class CallCountries;
  * "Scotland", "Puerto Rico") or its main prefix there ("K", "GM", "KP4"). What decides, first to last:
  * the node, the call sign, the longest of "prefixes" that the call sign starts
  * with, its country, and "default". A node's call sign is from AllStarLink's 
- * list of nodes. Thread-safe.
+ * list of nodes. 
+ *
+ * What the speech can say decides what is used: a language it doesn't speak 
+ * (ex: one that the ElevenLabs model doesn't have) is English instead, without
+ * the tag. Thread-safe.
  */
 class CallerLanguages {
 public:
@@ -60,10 +69,38 @@ public:
         std::string country;    // "France", if known
         std::string countryPrefix;  // "F"
         std::string why;        // "node", "call", "prefix VE2", "country", "default"
+        // What the caller is spoken to in: language and tag, or English if the 
+        // speech can't say that language (and why: fallback)
+        std::string spoken;
+        std::string spokenTag;
+        std::string fallback;   // "ElevenLabs (eleven_v4_turbo) doesn't speak th", or empty
     };
 
     CallerLanguages(Log& log, const NodeDatabase* nodes, const CallCountries* countries) 
     :   _log(log), _nodes(nodes), _countries(countries) { }
+    ~CallerLanguages() { stop(); }
+
+    /**
+     * The speech says these languages (ex: Piper, {"en"}, without tags).
+     * Without this or startSpeechLanguages() nothing is checked.
+     */
+    void setSpeechLanguages(const std::string& engine, const std::set<std::string>& languages,
+        bool tags);
+
+    /**
+     * The speech's languages are asked for (by fetch) on a thread of its own: 
+     * now, and again once a day (every 10 minutes until it works). Until they 
+     * are known, callers get English.
+     */
+    void startSpeechLanguages(const std::string& engine,
+        std::function<bool(std::set<std::string>& languages, std::string& err)> fetch);
+    void stop();
+
+    /** "ElevenLabs (eleven_v4_turbo): 3 languages: de, en, fr" (for the control socket) */
+    std::string speechSummary() const;
+
+    /** Does a list of languages have this one? ("pt" is in {"pt-br"}, "pt-br" in {"pt"}) */
+    static bool speaks(const std::set<std::string>& languages, const std::string& language);
 
     /** The table. Read now, and again whenever it changes. */
     bool setFile(const std::string& path);
@@ -90,6 +127,7 @@ private:
     };
 
     void _reloadIfChanged() const;
+    void _find(const std::string& caller, Result& r) const;
     static bool _lookup(const std::map<std::string, Setting>& m, const std::string& key, Result& r);
 
     Log& _log;
@@ -101,6 +139,16 @@ private:
     mutable time_t _mtime = 0;
     mutable bool _haveTable = false;
     Setting _default { "en", "" };
+    // What the speech can say
+    std::string _engine;
+    bool _speechChecked = false;    // false: anything goes
+    bool _speechKnown = false;
+    bool _speechTags = true;
+    std::set<std::string> _speech;
+    std::thread _speechThread;
+    std::atomic<bool> _running { false };
+    std::mutex _waitMutex;
+    std::condition_variable _wait;
     std::map<std::string, Setting> _byCountry, _byPrefix, _byCall, _byNode;
 };
 
