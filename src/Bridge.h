@@ -490,6 +490,18 @@ private:
     const CallerLanguages* _callerLanguages = nullptr;
     std::unique_ptr<WavArchive> _archive;
     void _reloadParrotSummary();
+    // The summary for a language: the summary file's translation next to it
+    // (parrot-summary.fr.json for parrot-summary.json), if it has every block
+    // that the English one has. English ("en" or empty): _parrotSummary.
+    // nullptr if there isn't a whole translation.
+    ParrotSummary* _parrotSummaryFor(const std::string& language);
+    std::string _parrotSummaryPath;
+    struct ParrotTranslation {
+        std::unique_ptr<ParrotSummary> summary;
+        std::string state;      // what was logged last
+        std::string err;        // why the file couldn't be used, the last time it was read
+    };
+    std::map<std::string, ParrotTranslation> _parrotTranslations;
     std::string _parrotLevelAudioDir;
     std::map<int, std::string> _parrotLevelAudioLast;
     std::vector<std::string> _parrotLevelAudioFiles(int level) const;

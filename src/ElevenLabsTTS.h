@@ -28,8 +28,9 @@ namespace kc1fsz {
 
 /**
  * Speech from ElevenLabs: POST <url>/v1/text-to-speech/<voice>?output_format=
- * pcm_48000 with the API key in xi-api-key, {"text", "model_id"} in the body,
- * 48 kHz 16-bit mono back. What was said before is kept (the last 64 phrases)
+ * pcm_48000 with the API key in xi-api-key, {"text", "model_id"} in the body
+ * (and "language_code" for a language other than English, unless the model
+ * has refused it), 48 kHz 16-bit mono back. What was said before is kept (the last 64 phrases)
  * so that it isn't paid for again. Not thread-safe (the TTS thread uses it).
  */
 class ElevenLabsTTS {
@@ -76,7 +77,20 @@ public:
      * @returns false (and why) if there is none.
      */
     bool synthesize(const std::string& text, std::vector<int16_t>& pcm48k, bool& cached,
-        std::string& err);
+        std::string& err) { return synthesize(text, "", "", pcm48k, cached, err); }
+
+    /**
+     * @param language ISO 639-1 ("fr"), sent as language_code; empty: none.
+     * @param tag Goes in front of the text ("[Australian accent]"); may be empty.
+     */
+    bool synthesize(const std::string& text, const std::string& language, const std::string& tag,
+        std::vector<int16_t>& pcm48k, bool& cached, std::string& err);
+
+    /**
+     * False once the model has refused a language_code (some don't take it):
+     * the text, in its language, is sent without it from then on.
+     */
+    bool languageCodeAccepted() const { return _languageCodeOk; }
 
 private:
 
@@ -84,6 +98,10 @@ private:
     bool _fetchVoiceSettings(std::string& err);
     std::string _voiceSettings;
     bool _haveVoiceSettings = false;
+
+    bool _post(const std::string& text, const std::string& language, std::string& reply,
+        long& code, std::string& err);
+    bool _languageCodeOk = true;
 
     Config _config;
     std::map<std::string, std::vector<int16_t>> _cache;

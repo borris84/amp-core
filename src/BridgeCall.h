@@ -428,7 +428,16 @@ private:
 
     void _processTTSAudio(const Message& msg);
     void _requestTTS(Message::Type type, const char* arg, unsigned preSilenceMs, 
-        unsigned postSilenceMs);
+        unsigned postSilenceMs, const std::string& language = "", const std::string& tag = "",
+        const std::string& fallback = "");
+    // The parrot's words in the caller's language: the summary to say them
+    // from, and the language and tag that go with them (the English summary, 
+    // and English, if there's no translation for the caller's language)
+    ParrotSummary& _speechSummary(std::string& language, std::string& tag);
+    // Like requestTTS (the parrot's speak delay), in a language, with what to
+    // say in English instead if it can't be had in that language
+    void _requestSpeech(const std::string& text, const std::string& language,
+        const std::string& tag, const std::string& english);
     void _signalTalker();
     void _forceEnd();
 

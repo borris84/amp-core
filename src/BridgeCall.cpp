@@ -1169,14 +1169,15 @@ ParrotSummary::Values BridgeCall::_greetingValues() const {
     else if (_netTestResult.code != NET_TEST_NOT_DONE)
         v.status = "greeting.testFailed";
     switch (_bridgeIn.getCodec()) {
-        case CODECType::IAX2_CODEC_G711_ULAW: v.codec = "8K mew law"; break;
-        case CODECType::IAX2_CODEC_SLIN_16K: v.codec = "16K linear"; break;
-        case CODECType::IAX2_CODEC_SLIN_8K: v.codec = "8K linear"; break;
-        case CODECType::IAX2_CODEC_G726_AAL2: v.codec = "G 726"; break;
-        case CODECType::IAX2_CODEC_GSM_FULL: v.codec = "GSM"; break;
-        case CODECType::IAX2_CODEC_G722: v.codec = "G 722"; break;
-        case CODECType::IAX2_CODEC_OPUS: v.codec = "Opus"; break;
-        case CODECType::IAX2_CODEC_SLIN_48K: v.codec = "48K linear"; break;
+        // (said with the summary's value.codec.* blocks: "16K linear"...)
+        case CODECType::IAX2_CODEC_G711_ULAW: v.codec = "ulaw"; break;
+        case CODECType::IAX2_CODEC_SLIN_16K: v.codec = "slin16"; break;
+        case CODECType::IAX2_CODEC_SLIN_8K: v.codec = "slin8"; break;
+        case CODECType::IAX2_CODEC_G726_AAL2: v.codec = "g726"; break;
+        case CODECType::IAX2_CODEC_GSM_FULL: v.codec = "gsm"; break;
+        case CODECType::IAX2_CODEC_G722: v.codec = "g722"; break;
+        case CODECType::IAX2_CODEC_OPUS: v.codec = "opus"; break;
+        case CODECType::IAX2_CODEC_SLIN_48K: v.codec = "slin48"; break;
         default: break;
     }
     return v;
@@ -1252,8 +1253,23 @@ void BridgeCall::_parrotAudioRateTick(uint32_t tickMs) {
             const CallerLanguages::Result r = _bridge->_callerLanguages->find(_remoteNodeNumber);
             _language = r.spoken;
             _languageTag = r.spokenTag;
+            // (in two lines: a log line is at most 127 characters)
+            CallerLanguages::Result who = r;
+            who.fallback.clear();
+            who.spokenTag = who.tag;
             _log->info("Caller language: %s", 
-                CallerLanguages::describe(_remoteNodeNumber, r).c_str());
+                CallerLanguages::describe(_remoteNodeNumber, who).c_str());
+            if (!r.fallback.empty())
+                _log->info("Caller language: %s gets en (%s)", _remoteNodeNumber.c_str(), 
+                    r.fallback.c_str());
+            else if (r.spokenTag != r.tag)
+                _log->info("Caller language: %s gets it without the tag", _remoteNodeNumber.c_str());
+            // What the parrot says has to be translated into it
+            if (_language != "en" && _bridge->_parrotSummaryFor(_language) == nullptr) {
+                _log->info("Caller language: no %s summary, so English", _language.c_str());
+                _language = "en";
+                _languageTag.clear();
+            }
         }
 
         if (!_netTestBindAddr.empty() && !_appClient) {
@@ -1294,13 +1310,15 @@ void BridgeCall::_parrotAudioRateTick(uint32_t tickMs) {
             // Create the speech that will be sent to the caller
             // (greeting.connected in the summary file)
             _bridge->_reloadParrotSummary();
-            const string prompt = _bridge->_parrotSummary.say("greeting.connected", 
-                _greetingValues());
+            string lang, tag;
+            ParrotSummary& summary = _speechSummary(lang, tag);
+            const string prompt = summary.say("greeting.connected", _greetingValues());
             if (prompt.empty()) {
                 // Nothing to say: straight on
                 _parrotState = ParrotState::GREETING_1;
             } else {
-                requestTTS(prompt.c_str());
+                _requestSpeech(prompt, lang, tag, &summary == &_bridge->_parrotSummary ? "" :
+                    _bridge->_parrotSummary.say("greeting.connected", _greetingValues()));
                 // Wait for the TTS_END signal
                 _parrotState = ParrotState::TTS_GREETING_0;
             }
@@ -1321,13 +1339,16 @@ void BridgeCall::_parrotAudioRateTick(uint32_t tickMs) {
             // authentication or network test result, the CODEC and "Ready
             // to record."
             _bridge->_reloadParrotSummary();
-            const string prompt = _bridge->_parrotSummary.say("greeting", _greetingValues());
+            string lang, tag;
+            ParrotSummary& summary = _speechSummary(lang, tag);
+            const string prompt = summary.say("greeting", _greetingValues());
             if (prompt.empty()) {
                 // Nothing to say: the greeting is over
                 _parrotState = ParrotState::PLAYING_GREETING_1;
             } else {
                 // Queue a TTS request
-                requestTTS(prompt.c_str());
+                _requestSpeech(prompt, lang, tag, &summary == &_bridge->_parrotSummary ? "" :
+                    _bridge->_parrotSummary.say("greeting", _greetingValues()));
                 // Waiting for TTS_END
                 _parrotState = ParrotState::TTS_GREETING_1;
             }
@@ -1417,7 +1438,18 @@ void BridgeCall::_parrotAudioRateTick(uint32_t tickMs) {
             // What will be said and played back, in the order that it is configured 
             // (the file may have been edited since the last time)
             _bridge->_reloadParrotSummary();
-            _summaryPieces = _bridge->_parrotSummary.build(values);
+            string lang, tag;
+            ParrotSummary& summary = _speechSummary(lang, tag);
+            _summaryPieces = summary.build(values);
+            // In another language: what to say in English instead, piece by piece,
+            // if ElevenLabs can't be had (only if the pieces line up)
+            vector<string> english;
+            if (&summary != &_bridge->_parrotSummary) {
+                // (with the levels' words: the translation has no sound files)
+                for (const ParrotSummary::Piece& p : _bridge->_parrotSummary.build(values, false))
+                    if (p.kind == ParrotSummary::Piece::TEXT)
+                        english.push_back(p.text);
+            }
 
             // Assert the talker
             setOutputTalkerId(PARROT_TALKER_ID);
@@ -1430,9 +1462,13 @@ void BridgeCall::_parrotAudioRateTick(uint32_t tickMs) {
                     texts++;
             _summarySpeech.assign(texts, std::vector<PCM16Frame>());
             _summarySpeechDone = 0;
+            if (english.size() != texts)
+                english.assign(texts, "");
+            unsigned textIx = 0;
             for (const ParrotSummary::Piece& p : _summaryPieces)
                 if (p.kind == ParrotSummary::Piece::TEXT)
-                    _requestTTS(Message::Type::TTS_REQ, p.text.c_str(), 0, 0);
+                    _requestTTS(Message::Type::TTS_REQ, p.text.c_str(), 0, 0, lang, tag, 
+                        english[textIx++]);
 
             // Start playing: what doesn't need the speech goes out right away
             _startSummary();
@@ -1639,10 +1675,36 @@ void BridgeCall::requestPlayFile(const char* fullFileName,
     _requestTTS(Message::Type::TTS_FILE_REQ, fullFileName, preSilenceMs, postSilenceMs);
 }
 
+ParrotSummary& BridgeCall::_speechSummary(string& language, string& tag) {
+    language = _language.empty() ? "en" : _language;
+    tag = _languageTag;
+    ParrotSummary* s = _bridge->_parrotSummaryFor(language);
+    if (s)
+        return *s;
+    // (the translation has gone since the call came up)
+    language = "en";
+    tag.clear();
+    return _bridge->_parrotSummary;
+}
+
+void BridgeCall::_requestSpeech(const string& text, const string& language,
+    const string& tag, const string& english) {
+    unsigned preSilenceMs = 0;
+    if ((_mode == Mode::PARROT || _mode == Mode::LISTEN) && _bridge)
+        preSilenceMs = _bridge->_parrotSpeakDelayMs;
+    _requestTTS(Message::Type::TTS_REQ, text.c_str(), preSilenceMs, 0, language, tag, english);
+}
+
 void BridgeCall::_requestTTS(Message::Type type, const char* arg, 
-    unsigned preSilenceMs, unsigned postSilenceMs) {
+    unsigned preSilenceMs, unsigned postSilenceMs, const string& language, const string& tag,
+    const string& fallback) {
     PayloadTTS payload;
     strcpyLimited(payload.req, arg, sizeof(payload.req));
+    // (English is what the speech speaks anyway)
+    if (language != "en")
+        strcpyLimited(payload.language, language.c_str(), sizeof(payload.language));
+    strcpyLimited(payload.tag, tag.c_str(), sizeof(payload.tag));
+    strcpyLimited(payload.fallback, fallback.c_str(), sizeof(payload.fallback));
     payload.preSilenceMs = preSilenceMs;
     payload.postSilenceMs = postSilenceMs;
     _ttsOutstanding++;

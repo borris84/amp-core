@@ -20,6 +20,7 @@
 #include <map>
 #include <random>
 #include <functional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -62,6 +63,16 @@ namespace kc1fsz {
  *                      dcs_db, node (the caller's node number, a digit at a time).
  *   {{ and }}          A { or } in the text.
  *
+ * The words in the values are blocks too (value.*), so that they can be changed 
+ * or translated: value.db.negative ("minus {n}db"), value.db.zero ("0db"), 
+ * value.db.below ("less than minus {n}db"), value.hz ("{whole} point {tenth}"),
+ * value.dcsInverted (", inverted"), value.level.<category> ("very high"...) and
+ * value.codec.<codec> ("16K linear"...). Only these can use {n}, {whole} and 
+ * {tenth}, and only the first phrase of one is used.
+ *
+ * Keys that start with "_" are ignored (for comments, and what a translation
+ * was made from).
+ *
  * A phrase that uses a value that there isn't (ex: pl_hz when there was no PL tone) 
  * says nothing, so a block can be left out when it doesn't apply. A block that is 
  * not mentioned in the template is not said, so "playback": "Here it is." only 
@@ -92,7 +103,8 @@ public:
         std::string node;
         // For the greeting: the block that {greeting.status} says (ex: 
         // "greeting.unregistered", empty for none), the ping time (-1: none) 
-        // and the CODEC ("16K linear", empty if not known)
+        // and the CODEC (its value.codec.* block: "slin16", "ulaw"...; empty 
+        // if not known)
         std::string status;
         int pingMs = -1;
         std::string codec;
@@ -149,8 +161,11 @@ public:
         high) of a category, or -1. */
     static int levelNumber(int category);
 
-    /** The pieces to play for a recording. */
-    std::vector<Piece> build(const Values& values);
+    /** 
+     * The pieces to play for a recording. 
+     * @param levelAudio False: no sound files for the levels (their words instead).
+     */
+    std::vector<Piece> build(const Values& values, bool levelAudio = true);
 
     /**
      * The words of a block (ex: "greeting"), for things said outside the 
@@ -175,6 +190,21 @@ public:
     /** "minus 12db", "less than minus 40db" or "0db". */
     static std::string spokenDb(float db);
 
+    /** 
+     * Everything that is said, built-in blocks and all, as a summary file 
+     * ({"gapMs", "summary", "blocks"}): what a translation is made from.
+     */
+    std::string toJson() const;
+
+    /** The blocks (and "summary") that the file that was loaded has in it. */
+    const std::set<std::string>& fileBlocks() const { return _fileBlocks; }
+
+    /**
+     * The blocks that another summary (ex: the English one) has and the file
+     * loaded here doesn't: a translation needs all of them.
+     */
+    std::vector<std::string> missingFrom(const ParrotSummary& other) const;
+
 private:
 
     using Blocks = std::map<std::string, std::vector<std::string>>;
@@ -186,14 +216,20 @@ private:
         std::string& err);
 
     bool _variable(const std::string& name, const Values& v, std::string& out) const;
+    // A value.* block's first phrase with {n}, {whole}, {tenth} filled in
+    std::string _valueText(const std::string& block, 
+        const std::map<std::string, std::string>& vars) const;
+    std::string _db(float db, bool below) const;
     void _renderBlock(const std::string& name, const Values& v, std::vector<Item>& out, 
         unsigned depth);
     void _renderText(const std::string& tmpl, const Values& v, std::vector<Item>& out, 
         unsigned depth, bool& failed);
 
     std::function<bool(int)> _haveLevelAudio;
+    bool _levelAudioOff = false;    // (for one build)
     Blocks _defaultOverrides;
     Blocks _blocks;
+    std::set<std::string> _fileBlocks;
     unsigned _gapMs = DEFAULT_GAP_MS;
     std::map<std::string, size_t> _last;
     std::mt19937 _rng;

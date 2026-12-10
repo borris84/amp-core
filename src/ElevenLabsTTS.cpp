@@ -156,18 +156,8 @@ bool ElevenLabsTTS::_fetchVoiceSettings(string& err) {
     return true;
 }
 
-bool ElevenLabsTTS::synthesize(const string& text, vector<int16_t>& pcm, bool& cached, string& err) {
-    cached = false;
-    if (!configured()) {
-        err = "no API key or voice";
-        return false;
-    }
-    auto hit = _cache.find(text);
-    if (hit != _cache.end()) {
-        pcm = hit->second;
-        cached = true;
-        return true;
-    }
+bool ElevenLabsTTS::_post(const string& text, const string& language, string& reply, long& code,
+    string& err) {
     CURL* curl = curl_easy_init();
     if (!curl) {
         err = "no curl";
@@ -177,6 +167,8 @@ bool ElevenLabsTTS::synthesize(const string& text, vector<int16_t>& pcm, bool& c
     nlohmann::json body;
     body["text"] = text;
     body["model_id"] = _config.model;
+    if (!language.empty())
+        body["language_code"] = language;
     if (_config.speed > 0) {
         // The voice's other settings go with the speed. If they couldn't be
         // read the speed goes alone (and they are asked for again next time).
@@ -191,7 +183,7 @@ bool ElevenLabsTTS::synthesize(const string& text, vector<int16_t>& pcm, bool& c
     curl_slist* headers = nullptr;
     headers = curl_slist_append(headers, keyHeader.c_str());
     headers = curl_slist_append(headers, "Content-Type: application/json");
-    string reply;
+    reply.clear();
     curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
     curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
     curl_easy_setopt(curl, CURLOPT_POSTFIELDS, bodyStr.c_str());
@@ -202,13 +194,48 @@ bool ElevenLabsTTS::synthesize(const string& text, vector<int16_t>& pcm, bool& c
     curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
     curl_easy_setopt(curl, CURLOPT_USERAGENT, "ampersand");
     const CURLcode rc = curl_easy_perform(curl);
-    long code = 0;
+    code = 0;
     curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &code);
     curl_slist_free_all(headers);
     curl_easy_cleanup(curl);
     if (rc != CURLE_OK) {
         err = curl_easy_strerror(rc);
         return false;
+    }
+    return true;
+}
+
+bool ElevenLabsTTS::synthesize(const string& text, const string& language, const string& tag,
+    vector<int16_t>& pcm, bool& cached, string& err) {
+    cached = false;
+    if (!configured()) {
+        err = "no API key or voice";
+        return false;
+    }
+    const string said = tag.empty() ? text : tag + " " + text;
+    // (the same words in another language, or with another tag, aren't the same speech)
+    const string key = language + "|" + said;
+    auto hit = _cache.find(key);
+    if (hit != _cache.end()) {
+        pcm = hit->second;
+        cached = true;
+        return true;
+    }
+    string reply;
+    long code = 0;
+    if (!_post(said, _languageCodeOk ? language : "", reply, code, err))
+        return false;
+    // A model that doesn't take language_code says so (400/422): the text is in
+    // the language anyway, so it goes again without it
+    if ((code == 400 || code == 422) && _languageCodeOk && !language.empty() &&
+        reply.find("language") != string::npos) {
+        string again;
+        long code2 = 0;
+        if (_post(said, "", again, code2, err) && code2 == 200) {
+            _languageCodeOk = false;
+            reply = again;
+            code = code2;
+        }
     }
     if (code != 200) {
         // (the reason is in the body, ex: {"detail": {"status": "invalid_api_key", ...}})
@@ -227,8 +254,8 @@ bool ElevenLabsTTS::synthesize(const string& text, vector<int16_t>& pcm, bool& c
     pcm.resize(n);
     for (size_t i = 0; i < n; i++)
         pcm[i] = (int16_t)((uint8_t)reply[2 * i] | ((uint8_t)reply[2 * i + 1] << 8));
-    _cache[text] = pcm;
-    _order.push_back(text);
+    _cache[key] = pcm;
+    _order.push_back(key);
     while (_order.size() > CACHE_MAX) {
         _cache.erase(_order.front());
         _order.pop_front();

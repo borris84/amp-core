@@ -298,7 +298,15 @@ void ttsLoop(Log* loga, threadsafequeue2<MessageCarrier>* ttsQueueReq,
                 assert(req.size() == sizeof(PayloadTTS));
                 const PayloadTTS* payload = (PayloadTTS*)req.body();
 
-                log.info("TTS request: \"%s\"", payload->req);
+                // (another language, and the tag: ex "fr [Quebec French accent]")
+                const std::string language = payload->language;
+                const std::string tag = payload->tag;
+                const std::string fallback = payload->fallback;
+                if (language.empty() && tag.empty())
+                    log.info("TTS request: \"%s\"", payload->req);
+                else
+                    log.info("TTS request (%s%s%s): \"%s\"", language.empty() ? "en" : language.c_str(),
+                        tag.empty() ? "" : " ", tag.c_str(), payload->req);
 
                 // The whole of the speech first (it is measured to set its loudness)
                 std::vector<int16_t> pcm48;
@@ -307,14 +315,27 @@ void ttsLoop(Log* loga, threadsafequeue2<MessageCarrier>* ttsQueueReq,
                 if (useEleven && eleven.configured()) {
                     std::string err;
                     bool cached = false;
-                    ok = eleven.synthesize(payload->req, pcm48, cached, err);
+                    const bool codeOk = eleven.languageCodeAccepted();
+                    ok = eleven.synthesize(payload->req, language, tag, pcm48, cached, err);
+                    if (codeOk && !eleven.languageCodeAccepted())
+                        log.info("ElevenLabs: %s doesn't take a language_code: the text goes without it", 
+                            ec.model.c_str());
                     if (ok)
                         from = cached ? "ElevenLabs (said before)" : "ElevenLabs";
                     else
                         log.error("ElevenLabs: %s (Piper is used)", err.c_str());
                 }
-                if (!ok)
-                    ok = piperSpeech(payload->req, pcm48);
+                if (!ok) {
+                    // Piper speaks English: what to say in English instead, for 
+                    // another language (and nothing if there isn't any)
+                    if (language.empty() || language == "en")
+                        ok = piperSpeech(payload->req, pcm48);
+                    else if (!fallback.empty()) {
+                        log.info("TTS in English instead: \"%s\"", fallback.c_str());
+                        ok = piperSpeech(fallback.c_str(), pcm48);
+                    } else
+                        log.info("TTS: nothing to say in English instead");
+                }
 
                 if (ok && normalize) {
                     double before = 0, after = 0;

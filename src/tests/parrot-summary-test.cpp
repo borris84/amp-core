@@ -19,6 +19,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include <utime.h>
+#include <algorithm>
 #include <cstdio>
 #include <fstream>
 #include <iostream>
@@ -341,7 +342,7 @@ int main(int, const char**) {
         string err;
         ParrotSummary::Values g;
         g.node = "61057";
-        g.codec = "16K linear";
+        g.codec = "slin16";
         CHECK(s.say("greeting.connected", g) == "Parrot connected. Stand by.");
         g.status = "greeting.unregistered";
         CHECK(s.say("greeting", g) == "Node is unregistered. CODEC is 16K linear. Ready to record.");
@@ -380,6 +381,59 @@ int main(int, const char**) {
         CHECK(s.say("greeting.ping", g) == "Ping from Dallas is 42 milliseconds.");
         CHECK(loadFails(s, R"({"blocks": {"greeting.status": "x"}})") != "");
         CHECK(loadFails(s, R"({"blocks": {"greeting": "{greeting.nope}"}})") != "");
+    }
+
+    // ---- The words in the values are blocks (value.*), and translations
+    {
+        ParrotSummary s;
+        s.setSeed(1);
+        string err;
+        ParrotSummary::Values v = values(-12, -45, 2);
+        v.havePl = true; v.plHz = 100.0f; v.plDb = -20;
+        v.haveDcs = true; v.dcsCode = 023; v.dcsInverted = true; v.dcsDb = -25;
+        v.codec = "ulaw";
+        CHECK(s.load(R"({"summary": "{peak_db}|{average_db}|{pl_hz}|{dcs_inverted}|{level_name}|{codec}"})", err));
+        CHECK(ParrotSummary::text(s.build(v)) == "minus 12db|less than minus 40db|100 point 0|, inverted|good|8K mew law");
+        // A CODEC without a block of its own is said as it is
+        v.codec = "16K linear";
+        CHECK(ParrotSummary::text(s.build(v)).find("|16K linear") != string::npos);
+        v.codec = "ulaw";
+        // In French
+        const string fr = R"({
+            "_translatedFrom": {"anything": "ignored"},
+            "summary": "{peak_db}|{average_db}|{pl_hz}|{dcs_inverted}|{level_name}|{codec}|{tone}",
+            "blocks": {
+                "value.db.negative": "moins {n} dB", "value.db.zero": "0 dB",
+                "value.db.below": "moins de moins {n} dB", "value.hz": "{whole} virgule {tenth}",
+                "value.dcsInverted": ", inversé", "value.level.good": "bon",
+                "value.codec.ulaw": "mu-law 8K",
+                "tone": "{pl}", "pl": "Tonalité {pl_hz} hertz, à {pl_db}."
+            }
+        })";
+        ParrotSummary f;
+        f.setSeed(1);
+        CHECK(f.load(fr, err));
+        CHECK(ParrotSummary::text(f.build(v)) == "moins 12 dB|moins de moins 40 dB|100 virgule 0|, inversé|bon|mu-law 8K|Tonalité 100 virgule 0 hertz, à moins 20 dB.");
+        // What it has, and what the English one has that it doesn't
+        CHECK(f.fileBlocks().count("summary") && f.fileBlocks().count("value.hz") && !f.fileBlocks().count("greeting"));
+        const vector<string> missing = f.missingFrom(s);
+        CHECK(!missing.empty());
+        CHECK(find(missing.begin(), missing.end(), "greeting.connected") != missing.end());
+        CHECK(find(missing.begin(), missing.end(), "value.hz") == missing.end());
+        CHECK(find(missing.begin(), missing.end(), "summary") == missing.end());
+        // {n} is only for value.* blocks
+        CHECK(loadFails(f, R"({"blocks": {"peak": "Peak {n}"}})").find("{n}") != string::npos);
+        // Everything, as a file: a translation of all of it is whole
+        ParrotSummary english;
+        CHECK(english.load(R"({"blocks": {"hi": ["Hello.", "Hi."]}, "gapMs": 300})", err));
+        const string all = english.toJson();
+        CHECK(all.find("\"value.codec.opus\"") != string::npos && all.find("\"hi\"") != string::npos);
+        CHECK(all.find("\"gapMs\": 300") != string::npos);
+        ParrotSummary copy;
+        CHECK(copy.load(all, err));
+        CHECK(copy.missingFrom(english).empty());
+        CHECK(!english.missingFrom(copy).empty());     // (the English file has only "hi")
+        CHECK(copy.toJson() == all);
     }
 
     cout << "All parrot summary tests passed" << endl;

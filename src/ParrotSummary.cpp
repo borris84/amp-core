@@ -56,6 +56,16 @@ static bool isVariable(const string& n) {
     return false;
 }
 
+// What a value.* block can use
+static bool isValueVariable(const string& n) {
+    return n == "n" || n == "whole" || n == "tenth";
+}
+
+// The CODECs that {codec} can be (BridgeCall), and how they are said
+static const char* CODEC_KEYS[][2] = { { "ulaw", "8K mew law" }, { "slin16", "16K linear" },
+    { "slin8", "8K linear" }, { "g726", "G 726" }, { "gsm", "GSM" }, { "g722", "G 722" },
+    { "opus", "Opus" }, { "slin48", "48K linear" } };
+
 static bool isReserved(const string& n) {
     return n == "audio" || n == "pause" || n == "level" || n == "level_audio" || 
         n == "greeting.status" || isVariable(n);
@@ -100,6 +110,16 @@ ParrotSummary::Blocks ParrotSummary::_defaults() const {
     b["tone"] = { "{pl} {dcs}" };
     b["pl"] = { "PL tone detected, {pl_hz} hertz, at {pl_db}." };
     b["dcs"] = { "DCS code detected, {dcs_code}{dcs_inverted}, at {dcs_db}." };
+    // The words in the values
+    b["value.db.negative"] = { "minus {n}db" };
+    b["value.db.zero"] = { "0db" };
+    b["value.db.below"] = { "less than minus {n}db" };
+    b["value.hz"] = { "{whole} point {tenth}" };
+    b["value.dcsInverted"] = { ", inverted" };
+    for (int i = 0; i < LEVEL_COUNT; i++)
+        b[string("value.level.") + CATEGORIES[i]] = { CATEGORY_NAMES[i] };
+    for (const auto& c : CODEC_KEYS)
+        b[string("value.codec.") + c[0]] = { c[1] };
     for (const auto& o : _defaultOverrides)
         b[o.first] = o.second;
     return b;
@@ -202,6 +222,7 @@ bool ParrotSummary::_check(const Blocks& blocks, string& err) {
                         err = "\"" + b.first + "\": {" + t.text + "} isn't {pause} or {pause:milliseconds up to 10000}";
                         return false;
                     }
+                } else if (b.first.rfind("value.", 0) == 0 && isValueVariable(t.text)) {
                 } else if (t.text == "audio" || isVariable(t.text)) {
                 } else if (t.text == "level" || t.text == "level_audio") {
                     for (const char* c : CATEGORIES)
@@ -281,6 +302,8 @@ bool ParrotSummary::_parseDoc(const string& text, Blocks& blocks, unsigned& gapM
             if (!alternatives(it.value(), "\"summary\"", alts))
                 return false;
             blocks["summary"] = alts;
+        } else if (!it.key().empty() && it.key()[0] == '_') {
+            // (a comment, or what a translation was made from)
         } else if (it.key() == "blocks") {
             if (!it.value().is_object()) {
                 err = "\"blocks\" should be an object";
@@ -311,13 +334,19 @@ bool ParrotSummary::_parseDoc(const string& text, Blocks& blocks, unsigned& gapM
 }
 
 bool ParrotSummary::load(const string& text, string& err) {
-    Blocks blocks = _defaults();
+    Blocks fromFile;
     unsigned gapMs = DEFAULT_GAP_MS;
-    if (!_parseDoc(text, blocks, gapMs, err))
+    if (!_parseDoc(text, fromFile, gapMs, err))
         return false;
+    Blocks blocks = _defaults();
+    for (const auto& b : fromFile)
+        blocks[b.first] = b.second;
     if (!_check(blocks, err))
         return false;
     _blocks = blocks;
+    _fileBlocks.clear();
+    for (const auto& b : fromFile)
+        _fileBlocks.insert(b.first);
     _gapMs = gapMs;
     _last.clear();
     return true;
@@ -365,16 +394,6 @@ string ParrotSummary::spokenDb(float db) {
     return "0db";
 }
 
-// For a tone, which can be quieter than that and is still worth reporting
-static string spokenToneDb(float db) {
-    const int v = (int)lround(db);
-    char b[64];
-    if (v < 0) {
-        snprintf(b, sizeof(b), "minus %ddb", -v);
-        return b;
-    }
-    return "0db";
-}
 
 static string spaced(const string& s) {
     string r;
@@ -409,23 +428,23 @@ int ParrotSummary::levelCategory(int peakDb, const vector<int>& t) {
 bool ParrotSummary::_variable(const string& name, const Values& v, string& out) const {
     char b[64];
     if (name == "peak_db") {
-        out = spokenDb(v.peakDb);
+        out = _db(v.peakDb, true);
     } else if (name == "average_db") {
-        out = spokenDb(v.averageDb);
+        out = _db(v.averageDb, true);
     } else if (name == "level_name") {
         if (v.levelCategory < 0 || v.levelCategory >= LEVEL_COUNT)
             return false;
-        out = CATEGORY_NAMES[v.levelCategory];
+        out = _valueText(string("value.level.") + CATEGORIES[v.levelCategory], {});
     } else if (name == "pl_hz") {
         if (!v.havePl)
             return false;
         const int hz10 = (int)lround(v.plHz * 10.0f);
-        snprintf(b, sizeof(b), "%d point %d", hz10 / 10, hz10 % 10);
-        out = b;
+        out = _valueText("value.hz", { { "whole", to_string(hz10 / 10) }, 
+            { "tenth", to_string(hz10 % 10) } });
     } else if (name == "pl_db") {
         if (!v.havePl)
             return false;
-        out = spokenToneDb(v.plDb);
+        out = _db(v.plDb, false);
     } else if (name == "dcs_code") {
         if (!v.haveDcs)
             return false;
@@ -434,11 +453,11 @@ bool ParrotSummary::_variable(const string& name, const Values& v, string& out) 
     } else if (name == "dcs_inverted") {
         if (!v.haveDcs)
             return false;
-        out = v.dcsInverted ? ", inverted" : "";
+        out = v.dcsInverted ? _valueText("value.dcsInverted", {}) : "";
     } else if (name == "dcs_db") {
         if (!v.haveDcs)
             return false;
-        out = spokenToneDb(v.dcsDb);
+        out = _db(v.dcsDb, false);
     } else if (name == "node") {
         if (v.node.empty())
             return false;
@@ -450,11 +469,65 @@ bool ParrotSummary::_variable(const string& name, const Values& v, string& out) 
     } else if (name == "codec") {
         if (v.codec.empty())
             return false;
-        out = v.codec;
+        // (a CODEC without a block of its own is said as it is)
+        out = _blocks.count("value.codec." + v.codec) ? _valueText("value.codec." + v.codec, {}) : v.codec;
     } else {
         return false;
     }
     return true;
+}
+
+string ParrotSummary::_valueText(const string& block, const map<string, string>& vars) const {
+    auto it = _blocks.find(block);
+    if (it == _blocks.end() || it->second.empty())
+        return "";
+    vector<Token> toks;
+    string err;
+    if (!tokenize(it->second[0], toks, err))
+        return "";
+    string s;
+    for (const Token& t : toks) {
+        if (!t.isName)
+            s += t.text;
+        else {
+            auto v = vars.find(t.text);
+            if (v != vars.end())
+                s += v->second;
+        }
+    }
+    return s;
+}
+
+string ParrotSummary::_db(float db, bool below) const {
+    const int v = (int)lround(db);
+    if (below && v < -40)
+        return _valueText("value.db.below", { { "n", "40" } });
+    if (v < 0)
+        return _valueText("value.db.negative", { { "n", to_string(-v) } });
+    return _valueText("value.db.zero", {});
+}
+
+string ParrotSummary::toJson() const {
+    json doc = json::object();
+    doc["gapMs"] = _gapMs;
+    json blocks = json::object();
+    for (const auto& b : _blocks) {
+        json v = b.second.size() == 1 ? json(b.second[0]) : json(b.second);
+        if (b.first == "summary")
+            doc["summary"] = v;
+        else
+            blocks[b.first] = v;
+    }
+    doc["blocks"] = blocks;
+    return doc.dump(2);
+}
+
+vector<string> ParrotSummary::missingFrom(const ParrotSummary& other) const {
+    vector<string> r;
+    for (const auto& b : other._blocks)
+        if (!_fileBlocks.count(b.first))
+            r.push_back(b.first);
+    return r;
 }
 
 void ParrotSummary::_renderBlock(const string& name, const Values& v, vector<Item>& out, 
@@ -498,7 +571,7 @@ void ParrotSummary::_renderText(const string& tmpl, const Values& v, vector<Item
             bool hasMs;
             parsePause(t.text, ms, hasMs);
             out.push_back({ Piece::PAUSE, "", ms });
-        } else if (t.text == "level_audio" && _haveLevelAudio && 
+        } else if (t.text == "level_audio" && _haveLevelAudio && !_levelAudioOff &&
             _haveLevelAudio(levelNumber(v.levelCategory))) {
             Item it = { Piece::LEVEL_AUDIO, "", 0 };
             it.level = levelNumber(v.levelCategory);
@@ -590,12 +663,13 @@ bool ParrotSummary::setDefaultBlock(const string& name, const string& text, stri
     return true;
 }
 
-vector<ParrotSummary::Piece> ParrotSummary::build(const Values& values) {
+vector<ParrotSummary::Piece> ParrotSummary::build(const Values& values, bool levelAudio) {
+    _levelAudioOff = !levelAudio;
 
     vector<Item> items;
     // Nothing to hear: only that is said (or its sound file played), and there
     // is no recording to play
-    if (values.levelCategory == LEVEL_NOTHING && _haveLevelAudio && _haveLevelAudio(0)) {
+    if (values.levelCategory == LEVEL_NOTHING && _haveLevelAudio && !_levelAudioOff && _haveLevelAudio(0)) {
         Item it = { Piece::LEVEL_AUDIO, "", 0 };
         it.level = 0;
         items.push_back(it);

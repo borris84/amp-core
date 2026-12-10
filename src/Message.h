@@ -274,6 +274,13 @@ struct PayloadTTS {
     char req[256];
     unsigned preSilenceMs = 0;
     unsigned postSilenceMs = 0;
+    // The language it is in (ISO 639-1, ex: "fr"; empty: the speech's own), 
+    // the tag that goes in front of it for ElevenLabs (ex: "[Australian 
+    // accent]"), and, for another language, what to say in English instead if
+    // ElevenLabs can't be had (Piper speaks only English; empty: nothing)
+    char language[8] = {};
+    char tag[64] = {};
+    char fallback[256] = {};
 };
 
 struct PayloadTone {

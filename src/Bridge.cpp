@@ -127,6 +127,7 @@ bool Bridge::setParrotArchive(const char* dir) {
 void Bridge::setParrotSummaryFile(const char* fileName) {
     if (fileName == nullptr || fileName[0] == 0)
         return;
+    _parrotSummaryPath = fileName;
     std::string err;
     if (_parrotSummary.loadFile(fileName, err))
         _log.info("Parrot summary loaded from %s", fileName);
@@ -214,6 +215,63 @@ void Bridge::_reloadParrotSummary() {
         _log.info("Parrot summary loaded again");
     else if (!err.empty())
         _log.error("Parrot summary not changed: %s", err.c_str());
+}
+
+// parrot-summary.json -> parrot-summary.fr.json
+static std::string translationPath(const std::string& path, const std::string& language) {
+    const size_t slash = path.find_last_of('/');
+    const size_t dot = path.find_last_of('.');
+    if (dot != std::string::npos && (slash == std::string::npos || dot > slash))
+        return path.substr(0, dot) + "." + language + path.substr(dot);
+    return path + "." + language;
+}
+
+ParrotSummary* Bridge::_parrotSummaryFor(const std::string& language) {
+    if (language.empty() || language == "en")
+        return &_parrotSummary;
+    if (_parrotSummaryPath.empty())
+        return nullptr;
+    const std::string path = translationPath(_parrotSummaryPath, language);
+    const std::string name = path.substr(path.find_last_of('/') + 1);
+    ParrotTranslation& t = _parrotTranslations[language];
+    std::string err, state;
+    bool loaded;
+    if (!t.summary) {
+        t.summary = std::make_unique<ParrotSummary>();
+        loaded = t.summary->loadFile(path, err);
+    } else
+        loaded = t.summary->reloadIfChanged(err);
+    if (loaded)
+        t.err.clear();
+    else if (!err.empty())
+        t.err = err.rfind("can't read", 0) == 0 ? "" : err;
+    if (loaded || (!err.empty() && err.rfind("can't read", 0) != 0))
+        _log.info("Parrot summary (%s): %s %s", language.c_str(), name.c_str(), 
+            loaded ? "read" : ("not read: " + err).c_str());
+    bool usable = false;
+    if (t.summary->fileBlocks().empty())
+        state = t.err.empty() ? "there is no " + path : name + ": " + t.err;
+    else {
+        const std::vector<std::string> missing = t.summary->missingFrom(_parrotSummary);
+        if (!missing.empty()) {
+            state = name + " doesn't have";
+            for (size_t i = 0; i < missing.size() && i < 8; i++)
+                state += (i ? ", " : " ") + missing[i];
+            if (missing.size() > 8)
+                state += " and " + std::to_string(missing.size() - 8) + " more";
+        } else {
+            usable = true;
+            state = "loaded from " + path + (t.err.empty() ? "" : " (the last good one: " + t.err + ")");
+        }
+    }
+    if (state != t.state) {
+        // (a log line is at most 127 characters)
+        _log.info("Parrot summary (%s): %s", language.c_str(), state.c_str());
+        if (!usable)
+            _log.info("Parrot summary (%s): callers who speak it get English", language.c_str());
+        t.state = state;
+    }
+    return usable ? t.summary.get() : nullptr;
 }
 
 void Bridge::setParrotLevelThresholds(std::vector<int>& thresholds) {
