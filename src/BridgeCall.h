@@ -577,6 +577,9 @@ private:
     // (where the playback starts)
     uint64_t _recordLengthMs = 0;
     int _captureFirstVad = -1;
+    // After the unkey: the end of the transmission is still coming out of the
+    // jitter buffer, and it is recorded too
+    bool _recordDraining = false;
 
     enum ParrotState {
         NONE,

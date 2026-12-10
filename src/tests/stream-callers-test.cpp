@@ -53,6 +53,10 @@
  *   STREAM_CALLERS_CODEC=name     The CODEC to ask for: ulaw, slin8, slin16 (default), g722,
  *                               slin48 or opus (the node has to have it turned on).
  *   STREAM_CALLERS_TALK_REPEAT=n  Talk n times (STREAM_CALLERS_TALK_SEC each, 3 s apart).
+ *   STREAM_CALLERS_BURST_MS=n   The audio goes out in bursts every n ms (held back, then all of
+ *                               it at once), like a connection with jitter: the far end's jitter
+ *                               buffer has to hold more of it. A talk=off sends what is held and
+ *                               then the unkey, as a node does.
  *   STREAM_CALLERS_SCRIPT="sec:call:action,..."  Things that happen at times (seconds after 
  *                               all calls are up) to calls (1, 2, 3...): talk=on, talk=off
  *                               and dtmf=<keys>. All calls talk (their own tone) from the 
@@ -119,6 +123,8 @@ public:
         _timeline = getenv("STREAM_CALLERS_RX_TIMELINE") != nullptr;
         for (unsigned i = 0; i < hz.size() && i < MAX_SIDES; i++)
             _toneHz[i] = hz[i];
+        if (getenv("STREAM_CALLERS_BURST_MS"))
+            _burstMs = atoi(getenv("STREAM_CALLERS_BURST_MS"));
         if (getenv("STREAM_CALLERS_RX_BUCKET_MS"))
             _rxBucketMs = max(20, atoi(getenv("STREAM_CALLERS_RX_BUCKET_MS")));
         if (getenv("STREAM_CALLERS_SCRIPT")) {
@@ -220,7 +226,9 @@ public:
                 if (e.action == "talk=on") _talkOn[e.call] = true;
                 else if (e.action == "talk=off") {
                     // A node tells the far end when it unkeys, as well as stopping
+                    // (after the audio that is still held back)
                     if (_talkOn[e.call] && _s[e.call].up) {
+                        _flushHeld(e.call, true);
                         MessageEmpty u = MessageEmpty::signal(Message::SignalType::RADIO_UNKEY_GEN);
                         u.setSource(LINE_ID_TEST, 0);
                         u.setDest(LINE_ID_BASE + e.call, _s[e.call].callId);
@@ -259,9 +267,11 @@ public:
                 m.setDest(LINE_ID_BASE + side, _s[side].callId);
                 _s[side].line->consume(m);
             }
-            for (unsigned side = 0; side < _n; side++)
+            for (unsigned side = 0; side < _n; side++) {
                 if (_talkOn[side])
                     _talk(side, tickMs);
+                _flushHeld(side, false);
+            }
             return;
         }
         // Key presses from the first call
@@ -351,6 +361,10 @@ private:
         uint64_t sampleIx = 0;
         double dcsLp = 0;
         double phase = 0;
+        // STREAM_CALLERS_BURST_MS: the audio not sent yet
+        struct Held { vector<uint8_t> slin; uint32_t tickMs; };
+        vector<Held> held;
+        uint64_t heldSinceMs = 0;
     };
 
     // How much of each of the calls' tones this call is hearing, by the second
@@ -443,11 +457,34 @@ private:
         uint8_t slin[BLOCK_SIZE_48K * 2];
         Transcoder_SLIN_48K t;
         t.encode(pcm, BLOCK_SIZE_48K, slin, sizeof(slin));
+        if (_burstMs > 0) {
+            // Held back until the next burst
+            if (s.held.empty())
+                s.heldSinceMs = _clock.timeMs();
+            s.held.push_back({ vector<uint8_t>(slin, slin + sizeof(slin)), tickMs });
+            return;
+        }
+        _send(side, slin, tickMs);
+    }
+
+    void _send(unsigned side, const uint8_t* slin, uint32_t tickMs) {
+        Side& s = _s[side];
         MessageWrapper m(Message::Type::AUDIO, CODECType::IAX2_CODEC_SLIN_48K,
-            sizeof(slin), slin, tickMs, tickMs);
+            BLOCK_SIZE_48K * 2, slin, tickMs, tickMs);
         m.setSource(LINE_ID_TEST, 0);
         m.setDest(LINE_ID_BASE + side, s.callId);
         s.out.consume(m);
+    }
+
+    // STREAM_CALLERS_BURST_MS: sends what is held back when its time has come (or now)
+    void _flushHeld(unsigned side, bool now) {
+        Side& s = _s[side];
+        if (s.held.empty() || (!now && _clock.timeMs() < s.heldSinceMs + _burstMs))
+            return;
+        for (const auto& h : s.held)
+            if (s.up && !s.ended)
+                _send(side, h.slin.data(), h.tickMs);
+        s.held.clear();
     }
 
     Log& _log;
@@ -467,6 +504,7 @@ private:
     // The tone that each call is sending now (it can be changed by the script)
     double _toneHz[MAX_SIDES] = { 0 };
     unsigned _rxBucketMs = 1000;
+    unsigned _burstMs = 0;
     deque<char> _pendingKeys[MAX_SIDES];
     uint64_t _nextKeyMs[MAX_SIDES] = { 0 };
     map<pair<unsigned, unsigned>, vector<double>> _rxPower;

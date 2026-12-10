@@ -221,6 +221,9 @@ void BridgeCall::_archiveFrame(const int16_t* pcm, unsigned samples, unsigned, b
 // A transmission is frames arriving that aren't after an unkey, with no pause
 // in them longer than this
 #define TX_GAP_MS (300)
+// The most that a recording waits after the unkey for the end of the transmission
+// to come out of the jitter buffer
+#define RECORD_DRAIN_MAX_MS (2000)
 // A transmission longer than this is ended (a stuck key)
 #define TX_MAX_MS (10 * 60 * 1000)
 
@@ -290,6 +293,7 @@ void BridgeCall::_startRecording() {
     _captureQueue = std::queue<PCM16Frame>();
     _captureQueueDepth = 0;
     _captureFirstVad = -1;
+    _recordDraining = false;
 }
 
 void BridgeCall::_txEnd(const char* why) {
@@ -300,6 +304,11 @@ void BridgeCall::_txEnd(const char* why) {
         // How long it was: from when the recording started to the last frame
         _recordLengthMs = (_txEndMs > _recordStartMs ? _txEndMs - _recordStartMs : 0) + BLOCK_PERIOD_MS;
         _log->info("Record end (%s, %u ms)", why, (unsigned)_recordLengthMs);
+        // The unkey (and the last frame) is when it arrived: the jitter buffer
+        // still has the end of it (ex: a squelch tail), which is played back too. 
+        // (Not when the far end is still sending: a long silence, too long.)
+        _recordDraining = _bridgeIn.isPlayoutPending() &&
+            (strcmp(why, "UNKEY") == 0 || strcmp(why, "the audio stopped") == 0);
         _parrotState = ParrotState::PAUSE_AFTER_RECORD;
         _parrotStateStartMs = _clock->time();
     }
@@ -1215,7 +1224,8 @@ void BridgeCall::_processParrotAudio(const Message& msg) {
     }
 
     // (a recording starts and ends with the transmission: see _txTick)
-    if (_parrotState == ParrotState::RECORDING) {
+    if (_parrotState == ParrotState::RECORDING || 
+        (_parrotState == ParrotState::PAUSE_AFTER_RECORD && _recordDraining)) {
         // Where the sound starts: the playback starts there
         if (vad && _captureFirstVad < 0 && _captureQueueDepth < 1500)
             _captureFirstVad = (int)_captureQueueDepth;
@@ -1331,6 +1341,17 @@ void BridgeCall::_parrotAudioRateTick(uint32_t tickMs) {
     else if (_parrotState == ParrotState::WAITING_FOR_RECORD && _tx) {
         // Already transmitting (ex: talking as the greeting ended): from here
         _startRecording();
+    }
+    else if (_parrotState == ParrotState::PAUSE_AFTER_RECORD && _recordDraining &&
+        (!_bridgeIn.isPlayoutPending() || _tx || 
+         _clock->isPast(_parrotStateStartMs + RECORD_DRAIN_MAX_MS))) {
+        // The end of the transmission is out of the jitter buffer (or another one
+        // has started)
+        _recordDraining = false;
+        _log->info("Recorded to the end: %u ms", (unsigned)(_captureQueueDepth * BLOCK_PERIOD_MS));
+    }
+    else if (_parrotState == ParrotState::PAUSE_AFTER_RECORD && _recordDraining) {
+        // (still coming out)
     }
     else if (_parrotState == ParrotState::PAUSE_AFTER_RECORD &&
         _clock->isPast(_parrotStateStartMs + 750) && 

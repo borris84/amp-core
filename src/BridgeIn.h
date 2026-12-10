@@ -106,7 +106,8 @@ public:
         _jitBuf.setStartMs(ms);
     }
 
-    uint32_t getLastUnkeyMs() const { return _lastUnkeyMs; }
+    // (the clock is in ms since 1970: it doesn't fit in 32 bits)
+    uint64_t getLastUnkeyMs() const { return _lastUnkeyMs; }
     
     void reset() { 
         _codecType = CODECType::IAX2_CODEC_UNKNOWN;
@@ -148,6 +149,12 @@ public:
      * @returns The last time any audio was processed
      */
     uint64_t getLastAudioMs() const { return _lastAudioMs; }
+
+    /** 
+     * Audio that has come in and hasn't been played out yet (in the jitter 
+     * buffer): the end of a transmission is still to come out after its unkey.
+     */
+    bool isPlayoutPending() const { return !_jitBuf.empty(); }
 
     /**
      * @returns True if audio is actively being received.
