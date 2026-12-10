@@ -14,9 +14,13 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
+#include <algorithm>
+#include <cctype>
 #include <chrono>
+#include <cstdlib>
 #include <cstdio>
 #include <fstream>
+#include <sys/stat.h>
 
 #include <curl/curl.h>
 
@@ -32,11 +36,24 @@ namespace kc1fsz {
 void FileRefresher::start(const Config& config) {
     stop();
     _config = config;
-    // (the loader says what it read)
-    if (_config.load)
-        _config.load(_config.path);
+    // (for tests: the first wait after a failure, in seconds)
+    if (const char* s = getenv("AMP_FETCH_FIRST_RETRY_SEC"))
+        if (atoi(s) > 0)
+            _config.firstRetrySec = (unsigned)atoi(s);
+    // (the loader says what it read; a file that's there and can't be used is 
+    // said here)
+    struct stat st;
+    if (_config.load && !_config.load(_config.path) && stat(_config.path.c_str(), &st) == 0) {
+        ifstream f(_config.path, ios::binary);
+        string head(200, 0);
+        f.read(&head[0], head.size());
+        head.resize((size_t)f.gcount());
+        _log.error("%s: %s isn't a %s (%s)", _config.name.c_str(), _config.path.c_str(),
+            _config.what.c_str(), _describe("", head).c_str());
+    }
     if (_config.url.empty())
         return;
+    _log.info("%s: fetched from %s", _config.name.c_str(), _config.url.c_str());
     _running = true;
     _thread = thread([this]() { _run(); });
 }
@@ -45,6 +62,30 @@ void FileRefresher::stop() {
     _running = false;
     if (_thread.joinable())
         _thread.join();
+}
+
+string FileRefresher::_describe(const string& contentType, const string& body) {
+    // (a log line is at most 127 characters)
+    string s;
+    bool space = false;
+    for (char c : body) {
+        if (s.size() >= 40)
+            break;
+        if (isspace((unsigned char)c) || !isprint((unsigned char)c))
+            space = !s.empty();
+        else {
+            if (space)
+                s += ' ';
+            space = false;
+            s += c;
+        }
+    }
+    if (body.size() > 40)
+        s += "...";
+    string type = contentType.substr(0, contentType.find(';'));
+    if (body.empty())
+        return type.empty() ? "nothing" : type + ", empty";
+    return (type.empty() ? "it starts " : type + ": ") + s;
 }
 
 static size_t writeTo(void* data, size_t size, size_t n, void* user) {
@@ -69,17 +110,21 @@ bool FileRefresher::_fetch(string& err) {
     const CURLcode rc = curl_easy_perform(curl);
     long code = 0;
     curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &code);
+    char* ct = nullptr;
+    curl_easy_getinfo(curl, CURLINFO_CONTENT_TYPE, &ct);
+    const string contentType = ct ? ct : "";
     curl_easy_cleanup(curl);
     if (rc != CURLE_OK) {
         err = curl_easy_strerror(rc);
         return false;
     }
     if (code != 200) {
-        err = "HTTP " + to_string(code);
+        err = "HTTP " + to_string(code) + " (" + _describe(contentType, body) + ")";
         return false;
     }
     if (_config.looksRight && !_config.looksRight(body)) {
-        err = "not what was expected";
+        // (ex: a web page from a site that turns away servers)
+        err = "not a " + _config.what + " (" + _describe(contentType, body) + ")";
         return false;
     }
     const string tmp = _config.path + ".tmp";
@@ -104,17 +149,24 @@ bool FileRefresher::_fetch(string& err) {
 
 void FileRefresher::_run() {
     unsigned waitSec = _config.firstDelaySec;
+    unsigned retry = max(1u, min(_config.firstRetrySec, _config.retrySec));
     while (_running) {
         for (unsigned i = 0; i < waitSec * 10 && _running; i++)
             this_thread::sleep_for(chrono::milliseconds(100));
         if (!_running)
             break;
         string err;
-        if (_fetch(err))
+        if (_fetch(err)) {
             waitSec = _config.refreshSec;
-        else {
-            _log.info("%s not fetched from %s: %s", _config.name.c_str(), _config.url.c_str(), err.c_str());
-            waitSec = _config.retrySec;
+            retry = max(1u, min(_config.firstRetrySec, _config.retrySec));
+        } else {
+            waitSec = retry;
+            retry = min(retry * 2, _config.retrySec);
+            // (a log line is at most 127 characters: the URL was said at the start)
+            const string again = waitSec < 120 ? to_string(waitSec) + " s" : 
+                to_string((waitSec + 59) / 60) + " min";
+            _log.info("%s not fetched: %s; again in %s", _config.name.c_str(), err.c_str(),
+                again.c_str());
         }
     }
 }

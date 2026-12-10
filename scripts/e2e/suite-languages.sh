@@ -117,6 +117,41 @@ ask "" "ElevenLabs (eleven_v4_turbo): its languages aren't known yet (everyone g
 ask 1001 "1001: F6ABC, France (F): fr, by its country; spoken to in en (ElevenLabs (eleven_v4_turbo)'s languages aren't known yet)"
 ask VK3ABC "VK3ABC: Australia (VK): en [Australian accent], by its country"
 
+echo "==== A site that sends a web page instead (as country-files.com does to some servers)"
+# The page twice, then the file; and a saved file that's a web page
+cat > $D/fetch-stub.py <<'X'
+import sys
+from http.server import BaseHTTPRequestHandler, HTTPServer
+n = [0]
+class H(BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def do_GET(self):
+        n[0] += 1
+        if n[0] <= 2:
+            body, ct = b"<!DOCTYPE html>\n<html><head><title>Just a moment...</title></head></html>", "text/html; charset=UTF-8"
+        else:
+            body, ct = open(sys.argv[2], "rb").read(), "text/plain"
+        self.send_response(200); self.send_header("Content-Type", ct)
+        self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
+HTTPServer(("127.0.0.1", int(sys.argv[1])), H).serve_forever()
+X
+python3 $D/fetch-stub.py 8096 $D/cty.dat &
+FETCH_PID=$!
+printf '<!DOCTYPE html>\n<html><head><title>Just a moment...</title>' > $D/cty-page.dat
+cp $D/cty-page.dat $D/cty-fetched.dat
+start_node $PARROT $LANGENV AMP_CTY_FILE=$D/cty-fetched.dat AMP_CTY_URL=http://127.0.0.1:8096/cty.dat \
+    AMP_FETCH_FIRST_RETRY_SEC=2
+sleep 10
+grep "Country file" $LOG/node.log | cut -c1-160 | sed 's/^/  log: /'
+grep -qF "Country file: $D/cty-fetched.dat isn't a country file (it starts <!DOCTYPE html> <html><head><title>Just a..." $LOG/node.log \
+    && echo "  ok   the saved web page is said at the start" || { echo "  FAIL the saved page isn't said"; fail; }
+grep -qF "Country file not fetched: not a country file (text/html: <!DOCTYPE html> <html><head><title>Just a...); again in 2 s" $LOG/node.log \
+    && grep -qF "Country file not fetched: not a country file (text/html: <!DOCTYPE html> <html><head><title>Just a...); again in 4 s" $LOG/node.log \
+    && echo "  ok   what came instead, and again in 2 s, then 4 s" || { echo "  FAIL not said"; fail; }
+grep -q "Country file: 6 countries" $LOG/node.log && echo "  ok   then fetched" || { echo "  FAIL not fetched"; fail; }
+ask F6ABC "F6ABC: France (F): fr, by its country; spoken to in en (Piper doesn't speak fr)"
+kill $FETCH_PID
+
 echo "==== off: nothing is looked up or fetched"
 start_node $PARROT AMP_CONTROL_SOCKET=$SOCK
 ask 1001 "Caller languages are off (AMP_PARROT_LANGUAGES_FILE)"

@@ -78,6 +78,7 @@ size_t NodeDatabase::size() const {
 void NodeDatabase::start(const string& path, const string& url) {
     FileRefresher::Config c;
     c.name = "Node list";
+    c.what = "node list";
     c.path = path;
     c.url = url;
     c.looksRight = [](const string& body) { return body.find('|') != string::npos; };

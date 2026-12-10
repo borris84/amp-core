@@ -31,6 +31,7 @@ namespace kc1fsz {
 void CallCountries::start(const string& path, const string& url) {
     FileRefresher::Config c;
     c.name = "Country file";
+    c.what = "country file";
     c.path = path;
     c.url = url;
     // (it's updated about once a month)
