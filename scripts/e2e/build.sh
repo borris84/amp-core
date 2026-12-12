@@ -17,6 +17,8 @@ $SYNC /parrot/ $W/parrot/
 for d in $W/hub/amp-core $W/parrot/amp-core $( [ -d /server ] && echo $W/server/amp-core ); do
     $SYNC /core/src/ $d/src/
     $SYNC /core/include/ $d/include/
+    # (the web pages are built into the programs)
+    $SYNC /core/www/ $d/www/
 done
 
 build() {  # name dir builddir target [extra cmake args]

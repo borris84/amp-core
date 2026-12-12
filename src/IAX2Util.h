@@ -17,6 +17,8 @@
 #pragma once
 
 #include <cstdint>
+#include <string>
+#include <vector>
 
 namespace kc1fsz {
 
@@ -119,6 +121,46 @@ uint64_t getSupportedCodecs();
  * only optional CODEC is G.722, which is disabled by default.
  */
 void setCodecEnabled(CODECType type, bool enabled);
+
+/**
+ * Sets which CODECs are offered and in what order (a program's "codecPriority"
+ * setting). The optional CODECs (G.722, Opus, 48K linear) are offered only if
+ * they are in the list. The base CODECs (ulaw, slin8, slin16, G.726) are always
+ * offered: those that aren't in the list go at the end, in the usual order.
+ * Once this is called, an outgoing call asks for the first CODEC of the list
+ * (otherwise it asks for slin16).
+ *
+ * Without a call to this, the optional CODECs follow setCodecEnabled() and the
+ * order is the built-in one.
+ */
+void setCodecPriority(const std::vector<uint64_t>& codecs);
+
+/**
+ * @returns true once setCodecPriority() has been called.
+ */
+bool isCodecPriorityConfigured();
+
+/**
+ * Parses a CODEC priority setting: CODEC names separated by commas or spaces,
+ * first the most wanted. The names (case doesn't matter): opus, slin48, g722,
+ * slin16, slin8, ulaw, g726. A name that appears twice counts once.
+ * @param err Set to the reason when the text can't be used.
+ * @returns false if a name isn't known (codecs is then left alone).
+ */
+bool parseCodecPriority(const std::string& text, std::vector<uint64_t>& codecs, 
+    std::string& err);
+
+/**
+ * @returns The name of a CODEC as parseCodecPriority() takes it, or "" if it
+ * isn't one of those.
+ */
+const char* codecPriorityName(uint64_t codec);
+
+/**
+ * The CODECs that are offered now, in order, as a codecPriority setting 
+ * (ex: "opus,slin16,slin8,ulaw,g726").
+ */
+std::string codecPriorityString();
 
 /**
  * Fills in the array with the CODECs that are supported in preference order.

@@ -320,7 +320,7 @@ public:
      * 
      */
     int call(const char* localNumber, const char* targetNode,
-        CODECType desiredCodec = CODECType::IAX2_CODEC_SLIN_16K);
+        CODECType desiredCodec = CODECType::IAX2_CODEC_UNKNOWN);
 
     /**
      * Drops the target node number.

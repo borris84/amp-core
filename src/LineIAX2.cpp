@@ -418,6 +418,13 @@ int LineIAX2::call(const char* localNumber, const char* targetNode,
     call.trunkChannel = trunkChannel;
     call.trunk = !_trunkUser.empty() && call.callUser == _trunkUser.c_str();
     call.callingName = _callSign;
+    // The CODEC asked for: the first of the priority list, if the program set
+    // one (see setCodecPriority()), otherwise slin16
+    if (desiredCodec == CODECType::IAX2_CODEC_UNKNOWN) {
+        uint64_t prefs[1];
+        desiredCodec = (isCodecPriorityConfigured() && getCodecPrefs(prefs, 1) == 1) ?
+            (CODECType)prefs[0] : CODECType::IAX2_CODEC_SLIN_16K;
+    }
     call.desiredCodec = desiredCodec;
     call.side = Call::Side::SIDE_CALLER;
     // Move back a few ms to make sure that the elapsed time is always positive

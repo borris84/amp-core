@@ -17,6 +17,7 @@
 #include <ctime>
 #include <cstdint>
 #include <cstring>
+#include <cctype>
 
 #include "kc1fsz-tools/Common.h"
 
@@ -151,6 +152,119 @@ uint64_t getSupportedCodecs() {
     return enabledCodecs;
 }
 
+/**
+ * The order set by setCodecPriority() (empty: the built-in order)
+ */
+static std::vector<uint64_t> codecPriority;
+static bool codecPriorityConfigured = false;
+
+/**
+ * The built-in order: widest band first, and within a band lossless before lossy.
+ */
+static const uint64_t BUILT_IN_ORDER[] = {
+    CODECType::IAX2_CODEC_SLIN_48K,
+    CODECType::IAX2_CODEC_OPUS,
+    CODECType::IAX2_CODEC_SLIN_16K,
+    CODECType::IAX2_CODEC_G722,
+    CODECType::IAX2_CODEC_SLIN_8K,
+    CODECType::IAX2_CODEC_G711_ULAW,
+    CODECType::IAX2_CODEC_G726_AAL2
+};
+
+static const struct { const char* name; uint64_t codec; } CODEC_NAMES[] = {
+    { "opus", CODECType::IAX2_CODEC_OPUS },
+    { "slin48", CODECType::IAX2_CODEC_SLIN_48K },
+    { "g722", CODECType::IAX2_CODEC_G722 },
+    { "slin16", CODECType::IAX2_CODEC_SLIN_16K },
+    { "slin8", CODECType::IAX2_CODEC_SLIN_8K },
+    { "ulaw", CODECType::IAX2_CODEC_G711_ULAW },
+    { "g726", CODECType::IAX2_CODEC_G726_AAL2 }
+};
+
+void setCodecPriority(const std::vector<uint64_t>& codecs) {
+    codecPriority.clear();
+    uint64_t optional = 0;
+    for (uint64_t c : codecs) {
+        if (((c & (BASE_CODECS | OPTIONAL_CODECS)) == 0) || (c & (c - 1)) != 0)
+            continue;
+        bool seen = false;
+        for (uint64_t p : codecPriority)
+            seen = seen || p == c;
+        if (seen)
+            continue;
+        codecPriority.push_back(c);
+        if (c & OPTIONAL_CODECS)
+            optional |= c;
+    }
+    // The base CODECs are always offered
+    for (uint64_t c : BUILT_IN_ORDER) {
+        if ((c & BASE_CODECS) == 0)
+            continue;
+        bool seen = false;
+        for (uint64_t p : codecPriority)
+            seen = seen || p == c;
+        if (!seen)
+            codecPriority.push_back(c);
+    }
+    enabledCodecs = BASE_CODECS | optional;
+    codecPriorityConfigured = true;
+}
+
+bool isCodecPriorityConfigured() {
+    return codecPriorityConfigured;
+}
+
+bool parseCodecPriority(const std::string& text, std::vector<uint64_t>& codecs, 
+    std::string& err) {
+    std::vector<uint64_t> result;
+    std::string word;
+    for (size_t i = 0; i <= text.size(); i++) {
+        const char c = i < text.size() ? text[i] : ',';
+        if (c == ',' || c == ' ' || c == '\t' || c == ';') {
+            if (word.empty())
+                continue;
+            uint64_t codec = 0;
+            for (const auto& n : CODEC_NAMES)
+                if (word == n.name)
+                    codec = n.codec;
+            if (codec == 0) {
+                err = "unknown CODEC \"" + word + "\" (the CODECs are opus, slin48, g722, "
+                    "slin16, slin8, ulaw and g726)";
+                return false;
+            }
+            bool seen = false;
+            for (uint64_t r : result)
+                seen = seen || r == codec;
+            if (!seen)
+                result.push_back(codec);
+            word.clear();
+        }
+        else 
+            word += (char)std::tolower((unsigned char)c);
+    }
+    codecs = result;
+    return true;
+}
+
+const char* codecPriorityName(uint64_t codec) {
+    for (const auto& n : CODEC_NAMES)
+        if (n.codec == codec)
+            return n.name;
+    return "";
+}
+
+std::string codecPriorityString() {
+    uint64_t prefs[16];
+    const unsigned n = getCodecPrefs(prefs, 16);
+    std::string result;
+    for (unsigned i = 0; i < n; i++) {
+        if (!result.empty())
+            result += ",";
+        result += codecPriorityName(prefs[i]);
+    }
+    return result;
+}
+
 void setCodecEnabled(CODECType type, bool enabled) {
     if ((type & OPTIONAL_CODECS) == 0)
         return;
@@ -158,6 +272,14 @@ void setCodecEnabled(CODECType type, bool enabled) {
         enabledCodecs |= type;
     else 
         enabledCodecs &= ~(uint64_t)type;
+    // (with a priority list, a CODEC turned on here that isn't in it goes last)
+    if (enabled && codecPriorityConfigured) {
+        bool seen = false;
+        for (uint64_t p : codecPriority)
+            seen = seen || p == (uint64_t)type;
+        if (!seen)
+            codecPriority.push_back(type);
+    }
 }
 
 bool isCodecSupported(CODECType type) {
@@ -233,20 +355,16 @@ unsigned codecSampleRate(CODECType type) {
  * @returns The number of CODECs currently supported.
  */
 unsigned getCodecPrefs(uint64_t* codecs, unsigned codecsCapacity) {
-    // Widest band first. Within a band, lossless before lossy. 
-    static const uint64_t order[] = {
-        CODECType::IAX2_CODEC_SLIN_48K,
-        CODECType::IAX2_CODEC_OPUS,
-        CODECType::IAX2_CODEC_SLIN_16K,
-        CODECType::IAX2_CODEC_G722,
-        CODECType::IAX2_CODEC_SLIN_8K,
-        CODECType::IAX2_CODEC_G711_ULAW,
-        CODECType::IAX2_CODEC_G726_AAL2
-    };
     unsigned count = 0;
-    for (unsigned i = 0; i < sizeof(order) / sizeof(order[0]) && count < codecsCapacity; i++)
-        if (order[i] & getSupportedCodecs())
-            codecs[count++] = order[i];
+    if (codecPriorityConfigured) {
+        for (unsigned i = 0; i < codecPriority.size() && count < codecsCapacity; i++)
+            if (codecPriority[i] & getSupportedCodecs())
+                codecs[count++] = codecPriority[i];
+        return count;
+    }
+    for (unsigned i = 0; i < sizeof(BUILT_IN_ORDER) / sizeof(BUILT_IN_ORDER[0]) && count < codecsCapacity; i++)
+        if (BUILT_IN_ORDER[i] & getSupportedCodecs())
+            codecs[count++] = BUILT_IN_ORDER[i];
     return count;
 }
 

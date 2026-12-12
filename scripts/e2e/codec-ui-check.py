@@ -1,0 +1,193 @@
+#!/usr/bin/env python3
+"""Opens amp-server's configuration page in headless Chromium (over the DevTools
+protocol) and checks the CODEC priority list: what it shows, turning a CODEC on,
+moving it with the buttons (focus stays on the button pressed, each change is
+announced), the accessibility checks (a11y-audit.js), and that Save sends the
+list to the server. Any JavaScript error fails it. Screenshots go to <dir>.
+
+  codec-ui-check.py <base url> <screenshot dir>
+"""
+import asyncio
+import base64
+import json
+import os
+import subprocess
+import sys
+import time
+import urllib.request
+
+import aiohttp
+
+BASE, SHOTS = sys.argv[1:3]
+failed = False
+
+
+def check(ok, msg):
+    global failed
+    print(("  ok   " if ok else "  FAIL ") + msg)
+    if not ok:
+        failed = True
+
+
+AUDIT = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "a11y-audit.js")).read()
+
+
+class Page:
+    def __init__(self, ws):
+        self.ws = ws
+        self.id = 0
+        self.pending = {}
+        self.errors = []
+
+    async def reader(self):
+        async for msg in self.ws:
+            m = json.loads(msg.data)
+            if "id" in m and m["id"] in self.pending:
+                self.pending.pop(m["id"]).set_result(m)
+            elif m.get("method") == "Runtime.exceptionThrown":
+                d = m["params"]["exceptionDetails"]
+                self.errors.append(d.get("exception", {}).get("description") or d.get("text"))
+            elif m.get("method") == "Runtime.consoleAPICalled" and m["params"]["type"] == "error":
+                self.errors.append(" ".join(str(a.get("value", a.get("description"))) for a in m["params"]["args"]))
+
+    async def call(self, method, **params):
+        self.id += 1
+        fut = asyncio.get_running_loop().create_future()
+        self.pending[self.id] = fut
+        await self.ws.send_str(json.dumps({"id": self.id, "method": method, "params": params}))
+        r = await asyncio.wait_for(fut, 15)
+        if "error" in r:
+            raise Exception(f"{method}: {r['error']}")
+        return r.get("result", {})
+
+    async def js(self, expr):
+        r = await self.call("Runtime.evaluate", expression=expr, awaitPromise=True, returnByValue=True)
+        if "exceptionDetails" in r:
+            raise Exception(f"{expr}: {r['exceptionDetails']}")
+        return r["result"].get("value")
+
+    async def wait_js(self, expr, secs=10):
+        for _ in range(secs * 5):
+            try:
+                if await self.js(expr):
+                    return True
+            except Exception:
+                pass
+            await asyncio.sleep(0.2)
+        return False
+
+    async def shot(self, name):
+        r = await self.call("Page.captureScreenshot", format="png", captureBeyondViewport=True)
+        os.makedirs(SHOTS, exist_ok=True)
+        with open(os.path.join(SHOTS, name + ".png"), "wb") as f:
+            f.write(base64.b64decode(r["data"]))
+
+    async def press(self, aria_label):
+        """Focuses the button with this name and presses Enter on it, as a keyboard user would."""
+        await self.js(f"document.querySelector('button[aria-label={json.dumps(aria_label)}]').focus()")
+        for t in ("keyDown", "keyUp"):
+            await self.call("Input.dispatchKeyEvent", type=t, key="Enter", code="Enter",
+                            windowsVirtualKeyCode=13, nativeVirtualKeyCode=13,
+                            **({"text": "\r"} if t == "keyDown" else {}))
+        await asyncio.sleep(0.15)
+
+    async def order(self):
+        return await self.js("[...document.querySelectorAll('#codec-priority-list li')].map(li => li.dataset.codec).join(',')")
+
+    async def value(self):
+        return await self.js("document.getElementById('config_codecPriority').value")
+
+    async def status(self):
+        await asyncio.sleep(0.15)
+        return await self.js("document.getElementById('codec-priority-status').textContent")
+
+
+async def main():
+    chrome = subprocess.Popen(["chromium", "--headless=new", "--no-sandbox", "--disable-gpu",
+                               "--remote-debugging-port=9223", "--window-size=1200,1000", "about:blank"],
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        for _ in range(50):
+            try:
+                targets = json.load(urllib.request.urlopen("http://127.0.0.1:9223/json"))
+                page_t = [t for t in targets if t["type"] == "page"][0]
+                break
+            except Exception:
+                time.sleep(0.2)
+        async with aiohttp.ClientSession() as s:
+            async with s.ws_connect(page_t["webSocketDebuggerUrl"], max_msg_size=0) as ws:
+                p = Page(ws)
+                rd = asyncio.create_task(p.reader())
+                for d in ("Page", "Runtime"):
+                    await p.call(d + ".enable")
+
+                await p.call("Page.navigate", url=BASE + "/config")
+                check(await p.wait_js("document.querySelectorAll('#codec-priority-list li').length === 7"),
+                      "the list has the 7 CODECs")
+                await p.shot("codec-1-loaded")
+                check(await p.value() == "opus,slin16,slin8,ulaw,g726", "the setting is opus,slin16,slin8,ulaw,g726: " + await p.value())
+                check(await p.order() == "opus,slin16,slin8,ulaw,g726,slin48,g722",
+                      "the list shows what is on, then what is off: " + await p.order())
+
+                # What a screen reader gets
+                check(await p.js("document.querySelector('fieldset.codec-priority legend').textContent.trim() === 'CODEC Priority'"),
+                      "a group (fieldset) named by its legend, CODEC Priority")
+                check(await p.js("!!document.getElementById(document.querySelector('fieldset.codec-priority').getAttribute('aria-describedby'))"),
+                      "the group is described by its help text")
+                check(await p.js("document.querySelector('#codec-priority-list').tagName === 'OL'"),
+                      "an ordered list (positions are read out)")
+                check(await p.js("[...document.querySelectorAll('#codec-priority-list input')].every(b => b.labels.length === 1 && b.labels[0].textContent.trim())"),
+                      "each check box has a label")
+                check(await p.js("[...document.querySelectorAll('#codec-priority-list button')].every(b => /^Move .+ (up|down)$/.test(b.getAttribute('aria-label')))"),
+                      "each button says what it moves (Move <CODEC> up/down)")
+                check(await p.js("document.getElementById('codec-priority-status').getAttribute('role') === 'status'"),
+                      "changes are announced (role=status)")
+                check(await p.js("document.getElementById('codec_ulaw').disabled && document.getElementById('codec_ulaw').checked"),
+                      "the base CODECs are shown as always on")
+                problems = await p.js(AUDIT)
+                mine = [x for x in problems if "codec" in x.lower()]
+                check(not mine, "accessibility of the CODEC list: " + ("no problems" if not mine else "; ".join(mine)))
+                if len(problems) > len(mine):
+                    print(f"  (elsewhere on the page, not part of this: {len(problems) - len(mine)} problems, ex: {problems[0]})")
+
+                # Turn on 48K linear (a click on its check box) ...
+                await p.js("document.getElementById('codec_slin48').click()")
+                check(await p.value() == "opus,slin16,slin8,ulaw,g726,slin48", "48K linear on: it goes last: " + await p.value())
+                check("48K Linear" in await p.status() and "on" in await p.status(), "announced: " + await p.status())
+                # ... and move it up, with the keyboard, to just after Opus
+                for _ in range(4):
+                    await p.press("Move 48K Linear (Ampersand nodes only) up")
+                check(await p.value() == "opus,slin48,slin16,slin8,ulaw,g726", "moved up 4 times: " + await p.value())
+                check(await p.js("document.activeElement.getAttribute('aria-label') === 'Move 48K Linear (Ampersand nodes only) up'"),
+                      "focus stays on the button")
+                st = await p.status()
+                check(st == "48K Linear (Ampersand nodes only) moved to 2 of 7", "announced: " + st)
+                # Opus can't go higher: said so, and focus stays
+                await p.press("Move Opus (48 kHz) up")
+                st = await p.status()
+                check(st == "Opus (48 kHz) is already first", "at the top: " + st)
+                check(await p.js("document.activeElement.getAttribute('aria-label') === 'Move Opus (48 kHz) up' && document.activeElement.getAttribute('aria-disabled') === 'true'"),
+                      "the top button is marked unavailable (aria-disabled) but keeps focus")
+                await p.shot("codec-2-moved")
+
+                # Save: the server gets the list
+                await p.js("document.querySelector('input[type=submit][value=Save]').click()")
+                await asyncio.sleep(1.5)
+                saved = await p.js("fetch('/config-load').then(r => r.json()).then(j => j.codecPriority)")
+                check(saved == "opus,slin48,slin16,slin8,ulaw,g726", "saved: " + str(saved))
+
+                # Reloaded, the page shows the saved order
+                await p.call("Page.navigate", url=BASE + "/config")
+                check(await p.wait_js("document.getElementById('config_codecPriority').value === 'opus,slin48,slin16,slin8,ulaw,g726'"),
+                      "reloaded: the list is as saved")
+                check(await p.order() == "opus,slin48,slin16,slin8,ulaw,g726,g722", "and in that order: " + await p.order())
+
+                check(not p.errors, "no JavaScript errors" + ("" if not p.errors else ": " + "; ".join(p.errors[:5])))
+                rd.cancel()
+    finally:
+        chrome.terminate()
+    print("PASS" if not failed else "FAILED")
+    sys.exit(1 if failed else 0)
+
+
+asyncio.run(main())

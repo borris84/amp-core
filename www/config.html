@@ -33,6 +33,38 @@
     resize: none;
 }
 
+.codec-priority {
+    grid-column: 1 / -1;
+    border: solid 1px #888;
+    padding: 0.5em 1em;
+}
+.codec-priority legend {
+    font-size: 1.1em;
+}
+.codec-priority ol {
+    margin: 0.5em 0;
+}
+.codec-priority li {
+    margin: 0.3em 0;
+}
+.codec-priority li label {
+    display: inline-block;
+    min-width: 22em;
+}
+/* (an end of the list: marked without dimming, so it stays readable) */
+.codec-priority button[aria-disabled="true"] {
+    border-style: dashed;
+    cursor: not-allowed;
+}
+.visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+}
+
 /* Left out where they don't apply (see the /platform request below) */
 .linux-only {
     display: contents;
@@ -169,23 +201,16 @@
                         <option value="1">Enabled</option>
                     </select>
 
-                    <label for="config_codecG722">G.722 CODEC:</label>
-                    <select id="config_codecG722" name="codecG722">
-                        <option value="0">Disabled</option>
-                        <option value="1">Enabled</option>
-                    </select>
-
-                    <label for="config_codecOpus">Opus CODEC (48 kHz):</label>
-                    <select id="config_codecOpus" name="codecOpus">
-                        <option value="0">Disabled</option>
-                        <option value="1">Enabled</option>
-                    </select>
-
-                    <label for="config_codecSlin48">48K Linear CODEC (Ampersand peers only):</label>
-                    <select id="config_codecSlin48" name="codecSlin48">
-                        <option value="0">Disabled</option>
-                        <option value="1">Enabled</option>
-                    </select>
+                    <fieldset class="codec-priority" aria-describedby="codec-priority-help">
+                        <legend>CODEC Priority</legend>
+                        <p id="codec-priority-help">The CODECs this node offers, the one it 
+                        prefers first. A caller's own preference comes first when it calls in; 
+                        when this node calls, it asks for the first one here. Opus, G.722 and 48K 
+                        Linear can be turned off. The others are always offered.</p>
+                        <ol id="codec-priority-list"></ol>
+                        <div id="codec-priority-status" class="visually-hidden" role="status" aria-live="polite"></div>
+                        <input type="hidden" name="codecPriority" id="config_codecPriority"/>
+                    </fieldset>
 
                     <label for="config_privateKey">Private Key (ED25519):</label>
                     <input type="text" name="privateKey" maxlength="64" id="config_privateKey"/>
@@ -672,7 +697,7 @@ async function loadSelectOptions(selectEl, selectName, arg) {
             }
             // Since the menu has undergone a re-build we need to restore the value 
             // to what we received last.
-            fullConfig = JSON.parse(sessionStorage.getItem("config"));
+            fullConfig = JSON.parse(sessionStorage.getItem("config")) || {};
             if (selectEl.name in fullConfig)
                 selectEl.value = fullConfig[selectEl.name];
         }
@@ -692,6 +717,111 @@ async function loadSelectOptions(selectEl, selectName, arg) {
 //setFormFromData(form, { "node": "xxx", "aslAudioDevice": "0", "aslCosDevice": "0" });
 
 // Loads data into the configuration screen
+// ====== CODEC PRIORITY =======================================================
+// The list is kept in the hidden codecPriority field: the names of the CODECs 
+// that are on, first the most wanted (ex: "opus,slin16,slin8,ulaw,g726").
+
+const CODECS = [
+    { name: "opus", label: "Opus (48 kHz)", optional: true },
+    { name: "slin48", label: "48K Linear (Ampersand nodes only)", optional: true },
+    { name: "g722", label: "G.722 (16 kHz)", optional: true },
+    { name: "slin16", label: "16K Linear", optional: false },
+    { name: "slin8", label: "8K Linear", optional: false },
+    { name: "ulaw", label: "\u00B5-law (G.711)", optional: false },
+    { name: "g726", label: "G.726", optional: false }
+];
+
+function codecInfo(name) {
+    return CODECS.find(c => c.name == name);
+}
+
+// Builds the list from a codecPriority value
+function codecPriorityShow(value) {
+    const on = (value || "").toLowerCase().split(/[\s,;]+/).filter(n => codecInfo(n));
+    // What is on, in its order, then what is off (and the base CODECs, which 
+    // are always on, if the value left them out)
+    const order = [...new Set(on)];
+    for (const c of CODECS)
+        if (!order.includes(c.name))
+            order.push(c.name);
+    const list = document.getElementById("codec-priority-list");
+    list.replaceChildren();
+    for (const name of order) {
+        const c = codecInfo(name);
+        const li = document.createElement("li");
+        li.dataset.codec = name;
+        const box = document.createElement("input");
+        box.type = "checkbox";
+        box.id = "codec_" + name;
+        box.checked = !c.optional || on.includes(name);
+        if (!c.optional) {
+            box.disabled = true;
+        }
+        box.addEventListener("change", () => {
+            codecPriorityStore();
+            codecPriorityAnnounce(c.label + (box.checked ? " on" : " off"));
+        });
+        const label = document.createElement("label");
+        label.htmlFor = box.id;
+        label.textContent = c.label + (c.optional ? "" : " (always offered)");
+        const up = document.createElement("button");
+        up.type = "button";
+        up.className = "codec-up";
+        up.textContent = "Move up";
+        up.setAttribute("aria-label", "Move " + c.label + " up");
+        up.addEventListener("click", () => codecPriorityMove(li, -1, up));
+        const down = document.createElement("button");
+        down.type = "button";
+        down.className = "codec-down";
+        down.textContent = "Move down";
+        down.setAttribute("aria-label", "Move " + c.label + " down");
+        down.addEventListener("click", () => codecPriorityMove(li, 1, down));
+        li.append(box, " ", label, " ", up, " ", down);
+        list.appendChild(li);
+    }
+    codecPriorityStore();
+}
+
+// Moves a CODEC up (-1) or down (1). Focus stays on the button that was pressed.
+function codecPriorityMove(li, step, button) {
+    const list = li.parentNode;
+    const items = [...list.children];
+    const ix = items.indexOf(li);
+    const to = ix + step;
+    const label = codecInfo(li.dataset.codec).label;
+    if (to < 0 || to >= items.length) {
+        codecPriorityAnnounce(label + " is already " + (step < 0 ? "first" : "last"));
+        return;
+    }
+    if (step < 0)
+        list.insertBefore(li, items[to]);
+    else
+        list.insertBefore(li, items[to].nextSibling);
+    button.focus();
+    codecPriorityStore();
+    codecPriorityAnnounce(label + " moved to " + (to + 1) + " of " + items.length);
+}
+
+// Puts the list into the codecPriority field, and marks the buttons at the ends
+function codecPriorityStore() {
+    const items = [...document.getElementById("codec-priority-list").children];
+    document.getElementById("config_codecPriority").value = items
+        .filter(li => li.querySelector("input").checked)
+        .map(li => li.dataset.codec).join(",");
+    items.forEach((li, i) => {
+        li.querySelector(".codec-up").setAttribute("aria-disabled", i == 0 ? "true" : "false");
+        li.querySelector(".codec-down").setAttribute("aria-disabled", 
+            i == items.length - 1 ? "true" : "false");
+    });
+}
+
+function codecPriorityAnnounce(text) {
+    const status = document.getElementById("codec-priority-status");
+    // (cleared first, so that the same words are announced again)
+    status.textContent = "";
+    setTimeout(() => { status.textContent = text; }, 50);
+}
+
 async function configLoad() {
     try {
         const response = await fetch('config-load');
@@ -705,6 +835,7 @@ async function configLoad() {
 
         // Here is where the JSON data gets moved into the form DOM
         setFormFromData(document.getElementById('config-form'), data);
+        codecPriorityShow(data["codecPriority"]);
 
     } catch (error) {
         console.error('Error fetching configuration data:', error.message);

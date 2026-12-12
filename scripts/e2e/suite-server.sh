@@ -122,4 +122,68 @@ python3 /e2e/stream-check.py tones $LOG/srv-hi.mp3 stereo 500,700,900 || fail
 python3 /e2e/stream-check.py header $LOG/srv-bc.mp3 8000 16 1 || fail
 python3 /e2e/stream-check.py tones $LOG/srv-bc.mp3 mono 500,700,900 || fail
 kill -9 $ICE_PID 2>/dev/null
+
+echo "---- CODEC priority: Opus first by default, slin48 only when it is listed"
+T="iax:tester@127.0.0.1:4570/999999,secret"
+codec_call() {  # codec
+    $CALL "$T" $1 0 3 tones > $LOG/ct.log 2>&1 && grep -q "^PASS" $LOG/ct.log \
+        && echo "  ok   a call with $1" || { echo "  FAIL a call with $1"; tail -5 $LOG/ct.log; fail; }
+}
+cat > /tmp/e2e/server.json <<JSON
+{ "node": "999999", "password": "xxx", "iaxPort": "4570", "authFile": "/tmp/e2e/auth.txt",
+  "aslRegUrl": "http://127.0.0.1:9/", "aslStatUrl": "http://127.0.0.1:9/uhandler.php" }
+JSON
+start_node /tmp/e2e/run-server.sh
+sleep 3
+grep -q "CODECs offered, in order: opus,slin16,slin8,ulaw,g726" $LOG/node.log \
+    && echo "  ok   the default is opus,slin16,slin8,ulaw,g726" || { echo "  FAIL default order"; grep "CODEC" $LOG/node.log; fail; }
+codec_call opus
+codec_call slin16
+codec_call ulaw
+# An old file with the 48K linear switch on: it goes after Opus
+cat > /tmp/e2e/server.json <<JSON
+{ "node": "999999", "password": "xxx", "iaxPort": "4570", "authFile": "/tmp/e2e/auth.txt",
+  "aslRegUrl": "http://127.0.0.1:9/", "aslStatUrl": "http://127.0.0.1:9/uhandler.php",
+  "codecSlin48": "1", "codecG722": "1" }
+JSON
+start_node /tmp/e2e/run-server.sh
+sleep 3
+grep -q "CODECs offered, in order: opus,slin48,slin16,g722,slin8,ulaw,g726" $LOG/node.log \
+    && echo "  ok   an old file's switches are kept, Opus first" || { echo "  FAIL old switches"; grep "CODEC" $LOG/node.log; fail; }
+codec_call slin48
+codec_call g722
+# A list of one's own (as the web page saves it): no Opus, G.722 first
+cat > /tmp/e2e/server.json <<JSON
+{ "node": "999999", "password": "xxx", "iaxPort": "4570", "authFile": "/tmp/e2e/auth.txt",
+  "aslRegUrl": "http://127.0.0.1:9/", "aslStatUrl": "http://127.0.0.1:9/uhandler.php",
+  "codecPriority": "g722,slin16,ulaw" }
+JSON
+start_node /tmp/e2e/run-server.sh
+sleep 3
+grep -q "CODECs offered, in order: g722,slin16,ulaw,slin8,g726" $LOG/node.log \
+    && echo "  ok   codecPriority g722,slin16,ulaw" || { echo "  FAIL own list"; grep "CODEC" $LOG/node.log; fail; }
+$CALL "$T" opus 0 3 tones > $LOG/ct.log 2>&1
+# (the caller's own order comes next: slin16 before G.722)
+grep -q "Requested CODEC 400000000, A 8000" $LOG/ct.log \
+    && echo "  ok   Opus asked for, not given (it is off)" || { echo "  FAIL opus off"; grep "Requested" $LOG/ct.log; fail; }
+
+echo "---- CODEC priority on the web page (keyboard, screen reader, Save)"
+cat > /tmp/e2e/server.json <<JSON
+{ "node": "999999", "password": "xxx", "iaxPort": "4570", "authFile": "/tmp/e2e/auth.txt",
+  "aslRegUrl": "http://127.0.0.1:9/", "aslStatUrl": "http://127.0.0.1:9/uhandler.php" }
+JSON
+cat > /tmp/e2e/run-server-ui.sh <<RUN
+#!/bin/bash
+cd /tmp/e2e
+exec $SERVER --config /tmp/e2e/server.json --httpport 8081 --iaxport 4570 --controlsocket OFF
+RUN
+chmod +x /tmp/e2e/run-server-ui.sh
+start_node /tmp/e2e/run-server-ui.sh
+sleep 3
+python3 /e2e/codec-ui-check.py http://127.0.0.1:8081 $LOG/codec-shots || fail
+sleep 3
+grep -q "CODECs offered, in order: opus,slin48,slin16,slin8,ulaw,g726" $LOG/node.log \
+    && echo "  ok   the server uses what was saved" || { echo "  FAIL saved list not used"; grep "CODEC" $LOG/node.log; fail; }
+grep -q '"codecPriority": *"opus,slin48,slin16,slin8,ulaw,g726"' /tmp/e2e/server.json \
+    && echo "  ok   and it is in the file" || { echo "  FAIL not in the file"; cat /tmp/e2e/server.json; fail; }
 finish

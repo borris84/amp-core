@@ -664,6 +664,70 @@ static void testOpus() {
     }
 }
 
+/**
+ * The CODEC priority list (setCodecPriority(), the "codecPriority" setting of 
+ * amp-server and amp-win). This runs last: it changes the process-wide state.
+ */
+static void testPriority() {
+    std::vector<uint64_t> l;
+    std::string err;
+
+    // Names, case, separators, repeats
+    assert(parseCodecPriority("Opus, slin16;G722 slin16", l, err));
+    assert(l.size() == 3);
+    assert(l[0] == CODECType::IAX2_CODEC_OPUS);
+    assert(l[1] == CODECType::IAX2_CODEC_SLIN_16K);
+    assert(l[2] == CODECType::IAX2_CODEC_G722);
+    // An unknown name: an error, and the list isn't touched
+    assert(!parseCodecPriority("opus,speex", l, err));
+    assert(err.find("speex") != std::string::npos);
+    assert(l.size() == 3);
+    assert(parseCodecPriority("", l, err) && l.empty());
+
+    // Not configured: the built-in order and slin16 for outgoing calls
+    assert(!isCodecPriorityConfigured());
+
+    // Opus first, slin48 left out: off. The base CODECs that aren't named go 
+    // at the end, in the usual order.
+    assert(parseCodecPriority("opus,g722,ulaw", l, err));
+    setCodecPriority(l);
+    assert(isCodecPriorityConfigured());
+    assert(isCodecSupported(CODECType::IAX2_CODEC_OPUS));
+    assert(isCodecSupported(CODECType::IAX2_CODEC_G722));
+    assert(!isCodecSupported(CODECType::IAX2_CODEC_SLIN_48K));
+    assert(codecPriorityString() == "opus,g722,ulaw,slin16,slin8,g726");
+    uint64_t prefs[16];
+    assert(getCodecPrefs(prefs, 16) == 6);
+    assert(prefs[0] == CODECType::IAX2_CODEC_OPUS);
+    // slin48 has no CODEC_PREFS letter; the others go out in order
+    char buf[16];
+    makeCodecPrefString(buf, sizeof(buf));
+    assert(std::string(buf) == "fODPHN");
+
+    // An incoming call: the caller's wishes first, then ours
+    const uint64_t asl3 = CODECType::IAX2_CODEC_G711_ULAW | CODECType::IAX2_CODEC_SLIN_16K |
+        CODECType::IAX2_CODEC_G722 | CODECType::IAX2_CODEC_OPUS;
+    const unsigned n = getCodecPrefs(prefs, 16);
+    assert(assignCodec(asl3, CODECType::IAX2_CODEC_SLIN_16K, 0, 0, getSupportedCodecs(), 
+        prefs, n) == CODECType::IAX2_CODEC_SLIN_16K);
+    assert(assignCodec(asl3, 0, 0, 0, getSupportedCodecs(), prefs, n) == 
+        CODECType::IAX2_CODEC_OPUS);
+
+    // slin48 only where it is wanted, and then where it is put
+    assert(parseCodecPriority("opus,slin48,slin16", l, err));
+    setCodecPriority(l);
+    assert(isCodecSupported(CODECType::IAX2_CODEC_SLIN_48K));
+    assert(!isCodecSupported(CODECType::IAX2_CODEC_G722));
+    assert(codecPriorityString() == "opus,slin48,slin16,slin8,ulaw,g726");
+
+    // setCodecEnabled() still works with a list: a new CODEC goes last
+    setCodecEnabled(CODECType::IAX2_CODEC_G722, true);
+    assert(codecPriorityString() == "opus,slin48,slin16,slin8,ulaw,g726,g722");
+    setCodecEnabled(CODECType::IAX2_CODEC_OPUS, false);
+    assert(codecPriorityString() == "slin48,slin16,slin8,ulaw,g726,g722");
+    cout << "testPriority OK" << endl;
+}
+
 int main(int,const char**) {
     testPrefLetters();
     testWide();
@@ -676,6 +740,7 @@ int main(int,const char**) {
     testG722();
     testOpus();
     testOpusFec();
+    testPriority();
     cout << "All codec tests passed" << endl;
     return 0;
 }

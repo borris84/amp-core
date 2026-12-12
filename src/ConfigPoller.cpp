@@ -167,11 +167,24 @@ void ConfigPoller::_populateDefaults(json& j) {
     setDefault(j, "kfnodes", "");
     // Accept calls from apps using ASL App Authentication (opt-in)
     setDefault(j, "appAuth", "0");
-    // Offer the optional G.722 CODEC
-    setDefault(j, "codecG722", "0");
-    // Offer the optional Opus and 48K linear (Ampersand peers only) CODECs
-    setDefault(j, "codecOpus", "0");
-    setDefault(j, "codecSlin48", "0");
+    // The CODECs offered, in order (see setCodecPriority()). Opus is first. A file
+    // from before there was a list keeps what its codecG722 and codecSlin48 
+    // switches turned on (48K linear goes after Opus); codecOpus is no longer
+    // needed: Opus is offered unless the list leaves it out.
+    if (!j.contains("codecPriority") || !j["codecPriority"].is_string() ||
+        j["codecPriority"].get<std::string>().empty()) {
+        auto on = [&j](const char* name) {
+            return j.contains(name) && j[name].is_string() && j[name].get<std::string>() == "1";
+        };
+        std::string p = "opus";
+        if (on("codecSlin48"))
+            p += ",slin48";
+        p += ",slin16";
+        if (on("codecG722"))
+            p += ",g722";
+        p += ",slin8,ulaw,g726";
+        j["codecPriority"] = p;
+    }
     if (!j.contains("kfdelay"))
         j["kfdelay"] = "2000";
     if (!j.contains("callsign"))
