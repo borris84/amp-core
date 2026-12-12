@@ -669,6 +669,15 @@ void BridgeCall::consume(const Message& frame) {
                     _calToneStopping = true;
                 } else
                     _startCalTone();
+            } else if (symbol == '5') {
+                // (not while the greeting is being said: it has the version;
+                // and not for an app user: an app has no stats, so nothing)
+                if (_appClient) {
+                    _log->info("Version asked for (DTMF 5) by an app user: nothing to say");
+                } else if (!isParrotGreetingOrGoodbye()) {
+                    _countCommand("5");
+                    _sayVersion();
+                }
             }
         } else if (_mode == Mode::LISTEN) {
             // 0 again: back to the parrot
@@ -1180,7 +1189,38 @@ ParrotSummary::Values BridgeCall::_greetingValues() const {
         case CODECType::IAX2_CODEC_SLIN_48K: v.codec = "slin48"; break;
         default: break;
     }
+    // What the node runs, when it is registered and reporting to the stats 
+    // server (the test asked for it: see _parrotAudioRateTick). Not known: 
+    // a phrase with {app} says nothing.
+    if (!_appClient && _sourceAddrValidated && _netTestResult.appVersion[0] != 0) {
+        v.appVersion.assign(_netTestResult.appVersion, 
+            strnlen(_netTestResult.appVersion, sizeof(_netTestResult.appVersion)));
+        v.app = _bridge->_parrotSummary.appName(v.appVersion);
+    }
     return v;
+}
+
+void BridgeCall::_sayVersion() {
+    const ParrotSummary::Values v = _greetingValues();
+    _log->info("Version asked for (DTMF 5): %s", 
+        v.appVersion.empty() ? "not known" : v.appVersion.c_str());
+    const char* block = v.appVersion.empty() ? "version.unknown" : "version";
+    _bridge->_reloadParrotSummary();
+    string lang, tag;
+    ParrotSummary& summary = _speechSummary(lang, tag);
+    const string prompt = summary.say(block, v);
+    // Whatever was going on stops (as for the other tests)
+    _stopSummary();
+    _playQueue = std::queue<PCM16Frame>();
+    if (prompt.empty()) {
+        _parrotState = ParrotState::WAITING_FOR_RECORD;
+    } else {
+        _requestSpeech(prompt, lang, tag, &summary == &_bridge->_parrotSummary ? "" :
+            _bridge->_parrotSummary.say(block, v));
+        // Said like the end of the greeting: then waiting for the caller
+        _parrotState = ParrotState::TTS_GREETING_1;
+    }
+    _parrotStateStartMs = _clock->time();
 }
 
 void BridgeCall::_processListenAudio(const Message& msg) {
@@ -1272,12 +1312,21 @@ void BridgeCall::_parrotAudioRateTick(uint32_t tickMs) {
             }
         }
 
+        // (nothing from an earlier call)
+        _netTestResult = Poker::Result();
+
         if (!_netTestBindAddr.empty() && !_appClient) {
             // Launch the network test for this new connection
             Poker::Request req;
-            strcpyLimited(req.bindAddr, _netTestBindAddr.c_str(), sizeof(_netTestBindAddr));
+            strcpyLimited(req.bindAddr, _netTestBindAddr.c_str(), sizeof(req.bindAddr));
             strcpyLimited(req.nodeNumber, _remoteNodeNumber.c_str(), sizeof(req.nodeNumber));
             req.timeoutMs = 250;
+            // And what software the node runs (its stats), if the node is 
+            // registered: a caller that isn't could be anyone. Never for an
+            // app user: an app has no stats.
+            if (_sourceAddrValidated && !_appClient)
+                strcpyLimited(req.statsApiUrl, _bridge->_parrotStatsApiUrl.c_str(), 
+                    sizeof(req.statsApiUrl));
 
             MessageWrapper msg(Message::Type::NET_DIAG_1_REQ, 0, 
                 sizeof(req), (const uint8_t*)&req, 0, 0);

@@ -61,6 +61,11 @@ namespace kc1fsz {
  *                      level_name ("very high"...), pl_hz ("100 point 0"), pl_db, 
  *                      dcs_code ("0 2 3"), dcs_inverted (", inverted" or nothing), 
  *                      dcs_db, node (the caller's node number, a digit at a time).
+ *   {app}              The software that the caller's node runs, by name ("ASL3", 
+ *                      "HamVoIP": see App), when it is registered and reporting to
+ *                      the stats server; app_version is the version that it reports.
+ *   {name?}            A value that may not be there: if it isn't, it says nothing
+ *                      but the rest of the phrase is still said ("Your {app?} node").
  *   {{ and }}          A { or } in the text.
  *
  * The words in the values are blocks too (value.*), so that they can be changed 
@@ -69,6 +74,10 @@ namespace kc1fsz {
  * value.dcsInverted (", inverted"), value.level.<category> ("very high"...) and
  * value.codec.<codec> ("16K linear"...). Only these can use {n}, {whole} and 
  * {tenth}, and only the first phrase of one is used.
+ *
+ * "apps" (optional) says which software a version is: a list of 
+ * { "match": "<regular expression>", "name": "<what is said>" }, tried in order
+ * before the built-in ones (see appName()).
  *
  * Keys that start with "_" are ignored (for comments, and what a translation
  * was made from).
@@ -108,6 +117,16 @@ public:
         std::string status;
         int pingMs = -1;
         std::string codec;
+        // What the caller's node runs (see appName()) and the version that it 
+        // reports to the stats server; empty if not known
+        std::string app;
+        std::string appVersion;
+    };
+
+    /** A rule of the "apps" list: a version that matches is that software. */
+    struct App {
+        std::string match;
+        std::string name;
     };
 
     struct Piece {
@@ -196,6 +215,16 @@ public:
      */
     std::string toJson() const;
 
+    /**
+     * The name of the software that reports a version (ex: "hamvoip-1.7.1-01/22/2022"
+     * is "HamVoIP", "3.10.9" is "ASL3"), from the file's "apps" and then the 
+     * built-in ones. Empty if none of them matches.
+     */
+    std::string appName(const std::string& version) const;
+
+    /** The built-in "apps" rules. */
+    static std::vector<App> defaultApps();
+
     /** The blocks (and "summary") that the file that was loaded has in it. */
     const std::set<std::string>& fileBlocks() const { return _fileBlocks; }
 
@@ -213,7 +242,7 @@ private:
     Blocks _defaults() const;
     static bool _check(const Blocks& blocks, std::string& err);
     static bool _parseDoc(const std::string& json, Blocks& blocks, unsigned& gapMs, 
-        std::string& err);
+        std::vector<App>& apps, std::string& err);
 
     bool _variable(const std::string& name, const Values& v, std::string& out) const;
     // A value.* block's first phrase with {n}, {whole}, {tenth} filled in
@@ -231,6 +260,8 @@ private:
     Blocks _blocks;
     std::set<std::string> _fileBlocks;
     unsigned _gapMs = DEFAULT_GAP_MS;
+    // The file's "apps" (the built-in ones are tried after them)
+    std::vector<App> _apps;
     std::map<std::string, size_t> _last;
     std::mt19937 _rng;
     std::string _path;

@@ -36,6 +36,10 @@ public:
         char bindAddr[32] = { 0 };
         char nodeNumber[16] = { 0 };
         unsigned timeoutMs = 250;
+        // If set: the node's stats are asked for here too, after the poke
+        // (the AllStarLink stats API, the node number goes at the end), so 
+        // that the result says what software the node runs
+        char statsApiUrl[128] = { 0 };
     };
 
     struct Result {
@@ -59,6 +63,11 @@ public:
         char addr4[64] = { 0 };
         int port = 0;
         uint32_t pokeTimeMs = 0;
+
+        // From the stats API (Request::statsApiUrl): the node is reporting 
+        // to the stats server, and the version that it reports (ex: "3.10.9",
+        // "hamvoip-1.7.1-01/22/2022"). Not reporting: empty.
+        char appVersion[64] = { 0 };
 
         /** The node was found and poked, and didn't answer */
         static bool isUnreachable(int code) { 

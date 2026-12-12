@@ -383,6 +383,60 @@ int main(int, const char**) {
         CHECK(loadFails(s, R"({"blocks": {"greeting": "{greeting.nope}"}})") != "");
     }
 
+    // ---- What the caller's node runs: {app}, {app_version}, {app?}, "apps", DTMF 5
+    {
+        ParrotSummary s;
+        string err;
+        // The built-in rules
+        CHECK(s.appName("3.10.9") == "ASL3");
+        CHECK(s.appName("hamvoip-1.7.1-01/22/2022") == "HamVoIP");
+        CHECK(s.appName("HamVoIP-1.6.2-06/01/2020") == "HamVoIP");
+        CHECK(s.appName("2026.12.16") == "Ampersand");
+        CHECK(s.appName("") == "");
+        CHECK(s.appName("1.01 2/15/2019") == "");
+        ParrotSummary::Values g;
+        g.node = "506314";
+        g.status = "greeting.ping";
+        g.pingMs = 40;
+        // Not known: a phrase with {app} says nothing, one with {app?} goes on without it
+        CHECK(s.load(R"({"blocks": {
+            "greeting": "{greeting.app} {greeting.status}",
+            "greeting.app": "Your {app} node is registered.",
+            "greeting.ping": "Your {app?} node is reachable. Ping time {ping_ms} milliseconds."
+        }})", err));
+        CHECK(s.say("greeting", g) == "Your node is reachable. Ping time 40 milliseconds.");
+        g.appVersion = "3.10.9";
+        g.app = s.appName(g.appVersion);
+        CHECK(s.say("greeting", g) == "Your ASL3 node is registered. Your ASL3 node is reachable. Ping time 40 milliseconds.");
+        // DTMF 5
+        CHECK(s.say("version", g) == "Your ASL3 node reports version 3.10.9.");
+        g.appVersion = "hamvoip-1.7.1-01/22/2022";
+        g.app = s.appName(g.appVersion);
+        CHECK(s.say("version", g) == "Your HamVoIP node reports version hamvoip 1.7.1 01/22/2022.");
+        // A version that no rule knows: no name, but the version can still be said
+        g.appVersion = "qso1 2.3";
+        g.app = s.appName(g.appVersion);
+        CHECK(g.app == "");
+        CHECK(s.say("version", g) == "Your node reports version qso1 2.3.");
+        CHECK(s.say("greeting.app", g) == "");
+        ParrotSummary::Values none;
+        CHECK(s.say("version.unknown", none) == "Your node isn't reporting its version to AllStarLink.");
+        // The file's rules come first; then the built-in ones
+        CHECK(s.load(R"({"apps": [ {"match": "^qso1", "name": "QSO1"}, {"match": "^3\\.", "name": "All Star Link 3"} ]})", err));
+        CHECK(s.appName("QSO1 2.3") == "QSO1");
+        CHECK(s.appName("3.10.9") == "All Star Link 3");
+        CHECK(s.appName("hamvoip-1.7.1") == "HamVoIP");
+        // (the rules are in "summary json", for a look)
+        CHECK(s.toJson().find("\"QSO1\"") != string::npos);
+        CHECK(loadFails(s, R"({"apps": [ {"match": "(", "name": "x"} ]})").find("regular expression") != string::npos);
+        CHECK(loadFails(s, R"({"apps": {"x": "y"}})") != "");
+        CHECK(loadFails(s, R"({"apps": [ {"match": "x"} ]})") != "");
+        // Only a value can have a ?
+        CHECK(loadFails(s, R"({"blocks": {"hi": "{greeting.ready?}"}})").find("only a value") != string::npos);
+        CHECK(loadFails(s, R"({"blocks": {"hi": "{nope?}"}})") != "");
+        CHECK(s.load(R"({"blocks": {"hi": "{node?} {codec?}"}})", err));
+    }
+
     // ---- The words in the values are blocks (value.*), and translations
     {
         ParrotSummary s;

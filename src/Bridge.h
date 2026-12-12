@@ -270,6 +270,13 @@ public:
     void setParrotSpeakDelayMs(unsigned ms) { _parrotSpeakDelayMs = ms; }
 
     /**
+     * Where the parrot asks what software a caller's node runs (the AllStarLink 
+     * stats API: the node number goes at the end), with the network test. 
+     * Empty: it isn't asked.
+     */
+    void setParrotStatsApiUrl(const char* url) { _parrotStatsApiUrl = url ? url : ""; }
+
+    /**
      * Turns on archiving of the audio that callers send to the parrot (not what the
      * parrot plays back): a WAV file in this folder for each transmission, at the 
      * CODEC's own sampling rate (8000, 16000 or 48000), named 
@@ -479,6 +486,7 @@ private:
     unsigned _parrotCalToneMaxMs = 60 * 1000;
     bool _parrotToneDetect = true;
     unsigned _parrotSpeakDelayMs = 500;
+    std::string _parrotStatsApiUrl;
     SquelchTrim* _squelchTrim = nullptr;
     PlaybackQueue* _playback = nullptr;
     // This tick's playback audio

@@ -33,6 +33,7 @@
 #include "IAX2FrameFull.h"
 #include "IAX2Util.h"
 #include "Message.h"
+#include "NodeStats.h"
 #include "Poker.h"
 #include "ThreadUtil.h"
 
@@ -249,6 +250,10 @@ Poker::Result Poker::poke(Log& log, Clock& clock, const char* bindAddr,
     return { .code = lastError };
 }
 
+// How long the stats API has to answer (the greeting waits for it, and for the
+// poke: see NET_TEST_TIMEOUT_MS in BridgeCall)
+static const unsigned STATS_TIMEOUT_MS = 2500;
+
 void Poker::loop(Log* log, Clock* clock, 
     threadsafequeue2<MessageCarrier>* reqQueue,
     threadsafequeue2<MessageCarrier>* respQueue, std::atomic<bool>* runFlag) {
@@ -269,6 +274,22 @@ void Poker::loop(Log* log, Clock* clock,
                 Poker::Request req;
                 memcpy(&req, msg.body(), sizeof(req));
                 Poker::Result r = Poker::poke(*log, *clock, req);
+                // What the node reports to the stats server (the software it
+                // runs), unless the node isn't known at all
+                req.statsApiUrl[sizeof(req.statsApiUrl) - 1] = 0;
+                req.nodeNumber[sizeof(req.nodeNumber) - 1] = 0;
+                if (req.statsApiUrl[0] != 0 && r.code != -1) {
+                    const NodeStats::Info info = NodeStats::fetch(*log, req.statsApiUrl, 
+                        req.nodeNumber, STATS_TIMEOUT_MS);
+                    if (info.reporting) {
+                        strncpy(r.appVersion, info.version.c_str(), sizeof(r.appVersion) - 1);
+                        log->info("Node %s reports version %s to the stats server", 
+                            req.nodeNumber, r.appVersion);
+                    } else {
+                        log->info("Node %s version not known: %s", req.nodeNumber, 
+                            info.why.c_str());
+                    }
+                }
                 MessageWrapper res(Message::Type::NET_DIAG_1_RES, 0, 
                     sizeof(Poker::Result), (const uint8_t*)&r, 0, 0);
                 res.setSource(msg.getDestBusId(), msg.getDestCallId());

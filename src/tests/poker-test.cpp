@@ -17,12 +17,16 @@
 // The parrot's network test for one node (e2e nettest suite):
 //   poker-test <node> [bind address] [timeout ms]
 // prints "code <n> time <ms> addr <a> port <p> unreachable <0|1> ms <how long it took>"
+// With POKER_STATS_URL set, then what the node reports to the stats server (as the
+// parrot asks with its network test), from that URL + the node:
+//   "version <version, or -> why <why not, or ->"
 #include <cstdlib>
 #include <iostream>
 
 #include "kc1fsz-tools/Log.h"
 #include "kc1fsz-tools/linux/StdClock.h"
 
+#include "NodeStats.h"
 #include "Poker.h"
 
 using namespace std;
@@ -41,5 +45,10 @@ int main(int argc, const char** argv) {
     cout << "code " << r.code << " time " << r.pokeTimeMs << " addr " << r.addr4
          << " port " << r.port << " unreachable " << Poker::Result::isUnreachable(r.code)
          << " ms " << (clock.timeUs() - startUs) / 1000 << endl;
+    if (getenv("POKER_STATS_URL") != 0) {
+        const NodeStats::Info i = NodeStats::fetch(log, getenv("POKER_STATS_URL"), argv[1], 2500);
+        cout << "version " << (i.reporting ? i.version : "-") << " why " 
+             << (i.why.empty() ? "-" : i.why) << endl;
+    }
     return 0;
 }

@@ -21,6 +21,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
+#include <regex>
 #include <set>
 #include <sstream>
 
@@ -43,7 +44,7 @@ static const char* CATEGORY_NAMES[ParrotSummary::LEVEL_COUNT] = { "very high", "
 
 // The values that can be used in a template
 static const char* VARIABLES[] = { "peak_db", "average_db", "level_name", "pl_hz", "pl_db", 
-    "dcs_code", "dcs_inverted", "dcs_db", "node", "ping_ms", "codec" };
+    "dcs_code", "dcs_inverted", "dcs_db", "node", "ping_ms", "codec", "app", "app_version" };
 
 // The blocks that {greeting.status} can be
 static const char* STATUS_BLOCKS[] = { "greeting.appAuthenticated", "greeting.appNotAuthenticated",
@@ -54,6 +55,12 @@ static bool isVariable(const string& n) {
         if (n == v)
             return true;
     return false;
+}
+
+// {name?}: a value that may not be there (it says nothing, and the rest of the
+// phrase is still said)
+static bool isOptionalVariable(const string& n) {
+    return n.size() > 1 && n.back() == '?' && isVariable(n.substr(0, n.size() - 1));
 }
 
 // What a value.* block can use
@@ -93,6 +100,10 @@ ParrotSummary::Blocks ParrotSummary::_defaults() const {
     b["greeting.testFailed"] = { "Network test could not be completed." };
     b["greeting.codec"] = { "CODEC is {codec}." };
     b["greeting.ready"] = { "Ready to record." };
+    // DTMF 5: the version that the caller's node reports to the stats server
+    // (version.unknown when it isn't reporting, or isn't registered)
+    b["version"] = { "Your {app?} node reports version {app_version}." };
+    b["version.unknown"] = { "Your node isn't reporting its version to AllStarLink." };
     b["summary"] = { "{measurements} {level} {tone} {audio}" };
     b["measurements"] = { "{peak}, {average}." };
     b["peak"] = { "Peak is {peak_db}" };
@@ -223,7 +234,7 @@ bool ParrotSummary::_check(const Blocks& blocks, string& err) {
                         return false;
                     }
                 } else if (b.first.rfind("value.", 0) == 0 && isValueVariable(t.text)) {
-                } else if (t.text == "audio" || isVariable(t.text)) {
+                } else if (t.text == "audio" || isVariable(t.text) || isOptionalVariable(t.text)) {
                 } else if (t.text == "level" || t.text == "level_audio") {
                     for (const char* c : CATEGORIES)
                         uses[b.first].insert(string("level.") + c);
@@ -232,6 +243,9 @@ bool ParrotSummary::_check(const Blocks& blocks, string& err) {
                         uses[b.first].insert(s);
                 } else if (blocks.find(t.text) != blocks.end()) {
                     uses[b.first].insert(t.text);
+                } else if (!t.text.empty() && t.text.back() == '?') {
+                    err = "\"" + b.first + "\": {" + t.text + "}: only a value can have a ? (ex: {app?})";
+                    return false;
                 } else {
                     err = "\"" + b.first + "\": there is nothing called {" + t.text + "}";
                     return false;
@@ -259,7 +273,8 @@ bool ParrotSummary::_check(const Blocks& blocks, string& err) {
     return true;
 }
 
-bool ParrotSummary::_parseDoc(const string& text, Blocks& blocks, unsigned& gapMs, string& err) {
+bool ParrotSummary::_parseDoc(const string& text, Blocks& blocks, unsigned& gapMs, 
+    vector<App>& apps, string& err) {
 
     json doc;
     try {
@@ -304,6 +319,31 @@ bool ParrotSummary::_parseDoc(const string& text, Blocks& blocks, unsigned& gapM
             blocks["summary"] = alts;
         } else if (!it.key().empty() && it.key()[0] == '_') {
             // (a comment, or what a translation was made from)
+        } else if (it.key() == "apps") {
+            const string what = "\"apps\" should be a list of {\"match\": \"<regular expression>\", \"name\": \"<what is said>\"}";
+            if (!it.value().is_array()) {
+                err = what;
+                return false;
+            }
+            for (const json& a : it.value()) {
+                if (!a.is_object() || !a.contains("match") || !a["match"].is_string() ||
+                    !a.contains("name") || !a["name"].is_string()) {
+                    err = what;
+                    return false;
+                }
+                App app { a["match"].get<string>(), a["name"].get<string>() };
+                try {
+                    regex r(app.match, regex::ECMAScript | regex::icase);
+                } catch (regex_error& ex) {
+                    err = "\"apps\": \"" + app.match + "\" isn't a regular expression (" + ex.what() + ")";
+                    return false;
+                }
+                if (app.name.find_first_of("{}") != string::npos) {
+                    err = "\"apps\": the name \"" + app.name + "\" can't have { or } in it";
+                    return false;
+                }
+                apps.push_back(app);
+            }
         } else if (it.key() == "blocks") {
             if (!it.value().is_object()) {
                 err = "\"blocks\" should be an object";
@@ -326,7 +366,7 @@ bool ParrotSummary::_parseDoc(const string& text, Blocks& blocks, unsigned& gapM
                 blocks[name] = alts;
             }
         } else {
-            err = "\"" + it.key() + "\" isn't a setting (they are gapMs, summary and blocks)";
+            err = "\"" + it.key() + "\" isn't a setting (they are gapMs, summary, blocks and apps)";
             return false;
         }
     }
@@ -336,7 +376,8 @@ bool ParrotSummary::_parseDoc(const string& text, Blocks& blocks, unsigned& gapM
 bool ParrotSummary::load(const string& text, string& err) {
     Blocks fromFile;
     unsigned gapMs = DEFAULT_GAP_MS;
-    if (!_parseDoc(text, fromFile, gapMs, err))
+    vector<App> apps;
+    if (!_parseDoc(text, fromFile, gapMs, apps, err))
         return false;
     Blocks blocks = _defaults();
     for (const auto& b : fromFile)
@@ -348,8 +389,38 @@ bool ParrotSummary::load(const string& text, string& err) {
     for (const auto& b : fromFile)
         _fileBlocks.insert(b.first);
     _gapMs = gapMs;
+    _apps = apps;
     _last.clear();
     return true;
+}
+
+// ----- What the caller's node runs ----------------------------------------------
+
+vector<ParrotSummary::App> ParrotSummary::defaultApps() {
+    return {
+        // "hamvoip-1.7.1-01/22/2022"
+        { "^hamvoip", "HamVoIP" },
+        // Ampersand (amp-hub, amp-server...): its release, "2026.12.16"
+        { "^20[0-9][0-9]\\.[0-9]+\\.[0-9]+$", "Ampersand" },
+        // ASL3's app_rpt: "3.10.9"
+        { "^3\\.[0-9]+\\.[0-9]+", "ASL3" },
+    };
+}
+
+string ParrotSummary::appName(const string& version) const {
+    if (version.empty())
+        return "";
+    vector<App> all = _apps;
+    for (const App& a : defaultApps())
+        all.push_back(a);
+    for (const App& a : all) {
+        try {
+            if (regex_search(version, regex(a.match, regex::ECMAScript | regex::icase)))
+                return a.name;
+        } catch (regex_error&) {
+        }
+    }
+    return "";
 }
 
 bool ParrotSummary::loadFile(const string& path, string& err) {
@@ -466,6 +537,17 @@ bool ParrotSummary::_variable(const string& name, const Values& v, string& out) 
         if (v.pingMs < 0)
             return false;
         out = to_string(v.pingMs);
+    } else if (name == "app") {
+        if (v.app.empty())
+            return false;
+        out = v.app;
+    } else if (name == "app_version") {
+        if (v.appVersion.empty())
+            return false;
+        // (as it reads: "hamvoip 1.7.1 01/22/2022")
+        out = v.appVersion;
+        replace(out.begin(), out.end(), '-', ' ');
+        replace(out.begin(), out.end(), '_', ' ');
     } else if (name == "codec") {
         if (v.codec.empty())
             return false;
@@ -519,6 +601,12 @@ string ParrotSummary::toJson() const {
             blocks[b.first] = v;
     }
     doc["blocks"] = blocks;
+    // (which software a version is: not said, so not translated)
+    json apps = json::array();
+    for (const App& a : _apps)
+        apps.push_back({ { "match", a.match }, { "name", a.name } });
+    if (!apps.empty())
+        doc["apps"] = apps;
     return doc.dump(2);
 }
 
@@ -588,6 +676,11 @@ void ParrotSummary::_renderText(const string& tmpl, const Values& v, vector<Item
                 out.push_back({ Piece::TEXT, s, 0 });
             else
                 failed = true;
+        } else if (isOptionalVariable(t.text)) {
+            // (nothing if it isn't there, and the phrase goes on)
+            string s;
+            if (_variable(t.text.substr(0, t.text.size() - 1), v, s))
+                out.push_back({ Piece::TEXT, s, 0 });
         } else {
             _renderBlock(t.text, v, out, depth);
         }
