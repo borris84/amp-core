@@ -1182,29 +1182,27 @@ void Bridge::tenSecTick() {
 
     // #### TODO: REVIEW getConnectedNodes() and eliminate some redundancy
 
-    // The nodes that we are connected to: each link and the nodes that it says
-    // are linked to it, as app_rpt reports them (a hub's channel calls aren't 
-    // more nodes)
+    // The nodes that we are connected to directly (a hub's channel calls 
+    // aren't more nodes).
+    //
+    // Only the direct links go to the stats server: each node reports its own
+    // links, so a node's stats page shows the nodes that it is connected to 
+    // directly (the links lists that go to the other nodes still have the
+    // whole network, see LineIAX2::Call::tenSecTick()).
     LinkListBuilder connectList({ _nodeNumber });
-    std::vector<std::pair<char, std::string>> behind;
 
     _visitActiveCalls(
-        [&connectList, &behind](BridgeCall& call) { 
+        [&connectList](BridgeCall& call) { 
 
             // Pass the tick down
             call.tenSecTick();
 
-            if (!call.isPermanent() && !call.isTrunkChannel()) {
-                const char mode = call.isMonitor() ? 'R' : 'T';
-                connectList.add(mode, call.getRemoteNodeNumber());
-                behind.push_back({ mode, call.getLinkReport() });
-            }
+            if (!call.isPermanent() && !call.isTrunkChannel())
+                connectList.add(call.isMonitor() ? 'R' : 'T', call.getRemoteNodeNumber());
 
             return true;
         }
     );
-    for (const auto& b : behind)
-        connectList.addBehind(b.first, b.second);
 
     // The stats thread reads the node list directly. An empty list is 
     // reported too so that nodes that have left go away.
