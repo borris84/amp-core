@@ -327,6 +327,15 @@ void WebUi::uiThread(WebUi* ui, MessageConsumer* bus, CircularBuffer2Locked* log
             "text/html");
         //res.set_file_content("../amp-core/www/config.html");
     });
+    // What the program runs on, so that the configuration page can leave out 
+    // what doesn't apply there (the USB radio interface on Windows, for one)
+    svr.Get("/platform", [](const httplib::Request &, httplib::Response &res) {
+#ifdef _WIN32
+        res.set_content("{\"os\":\"windows\"}", "application/json");
+#else
+        res.set_content("{\"os\":\"linux\"}", "application/json");
+#endif
+    });
     svr.Get("/config-load", [ui](const httplib::Request &, httplib::Response &res) {
         // The config document gets posted in whenever it changes
         res.set_content(ui->_config.getCopy().dump(), "application/json");

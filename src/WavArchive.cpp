@@ -71,7 +71,11 @@ bool WavArchive::start(const string& dir, string& err) {
     string path;
     for (size_t i = 0; i <= dir.size(); i++) {
         if (i == dir.size() || dir[i] == '/') {
+#ifdef _WIN32
+            if (!path.empty() && mkdir(path.c_str()) != 0 && errno != EEXIST) {
+#else
             if (!path.empty() && mkdir(path.c_str(), 0755) != 0 && errno != EEXIST) {
+#endif
                 err = "can't make " + path + ": " + strerror(errno);
                 return false;
             }

@@ -96,7 +96,12 @@ void ConfigPoller::_populateDefaults(json& j) {
     setDefault(j, "aslStatUrl", "http://stats.allstarlink.org/uhandler.php");
     setDefault(j, "aslRegUrl", "https://register.allstarlink.org");
     setDefault(j, "aslDnsRoot", "nodes.allstarlink.org");
+#ifdef _WIN32
+    // (none: the file is optional, and Windows has no /etc)
+    setDefault(j, "authFile", "");
+#else
     setDefault(j, "authFile", "/etc/ampersand/auth.txt");
+#endif
     setDefault(j, "hangDelay", "500");
     setDefault(j, "courtesyTone", "(1000,0,100,2048)");
     setDefault(j, "courtesyDelay", "500");

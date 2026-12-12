@@ -33,6 +33,14 @@
     resize: none;
 }
 
+/* Left out where they don't apply (see the /platform request below) */
+.linux-only {
+    display: contents;
+}
+.platform-windows .linux-only, .platform-windows .linux-only-section {
+    display: none;
+}
+
         </style>
     </head>
     <body>
@@ -73,6 +81,7 @@
 
                     <div>Radio 0:</div><div></div>
 
+                    <div class="linux-only">
                     <label for="config_aslAudioDevice">Audio Device:</label>
                     <select name="aslAudioDevice" data-listdependson="/" id="config_aslAudioDevice">
                     </select>
@@ -130,6 +139,7 @@
                         <option value="0">No (Active Low)</option>
                         <option value="1">Yes (Active High)</option>
                     </select>
+                    </div>
 
                     <label for="config_rxDelay">Receive Audio Delay (ms):</label>
                     <input type="number" id="config_rxDelay" name="rxDelay"/>
@@ -194,7 +204,7 @@
 
                 </div>
                 <!-- EchoLink -->
-                <div class="form2" role="group" aria-labelledby="echolink-heading">
+                <div class="form2 linux-only-section" role="group" aria-labelledby="echolink-heading">
                     <h2 id="echolink-heading" class="section-heading">EchoLink</h2>
                     <p class="section-note" id="echolink-note">EchoLink stations connect to a node
                     of their own, which is always linked to this node. The call sign and password
@@ -233,7 +243,7 @@
                     <input type="text" name="echolinkServers" id="config_echolinkServers"/>
                 </div>
                 <!-- SA818 Radio 1-->
-                <div class="form2">
+                <div class="form2 linux-only-section">
                     <div>SA818 Settings (Radio 0):</div><div></div>
 
                     <label for="config_sa818port">Command Port:</label>
@@ -394,7 +404,7 @@
 
                 <!-- SA818 Radio 1-->
 
-                <div class="form2">
+                <div class="form2 linux-only-section">
                     <div>SA818 Settings (Radio 1):</div><div></div>
 
                     <label for="config_sa818port_1">Command Port:</label>
@@ -786,6 +796,15 @@ document.addEventListener('DOMContentLoaded', async() => {
         else if (event.submitter.value == "Program Radio 1")
             programSA818(1);
     });   
+
+    // Leave out what doesn't apply to this platform
+    try {
+        const platform = await (await fetch('platform')).json();
+        if (platform.os == 'windows')
+            document.body.classList.add('platform-windows');
+    } catch (error) {
+        console.error('Error fetching the platform:', error.message);
+    }
 
     const form = document.getElementById('config-form');
     // Important that these steps are serialized since the setup call 

@@ -210,6 +210,9 @@ string NodeLists::_stamp(const string& path) {
         return "";
 #ifdef __APPLE__
     const long nsec = st.st_mtimespec.tv_nsec;
+#elif defined(_WIN32)
+    // (Windows' stat has whole seconds)
+    const long nsec = 0;
 #else
     const long nsec = st.st_mtim.tv_nsec;
 #endif
