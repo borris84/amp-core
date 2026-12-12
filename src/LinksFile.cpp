@@ -229,7 +229,7 @@ bool LinksFile::_save(string& err) {
             err = "can't write " + tmp + ": " + strerror(errno);
             return false;
         }
-        f << doc.dump(2) << endl;
+        f << doc.dump(2, ' ', false, nlohmann::json::error_handler_t::replace) << endl;
         if (!f.good()) {
             err = "can't write " + tmp;
             return false;

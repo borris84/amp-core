@@ -96,7 +96,7 @@ string CentralLink::statusJson(const string& node, const StatsCounters::NodeStat
                 { "talker", m.talker }, { "here", m.hub.empty() } });
         j["channels"].push_back(c);
     }
-    return j.dump();
+    return j.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
 }
 
 bool CentralLink::start(const string& url, const string& token, const string& caFile,
@@ -218,7 +218,7 @@ bool CentralLink::_session() {
         hello["version"] = _version;
         hello["uptime"] = (long long)(time(nullptr) - _startTime);
         hello["allowChanges"] = _allowChanges;
-        send(hello.dump());
+        send(hello.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace));
     }
 
     string lastStatus;
@@ -238,7 +238,7 @@ bool CentralLink::_session() {
                 l["fingerprint"] = _lists->fingerprint();
                 l["nodePolicy"] = NodeLists::policyName(_lists->getNodePolicy());
                 l["appPolicy"] = NodeLists::policyName(_lists->getAppPolicy());
-                listsInfo = l.dump();
+                listsInfo = l.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
             }
             s += listsInfo;
             vector<string> parts;
@@ -253,7 +253,7 @@ bool CentralLink::_session() {
                     full["lists"] = json::parse(listsInfo);
                 for (size_t i = 0; i < _statusParts.size(); i++)
                     full[_statusParts[i].first] = json::parse(parts[i], nullptr, false);
-                ok = send(full.dump());
+                ok = send(full.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace));
             }
             lastStatusMs = now;
         }
@@ -313,7 +313,7 @@ bool CentralLink::_session() {
                     r["type"] = "result";
                     r["id"] = j.contains("id") ? j["id"] : json(nullptr);
                     r["text"] = _commands.execute(line, _allowChanges);
-                    ok = send(r.dump());
+                    ok = send(r.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace));
                 }
                 else if (type == "fetch") {
                     // Part of a file (an archive download, central asks for 
@@ -341,7 +341,7 @@ bool CentralLink::_session() {
                         h["error"] = err;
                         data.clear();
                     }
-                    ok = sendFrame(h.dump() + "\n" + data, CURLWS_BINARY);
+                    ok = sendFrame(h.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace) + "\n" + data, CURLWS_BINARY);
                 }
             } catch (json::exception& ex) {
                 _log.info("Central: a message that isn't JSON (%s)", ex.what());

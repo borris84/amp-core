@@ -125,7 +125,7 @@ bool PrivateNodes::_saveLocked(string& err) {
     const string tmp = _path + ".tmp";
     {
         ofstream f(tmp);
-        f << j.dump(2) << "\n";
+        f << j.dump(2, ' ', false, nlohmann::json::error_handler_t::replace) << "\n";
         if (!f.good()) {
             err = "can't write " + tmp;
             return false;

@@ -172,7 +172,7 @@ bool StreamService::_savePositions(const map<string, float>& positions, string& 
     const string tmp = _posFile + ".tmp";
     {
         std::ofstream f(tmp);
-        f << j.dump(2) << "\n";
+        f << j.dump(2, ' ', false, nlohmann::json::error_handler_t::replace) << "\n";
         if (!f.good()) {
             err = "can't write " + tmp;
             return false;

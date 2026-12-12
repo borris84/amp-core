@@ -269,9 +269,10 @@ struct PayloadCallFailed {
 };
 
 struct PayloadTTS {
-    // The text to speak (or the file to play). The summary of a recording is the 
-    // longest thing that goes in here.
-    char req[256];
+    // The text to speak (or the file to play), UTF-8. The summary of a recording is
+    // the longest thing that goes in here. (1024: room for long phrases in 
+    // languages with 3-byte characters, ex: Thai)
+    char req[1024];
     unsigned preSilenceMs = 0;
     unsigned postSilenceMs = 0;
     // The language it is in (ISO 639-1, ex: "fr"; empty: the speech's own), 

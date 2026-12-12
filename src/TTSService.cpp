@@ -25,6 +25,7 @@
 #include <piper.h>
 
 #include <vector>
+#include <stdexcept>
 #include <string>
 
 #include "ElevenLabsTTS.h"
@@ -293,6 +294,9 @@ void ttsLoop(Log* loga, threadsafequeue2<MessageCarrier>* ttsQueueReq,
                         ((const PayloadTTS*)req.body())->req);
                 continue;
             }
+            // (anything that goes wrong with one request, ex: text that isn't UTF-8,
+            // ends that request, not the program: the call is told it's done)
+            try {
             if (req.getType() == Message::Type::TTS_REQ) {
 
                 assert(req.size() == sizeof(PayloadTTS));
@@ -390,6 +394,10 @@ void ttsLoop(Log* loga, threadsafequeue2<MessageCarrier>* ttsQueueReq,
                 queueTTSEnd(req, ttsQueueRes);
 
                 log.info("TTS complete");
+            }
+            } catch (const std::exception& ex) {
+                log.error("TTS request failed: %s", ex.what());
+                queueTTSEnd(req, ttsQueueRes);
             }
         }
     }

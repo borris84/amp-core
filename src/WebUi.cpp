@@ -201,23 +201,23 @@ void WebUi::uiThread(WebUi* ui, MessageConsumer* bus, CircularBuffer2Locked* log
                 o["l"] = p.second;
                 l.push_back(o);
             }
-        res.set_content(l.dump(), "application/json");
+        res.set_content(l.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace), "application/json");
     });
 
     svr.Get("/levels", [ui](const httplib::Request &, httplib::Response &res) {
         // The levels document gets posted in periodically
-        res.set_content(ui->_levels.getCopy().dump(), "application/json");
+        res.set_content(ui->_levels.getCopy().dump(-1, ' ', false, nlohmann::json::error_handler_t::replace), "application/json");
     });
 
     svr.Get("/controls", [ui](const httplib::Request &, httplib::Response &res) {
         json o;
         o["ptt"] = ui->_ptt.load();
-        res.set_content(o.dump(), "application/json");
+        res.set_content(o.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace), "application/json");
     });
 
     svr.Get("/status", [ui](const httplib::Request &, httplib::Response &res) {
         // The status document gets posted in periodically
-        res.set_content(ui->_status.getCopy().dump(), "application/json");
+        res.set_content(ui->_status.getCopy().dump(-1, ' ', false, nlohmann::json::error_handler_t::replace), "application/json");
     });
 
     svr.Post("/status-pressed", [ui, bus](const httplib::Request &, httplib::Response &res, 
@@ -338,7 +338,7 @@ void WebUi::uiThread(WebUi* ui, MessageConsumer* bus, CircularBuffer2Locked* log
     });
     svr.Get("/config-load", [ui](const httplib::Request &, httplib::Response &res) {
         // The config document gets posted in whenever it changes
-        res.set_content(ui->_config.getCopy().dump(), "application/json");
+        res.set_content(ui->_config.getCopy().dump(-1, ' ', false, nlohmann::json::error_handler_t::replace), "application/json");
     });
     svr.Post("/config-save", [ui](const httplib::Request &, httplib::Response &res, 
         const httplib::ContentReader &content_reader) {
@@ -366,7 +366,7 @@ void WebUi::uiThread(WebUi* ui, MessageConsumer* bus, CircularBuffer2Locked* log
         merged["lastUpdateMs"] = ui->_clock.timeUs() / 1000;
         merged["version"] = ui->_version;
         ofstream cf(ui->_configFileName);
-        cf << merged.dump(4) << endl;
+        cf << merged.dump(4, ' ', false, nlohmann::json::error_handler_t::replace) << endl;
     });
 
     // This is the end-point that supplies choices for the dynamic select/option
@@ -396,7 +396,7 @@ void WebUi::uiThread(WebUi* ui, MessageConsumer* bus, CircularBuffer2Locked* log
         else if (menuName == "sa818port" || menuName == "sa818port_1")
             a = enumSerialDevice();
 
-        res.set_content(a.dump(), "application/json");
+        res.set_content(a.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace), "application/json");
 
         //ui->_log.info("config-select-options stop %s", menuName.c_str());
     });
@@ -438,7 +438,7 @@ void WebUi::uiThread(WebUi* ui, MessageConsumer* bus, CircularBuffer2Locked* log
             }
         );
 #endif        
-        res.set_content(a.dump(), "application/json");
+        res.set_content(a.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace), "application/json");
 
         ui->_log.info("hiddevice-list stop");
     });
@@ -528,7 +528,7 @@ void WebUi::uiThread(WebUi* ui, MessageConsumer* bus, CircularBuffer2Locked* log
             result["msg"] = "SA818 not selected";
         }
 
-        res.set_content(result.dump(), "application/json");
+        res.set_content(result.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace), "application/json");
     });
 
 #endif
@@ -589,7 +589,7 @@ void WebUi::uiThread(WebUi* ui, MessageConsumer* bus, CircularBuffer2Locked* log
 
         //ui->_log.info("Ending seq %s", token);
 
-        res.set_content(o.dump(), "application/json");
+        res.set_content(o.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace), "application/json");
     });
 
     // OK to use this const

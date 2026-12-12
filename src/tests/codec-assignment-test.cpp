@@ -330,6 +330,29 @@ static void testAssignment() {
         calleeCapability, calleePrefs, 1) == CODECType::IAX2_CODEC_G711_ULAW);
 }
 
+/**
+ * Some apps send several CODECs as the one they want (ex: 0x44, ulaw and slin8).
+ * A call gets one of them, never the two (no voice frame would match it).
+ */
+static void testSeveralDesired() {
+    const uint64_t ulaw = CODECType::IAX2_CODEC_G711_ULAW, slin8 = CODECType::IAX2_CODEC_SLIN_8K,
+        slin16 = CODECType::IAX2_CODEC_SLIN_16K;
+    const uint64_t both = ulaw | slin8;
+    // By the caller's preferences first
+    const uint64_t callerPrefs[] = { ulaw, slin8 };
+    const uint64_t calleePrefs[] = { slin16, slin8, ulaw };
+    assert(assignCodec(both, both, callerPrefs, 2, ulaw | slin8 | slin16, calleePrefs, 3) == ulaw);
+    // Then the callee's
+    assert(assignCodec(both, both, 0, 0, ulaw | slin8 | slin16, calleePrefs, 3) == slin8);
+    // Neither: the lowest
+    assert(assignCodec(both, both, 0, 0, ulaw | slin8 | slin16, 0, 0) == ulaw);
+    // Only one of them is had here: that one
+    assert(assignCodec(both, both, 0, 0, slin8 | slin16, calleePrefs, 3) == slin8);
+    // One CODEC wanted: as before
+    assert(assignCodec(both, ulaw, 0, 0, ulaw | slin8, calleePrefs, 3) == ulaw);
+    cout << "testSeveralDesired OK" << endl;
+}
+
 static void testFrameSizes() {
     // Fixed-size CODECs need an exact match
     const struct { CODECType c; unsigned size; } fixed[] = {
@@ -736,6 +759,7 @@ int main(int,const char**) {
     testPrefsAndOptional();
     testAssignment();
     testFrameSizes();
+    testSeveralDesired();
     testAppAuth();
     testG722();
     testOpus();

@@ -26,6 +26,7 @@
 #include "MessageConsumer.h"
 #include "Message.h"
 #include "LineParrot.h"
+#include "Utf8.h"
 
 // #### TODO: CONSOLIDATE
 #define BLOCK_SIZE_8K (160)
@@ -235,7 +236,7 @@ void LineParrot::_sendSignal(Message::SignalType type, void* body, unsigned len,
 
 void LineParrot::_requestTTS(const char* arg) {
     PayloadTTS payload;
-    strcpyLimited(payload.req, arg, sizeof(payload.req));
+    amp::strcpyUtf8Limited(payload.req, arg, sizeof(payload.req));
     payload.preSilenceMs = 500;
     payload.postSilenceMs = 500;
     MessageWrapper req(Message::Type::TTS_REQ, 0, 

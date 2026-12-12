@@ -30,6 +30,7 @@
 #include "Message.h"
 #include "TTSCancel.h"
 #include "BridgeCall.h"
+#include "Utf8.h"
 #include "Poker.h"
 #include "Bridge.h"
 #include "LinkList.h"
@@ -1748,12 +1749,16 @@ void BridgeCall::_requestTTS(Message::Type type, const char* arg,
     unsigned preSilenceMs, unsigned postSilenceMs, const string& language, const string& tag,
     const string& fallback) {
     PayloadTTS payload;
-    strcpyLimited(payload.req, arg, sizeof(payload.req));
+    // (UTF-8: never cut inside a character, which isn't UTF-8 any more)
+    if (strlen(arg) >= sizeof(payload.req))
+        _log->info("Speech text too long (%u bytes): only the first %u are said", 
+            (unsigned)strlen(arg), (unsigned)sizeof(payload.req) - 1);
+    amp::strcpyUtf8Limited(payload.req, arg, sizeof(payload.req));
     // (English is what the speech speaks anyway)
     if (language != "en")
-        strcpyLimited(payload.language, language.c_str(), sizeof(payload.language));
-    strcpyLimited(payload.tag, tag.c_str(), sizeof(payload.tag));
-    strcpyLimited(payload.fallback, fallback.c_str(), sizeof(payload.fallback));
+        amp::strcpyUtf8Limited(payload.language, language.c_str(), sizeof(payload.language));
+    amp::strcpyUtf8Limited(payload.tag, tag.c_str(), sizeof(payload.tag));
+    amp::strcpyUtf8Limited(payload.fallback, fallback.c_str(), sizeof(payload.fallback));
     payload.preSilenceMs = preSilenceMs;
     payload.postSilenceMs = postSilenceMs;
     _ttsOutstanding++;

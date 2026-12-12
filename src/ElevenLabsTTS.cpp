@@ -151,7 +151,7 @@ bool ElevenLabsTTS::_fetchVoiceSettings(string& err) {
         if (j.contains(k) && !j[k].is_null())
             vs[k] = j[k];
     vs["speed"] = _config.speed;
-    _voiceSettings = vs.dump();
+    _voiceSettings = vs.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
     _haveVoiceSettings = true;
     return true;
 }
@@ -178,7 +178,7 @@ bool ElevenLabsTTS::_post(const string& text, const string& language, string& re
         else
             body["voice_settings"] = nlohmann::json::parse(_voiceSettings);
     }
-    const string bodyStr = body.dump();
+    const string bodyStr = body.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
     const string keyHeader = "xi-api-key: " + _config.apiKey;
     curl_slist* headers = nullptr;
     headers = curl_slist_append(headers, keyHeader.c_str());

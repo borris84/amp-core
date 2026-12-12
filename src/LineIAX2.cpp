@@ -955,9 +955,20 @@ void LineIAX2::_processFullFrame(const uint8_t* potentiallyDangerousBuf,
             bool legacyAmpersandPeer = false;
             if (!_getCodecIE(frame, IEType::IAX2_IE_CAPABILITY_WIDE, 
                     IEType::IAX2_IE_CAPABILITY, &capableCodecs, &legacyAmpersandPeer)) {
-                _log.error("No CODEC capability provided");
-                _sendREJECT(destCallId, peerAddr, "CODEC capability missing");
-                return;
+                // Some apps send only the CODEC they want (FORMAT). Asterisk takes
+                // that as what they can do (chan_iax2's check_access()), and so 
+                // do we.
+                uint64_t format = 0;
+                if (_getCodecIE(frame, IEType::IAX2_IE_FORMAT_WIDE, IEType::IAX2_IE_FORMAT, &format) &&
+                    format != 0) {
+                    capableCodecs = format;
+                    _log.info("No CODEC capability: the format %016llX is used for it", 
+                        (unsigned long long)format);
+                } else {
+                    _log.error("No CODEC capability provided");
+                    _sendREJECT(destCallId, peerAddr, "CODEC capability missing");
+                    return;
+                }
             }
 
             // If we're in a situation where the caller isn't capable of any of the 

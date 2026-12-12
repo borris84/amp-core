@@ -345,7 +345,7 @@ string NodeCommands::_listsCommand(const vector<string>& w) const {
         j["lists"] = json::object();
         for (const auto& f : _lists->families())
             j["lists"][f] = _lists->get(f);
-        return j.dump() + "\n";
+        return j.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace) + "\n";
     }
     string r = "Node " + _node() + ": nodes " + NodeLists::policyName(_lists->getNodePolicy()) + 
         ", apps " + NodeLists::policyName(_lists->getAppPolicy()) + "\n";

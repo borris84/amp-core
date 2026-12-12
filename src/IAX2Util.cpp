@@ -532,9 +532,21 @@ uint64_t assignCodec(uint64_t callerCapability,
     const uint64_t* callerPrefs, unsigned callerPrefsLen,
     uint64_t calleeCapability,
     const uint64_t* calleePrefs, unsigned calleePrefsLen) {
-    // First try to match the caller's desire
-    if (callerDesire & calleeCapability)
-        return callerDesire;
+    // First try to match the caller's desire. It should be one CODEC, but some
+    // apps send several (ex: 0x44, ulaw and slin8): then one of those, by the 
+    // preferences (a call has one CODEC; with two, no voice frame matches it).
+    const uint64_t desire = callerDesire & calleeCapability;
+    if (desire != 0 && (desire & (desire - 1)) == 0)
+        return desire;
+    if (desire != 0) {
+        for (unsigned i = 0; i < callerPrefsLen; i++)
+            if (callerPrefs[i] & desire)
+                return callerPrefs[i];
+        for (unsigned i = 0; i < calleePrefsLen; i++)
+            if (calleePrefs[i] & desire)
+                return calleePrefs[i];
+        return desire & (~desire + 1);
+    }
     // Next go by the caller's preferences
     for (unsigned i = 0; i < callerPrefsLen; i++)        
         if (callerPrefs[i] & callerCapability & calleeCapability)

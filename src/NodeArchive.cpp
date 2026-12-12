@@ -734,7 +734,7 @@ string NodeArchive::statusJson() const {
     j["recording"] = (bool)_recording;
     j["files"] = (unsigned)_files;
     j["bytes"] = (uint64_t)_bytes;
-    return j.dump();
+    return j.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
 }
 
 string NodeArchive::command(const vector<string>& words, bool canChange) {
@@ -789,7 +789,7 @@ string NodeArchive::command(const vector<string>& words, bool canChange) {
                 j["list"].push_back({ { "name", f.name }, { "bytes", f.bytes },
                     { "time", (long long)f.mtime }, { "seconds", std::round(f.seconds * 10) / 10 },
                     { "rate", f.rate }, { "channels", f.channels } });
-            return j.dump() + "\n";
+            return j.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace) + "\n";
         }
         if (files.empty())
             return "No files.\n";

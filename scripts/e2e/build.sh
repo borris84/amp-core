@@ -81,6 +81,7 @@ cc_test node-archive-test $C/tests/node-archive-test.cpp $C/NodeArchive.cpp $C/W
 cc_test squelch-trim-test $C/tests/squelch-trim-test.cpp $C/SquelchTrim.cpp $C/PlaybackQueue.cpp $C/AudioFile.cpp itu-g711-codec/src/codec.cpp $C/NodeCommands.cpp $C/NodeLists.cpp $TOOLS
 cc_test call-test $C/tests/call-test.cpp $IAX $TRANS $TOOLS itu-g711-codec/src/codec.cpp $CMSIS
 cc_test parrot-listen-test $C/tests/parrot-listen-test.cpp $IAX $TRANS $TOOLS itu-g711-codec/src/codec.cpp $CMSIS
+cc_test utf8-test $C/tests/utf8-test.cpp
 cc_test codec-assignment-test $C/tests/codec-assignment-test.cpp $C/IAX2Util.cpp \
     $C/Transcoder_G722.cpp $C/Transcoder_Opus.cpp $K/Common.cpp $K/NetUtils.cpp $K/StdPollTimer.cpp \
     $K/linux/StdClock.cpp

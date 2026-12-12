@@ -135,7 +135,7 @@ void Bridge::_trunkSendMembers() {
             if (!list.empty())
                 chans[to_string(ch)] = list;
         }
-        string body = json({ { "c", chans } }).dump();
+        string body = json({ { "c", chans } }).dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
         if (body.size() > MEMBERS_MAX_BYTES) {
             // (a very busy network: the counts are what matter most)
             _log.info("Trunk: membership for %s is too big (%u bytes), cut short", peer.c_str(),
@@ -147,7 +147,7 @@ void Bridge::_trunkSendMembers() {
                     l2.push_back(json::array({ m[0], "", m[2] }));
                 c2[ch] = l2;
             }
-            body = json({ { "c", c2 } }).dump();
+            body = json({ { "c", c2 } }).dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
             if (body.size() > MEMBERS_MAX_BYTES)
                 continue;
         }

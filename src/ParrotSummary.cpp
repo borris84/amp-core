@@ -28,6 +28,7 @@
 #include <nlohmann/json.hpp>
 
 #include "ParrotSummary.h"
+#include "Utf8.h"
 
 using namespace std;
 using json = nlohmann::json;
@@ -607,7 +608,7 @@ string ParrotSummary::toJson() const {
         apps.push_back({ { "match", a.match }, { "name", a.name } });
     if (!apps.empty())
         doc["apps"] = apps;
-    return doc.dump(2);
+    return doc.dump(2, ' ', false, nlohmann::json::error_handler_t::replace);
 }
 
 vector<string> ParrotSummary::missingFrom(const ParrotSummary& other) const {
@@ -716,7 +717,11 @@ static void splitText(const string& s, unsigned maxLen, vector<string>& out) {
                 break;
             }
         }
+        // (no place to break: as much as fits, but not part of a character,
+        // ex: Thai, which has no spaces between words)
         if (cut == string::npos)
+            cut = utf8CutLength(rest, maxLen);
+        if (cut == 0)
             cut = maxLen;
         out.push_back(tidy(rest.substr(0, cut)));
         rest = tidy(rest.substr(cut));
