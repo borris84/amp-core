@@ -26,9 +26,12 @@
 
 #include <vector>
 #include <stdexcept>
+#include <set>
 #include <string>
 
 #include "ElevenLabsTTS.h"
+#include "SpeechCache.h"
+#include "SpeechPieces.h"
 #include "TTSCancel.h"
 #include "Loudness.h"
 
@@ -209,6 +212,44 @@ void ttsLoop(Log* loga, threadsafequeue2<MessageCarrier>* ttsQueueReq,
     else if (useEleven)
         log.info("Speech from ElevenLabs (%s, voice %s%s), Piper if that fails", ec.model.c_str(), 
             ec.voiceId.c_str(), ec.speed > 0 ? (", speed " + speedSetting).c_str() : "");
+    // ElevenLabs' speech is kept on disk (AMP_TTS_CACHE_DIR, by default the
+    // service's cache folder from systemd: $CACHE_DIRECTORY; OFF: only in memory),
+    // up to AMP_TTS_CACHE_MB (1024), so that it's paid for once, also across restarts
+    SpeechCache disk;
+    if (useEleven && eleven.configured()) {
+        const char* sd = getenv("CACHE_DIRECTORY");
+        // (systemd may give several folders, separated by ':': the first)
+        std::string sysDir = sd ? sd : "";
+        if (sysDir.find(':') != std::string::npos)
+            sysDir = sysDir.substr(0, sysDir.find(':'));
+        const std::string dir = env("AMP_TTS_CACHE_DIR", sysDir.c_str());
+        const long mb = atol(env("AMP_TTS_CACHE_MB", "1024").c_str());
+        if (dir.empty() || dir == "OFF")
+            log.info("Speech is kept in memory only (the last 64): AMP_TTS_CACHE_DIR keeps it on disk");
+        else if (mb <= 0)
+            log.error("AMP_TTS_CACHE_MB must be more than 0: speech is kept in memory only");
+        else {
+            std::string err;
+            if (disk.open(dir, (uint64_t)mb * 1024 * 1024, err)) {
+                eleven.setDiskCache(&disk);
+                log.info("Speech is kept in %s: %u pieces, %.1f MB of at most %ld MB", dir.c_str(),
+                    disk.count(), disk.bytes() / 1048576.0, mb);
+            } else
+                log.error("Speech can't be kept on disk (%s): only in memory", err.c_str());
+        }
+    }
+    // ElevenLabs is asked for a sentence or clause at a time and the pieces are
+    // joined (AMP_TTS_PIECES: CLAUSES, SENTENCES, or OFF: the whole text at once)
+    const std::string piecesSetting = env("AMP_TTS_PIECES", "CLAUSES");
+    const bool pieces = piecesSetting != "OFF";
+    const bool clauses = piecesSetting != "SENTENCES" && pieces;
+    if (useEleven && eleven.configured())
+        log.info("Speech is asked for %s", !pieces ? "whole" : clauses ? "a sentence or clause at a time" :
+            "a sentence at a time");
+    // The quiet put between the pieces: after a sentence, after a comma
+    const unsigned SENTENCE_GAP_MS = 300, CLAUSE_GAP_MS = 150;
+    std::set<std::string> diskErrorsLogged;
+
     // Speech is brought to this loudness (AMP_TTS_LUFS, OFF: as it comes)
     const std::string lufsSetting = env("AMP_TTS_LUFS", "-23");
     const bool normalize = lufsSetting != "OFF";
@@ -315,18 +356,58 @@ void ttsLoop(Log* loga, threadsafequeue2<MessageCarrier>* ttsQueueReq,
                 // The whole of the speech first (it is measured to set its loudness)
                 std::vector<int16_t> pcm48;
                 const char* from = "Piper";
+                std::string fromStore;
                 bool ok = false;
                 if (useEleven && eleven.configured()) {
                     std::string err;
                     bool cached = false;
                     const bool codeOk = eleven.languageCodeAccepted();
-                    ok = eleven.synthesize(payload->req, language, tag, pcm48, cached, err);
+                    std::vector<SpeechPiece> parts;
+                    if (pieces)
+                        splitSpeech(payload->req, clauses, parts);
+                    std::string fromText;
+                    if (parts.size() <= 1) {
+                        ok = eleven.synthesize(payload->req, language, tag, pcm48, cached, err);
+                        fromText = cached ? "ElevenLabs (said before)" : "ElevenLabs";
+                    } else {
+                        // Each piece with its silence cut off, and a set pause between them
+                        unsigned saidBefore = 0;
+                        ok = true;
+                        pcm48.clear();
+                        for (const SpeechPiece& part : parts) {
+                            std::vector<int16_t> one;
+                            bool c = false;
+                            if (!eleven.synthesize(part.text, language, tag, one, c, err)) {
+                                ok = false;
+                                break;
+                            }
+                            if (c)
+                                saidBefore++;
+                            Loudness::trimSilence48k(one, -55.0, 10, 40);
+                            pcm48.insert(pcm48.end(), one.begin(), one.end());
+                            const unsigned gap = part.end == SpeechPiece::SENTENCE ? SENTENCE_GAP_MS :
+                                part.end == SpeechPiece::CLAUSE ? CLAUSE_GAP_MS : 0;
+                            pcm48.insert(pcm48.end(), (size_t)gap * 48, (int16_t)0);
+                        }
+                        const unsigned n = parts.size();
+                        if (saidBefore == n)
+                            fromText = "ElevenLabs (said before, " + std::to_string(n) + " pieces)";
+                        else if (saidBefore > 0)
+                            fromText = "ElevenLabs (" + std::to_string(n) + " pieces, " + 
+                                std::to_string(saidBefore) + " said before)";
+                        else
+                            fromText = "ElevenLabs (" + std::to_string(n) + " pieces)";
+                    }
+                    const std::string diskErr = eleven.takeDiskError();
+                    if (!diskErr.empty() && diskErrorsLogged.insert(diskErr).second)
+                        log.error("Speech couldn't be kept on disk: %s", diskErr.c_str());
                     if (codeOk && !eleven.languageCodeAccepted())
                         log.info("ElevenLabs: %s doesn't take a language_code: the text goes without it", 
                             ec.model.c_str());
-                    if (ok)
-                        from = cached ? "ElevenLabs (said before)" : "ElevenLabs";
-                    else
+                    if (ok) {
+                        fromStore = fromText;
+                        from = fromStore.c_str();
+                    } else
                         log.error("ElevenLabs: %s (Piper is used)", err.c_str());
                 }
                 if (!ok) {

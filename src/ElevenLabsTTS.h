@@ -26,12 +26,15 @@
 namespace kc1fsz {
     namespace amp {
 
+class SpeechCache;
+
 /**
  * Speech from ElevenLabs: POST <url>/v1/text-to-speech/<voice>?output_format=
  * pcm_48000 with the API key in xi-api-key, {"text", "model_id"} in the body
  * (and "language_code" for a language other than English, unless the model
- * has refused it), 48 kHz 16-bit mono back. What was said before is kept (the last 64 phrases)
- * so that it isn't paid for again. Not thread-safe (the TTS thread uses it).
+ * has refused it), 48 kHz 16-bit mono back. What was said before is kept (the last 64 phrases,
+ * and on disk with a SpeechCache) so that it isn't paid for again. Not thread-safe (the TTS
+ * thread uses it).
  */
 class ElevenLabsTTS {
 public:
@@ -92,6 +95,19 @@ public:
      */
     bool languageCodeAccepted() const { return _languageCodeOk; }
 
+    /** Speech is also kept here (may be null: only in memory). */
+    void setDiskCache(SpeechCache* c) { _disk = c; }
+
+    /** Why the last speech couldn't be kept on disk (then cleared); empty: it was. */
+    std::string takeDiskError() { std::string e; e.swap(_diskError); return e; }
+
+    /**
+     * What speech is kept under: the model, voice, speed, language and the
+     * words (another voice or speed isn't the same speech).
+     */
+    std::string cacheKey(const std::string& text, const std::string& language,
+        const std::string& tag) const;
+
 private:
 
     // The voice's stored settings (with the speed), when a speed is set
@@ -107,6 +123,8 @@ private:
     std::map<std::string, std::vector<int16_t>> _cache;
     std::deque<std::string> _order;
     static const unsigned CACHE_MAX = 64;
+    SpeechCache* _disk = nullptr;
+    std::string _diskError;
 };
 
     }

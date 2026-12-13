@@ -74,7 +74,7 @@ cc_test echolink-station-test $C/tests/echolink-station-test.cpp $C/Transcoder_G
 cc_test tone-detect-test $C/tests/tone-detect-test.cpp $C/SubAudibleDetector.cpp
 cc_test parrot-summary-test $C/tests/parrot-summary-test.cpp $C/ParrotSummary.cpp
 cc_test node-stats-test $C/tests/node-stats-test.cpp $C/NodeStats.cpp $TOOLS
-cc_test caller-languages-test $C/tests/caller-languages-test.cpp $C/CallCountries.cpp $C/CallerLanguages.cpp $C/NodeDatabase.cpp $C/FileRefresher.cpp $C/ElevenLabsTTS.cpp $TOOLS
+cc_test caller-languages-test $C/tests/caller-languages-test.cpp $C/CallCountries.cpp $C/CallerLanguages.cpp $C/NodeDatabase.cpp $C/FileRefresher.cpp $C/ElevenLabsTTS.cpp $C/SpeechCache.cpp $C/SpeechPieces.cpp $TOOLS
 cc_test poker-test $C/tests/poker-test.cpp $C/Poker.cpp $C/NodeStats.cpp $C/ThreadUtil.cpp $IAX $TRANS $TOOLS itu-g711-codec/src/codec.cpp $CMSIS
 cc_test wav-archive-test $C/tests/wav-archive-test.cpp $C/WavArchive.cpp $TOOLS
 cc_test node-archive-test $C/tests/node-archive-test.cpp $C/NodeArchive.cpp $C/WavArchive.cpp $C/StreamMixer.cpp $C/Resampler.cpp $TOOLS $CMSIS
@@ -82,6 +82,7 @@ cc_test squelch-trim-test $C/tests/squelch-trim-test.cpp $C/SquelchTrim.cpp $C/P
 cc_test call-test $C/tests/call-test.cpp $IAX $TRANS $TOOLS itu-g711-codec/src/codec.cpp $CMSIS
 cc_test parrot-listen-test $C/tests/parrot-listen-test.cpp $IAX $TRANS $TOOLS itu-g711-codec/src/codec.cpp $CMSIS
 cc_test utf8-test $C/tests/utf8-test.cpp
+cc_test speech-cache-test $C/tests/speech-cache-test.cpp $C/SpeechCache.cpp $C/SpeechPieces.cpp
 cc_test codec-assignment-test $C/tests/codec-assignment-test.cpp $C/IAX2Util.cpp \
     $C/Transcoder_G722.cpp $C/Transcoder_Opus.cpp $K/Common.cpp $K/NetUtils.cpp $K/StdPollTimer.cpp \
     $K/linux/StdClock.cpp

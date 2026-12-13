@@ -67,6 +67,69 @@ grep -q "AMP_ELEVENLABS_SPEED=2 isn't from 0.7 to 1.2" $LOG/node.log \
     && python3 -c "import json,sys; r=[json.loads(l) for l in open(sys.argv[1])]; sys.exit(not (len(r)==1 and r[0]['voice_settings'] is None))" $EL \
     && echo "  ok   out of range: logged, and no voice settings sent" || { echo "  FAIL"; cat $EL; fail; }
 
+echo "==== Speech kept on disk (AMP_TTS_CACHE_DIR): paid for once, also after a restart"
+CD=/tmp/e2e/tts-cache
+rm -rf $CD; rm -f $EL
+posts() { python3 -c "import json,sys; print(sum(1 for l in open(sys.argv[1]) if 'get' not in json.loads(l)))" $EL 2>/dev/null || echo 0; }
+texts() { python3 -c "import json,sys; [print(json.loads(l)['text']) for l in open(sys.argv[1]) if 'get' not in json.loads(l)]" $EL; }
+start_node $HUB AMP_IAX_PORT=4570 $ELENV AMP_ELEVENLABS_API_KEY=testkey AMP_TTS_CACHE_DIR=$CD \
+    AMP_GREETING="Welcome to the cache test."
+grep -oE "Speech is kept in .*|Speech is asked for .*" $LOG/node.log | sed 's/^/  log: /'
+grep -q "Speech is kept in $CD: 0 pieces, 0.0 MB of at most 1024 MB" $LOG/node.log \
+    && grep -q "Speech is asked for a sentence or clause at a time" $LOG/node.log \
+    && echo "  ok   logged" || { echo "  FAIL"; fail; }
+greet 4720
+[ "$(posts)" = 1 ] && [ $(ls $CD/*.pcm | wc -l) = 1 ] && echo "  ok   asked for once, kept in a file" \
+    || { echo "  FAIL"; ls -la $CD; cat $EL; fail; }
+start_node $HUB AMP_IAX_PORT=4570 $ELENV AMP_ELEVENLABS_API_KEY=testkey AMP_TTS_CACHE_DIR=$CD \
+    AMP_GREETING="Welcome to the cache test."
+grep -q "Speech is kept in $CD: 1 pieces" $LOG/node.log && echo "  ok   found again at the start" || { echo "  FAIL"; fail; }
+greet 4730
+grep -q "TTS from ElevenLabs (said before)" $LOG/node.log && [ "$(posts)" = 1 ] \
+    && echo "  ok   after a restart: from the disk, not asked for again" || { echo "  FAIL"; cat $EL; fail; }
+L=$(level440 $LOG/greet-4730.log)
+awk -v l="$L" 'BEGIN { exit !(l > -30 && l < -15) }' && echo "  ok   the caller hears it ($L dB at 440 Hz)" || { echo "  FAIL ($L)"; fail; }
+
+echo "==== Sentences and clauses: each asked for once, joined with pauses"
+start_node $HUB AMP_IAX_PORT=4570 $ELENV AMP_ELEVENLABS_API_KEY=testkey AMP_TTS_CACHE_DIR=$CD \
+    AMP_GREETING="Welcome to the cache test. Peak is minus 8db, Average is minus 23db."
+greet 4740
+texts | tail -n +2 > /tmp/e2e/sp-texts.txt
+printf 'Peak is minus 8db,\nAverage is minus 23db.\n' | diff - /tmp/e2e/sp-texts.txt > /dev/null \
+    && grep -q "TTS from ElevenLabs (3 pieces, 1 said before): " $LOG/node.log \
+    && echo "  ok   only the two new pieces asked for: $(paste -sd'|' /tmp/e2e/sp-texts.txt)" \
+    || { echo "  FAIL"; cat /tmp/e2e/sp-texts.txt; grep "TTS from" $LOG/node.log; fail; }
+# 1 s of tone a piece, with 300 + 150 ms between them: 3.45 s of speech in all
+grep -oE "TTS silence trimmed.*" $LOG/node.log | tail -1 | sed 's/^/  log: /'
+start_node $HUB AMP_IAX_PORT=4570 $ELENV AMP_ELEVENLABS_API_KEY=testkey AMP_TTS_CACHE_DIR=$CD \
+    AMP_GREETING="Average is minus 23db. Peak is minus 8db, Welcome to the cache test."
+greet 4750
+N0=$(posts)
+grep -q "TTS from ElevenLabs (said before, 3 pieces)" $LOG/node.log && [ "$N0" = 3 ] \
+    && echo "  ok   the same pieces in another order: nothing asked for" || { echo "  FAIL"; grep "TTS from" $LOG/node.log; fail; }
+
+echo "==== AMP_TTS_PIECES=OFF, =SENTENCES; another speed isn't the same speech; CACHE_DIRECTORY from systemd"
+start_node $HUB AMP_IAX_PORT=4570 $ELENV AMP_ELEVENLABS_API_KEY=testkey AMP_TTS_CACHE_DIR=$CD AMP_TTS_PIECES=OFF \
+    AMP_GREETING="Welcome to the cache test. Peak is minus 8db, Average is minus 23db."
+greet 4760
+[ "$(texts | tail -1)" = "Welcome to the cache test. Peak is minus 8db, Average is minus 23db." ] \
+    && grep -q "Speech is asked for whole" $LOG/node.log && echo "  ok   OFF: the whole text at once" || { echo "  FAIL"; texts | tail -1; fail; }
+start_node $HUB AMP_IAX_PORT=4570 $ELENV AMP_ELEVENLABS_API_KEY=testkey AMP_TTS_CACHE_DIR=$CD AMP_TTS_PIECES=SENTENCES \
+    AMP_GREETING="Welcome to the cache test. Peak is minus 9db, Average is minus 23db."
+greet 4770
+[ "$(texts | tail -1)" = "Peak is minus 9db, Average is minus 23db." ] && grep -q "TTS from ElevenLabs (2 pieces, 1 said before)" $LOG/node.log \
+    && echo "  ok   SENTENCES: the second sentence whole" || { echo "  FAIL"; texts | tail -2; fail; }
+N0=$(posts)
+start_node $HUB AMP_IAX_PORT=4570 $ELENV AMP_ELEVENLABS_API_KEY=testkey AMP_ELEVENLABS_SPEED=1.1 CACHE_DIRECTORY=$CD:/elsewhere \
+    AMP_GREETING="Welcome to the cache test."
+greet 4780
+grep -q "Speech is kept in $CD:" $LOG/node.log && [ "$(posts)" = $((N0 + 1)) ] \
+    && echo "  ok   CACHE_DIRECTORY used; at speed 1.1 it is asked for again" || { echo "  FAIL"; grep "Speech is kept" $LOG/node.log; fail; }
+start_node $HUB AMP_IAX_PORT=4570 $ELENV AMP_ELEVENLABS_API_KEY=testkey AMP_TTS_CACHE_DIR=OFF CACHE_DIRECTORY=$CD \
+    AMP_GREETING="Welcome to the cache test."
+grep -q "Speech is kept in memory only" $LOG/node.log && echo "  ok   OFF: in memory only" || { echo "  FAIL"; fail; }
+rm -f $EL
+
 echo "==== A wrong key: Piper instead, also at -23 LUFS"
 start_node $HUB AMP_IAX_PORT=4570 $ELENV AMP_ELEVENLABS_API_KEY=wrong AMP_GREETING="Welcome to the test"
 greet 4660

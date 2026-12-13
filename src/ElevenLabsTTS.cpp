@@ -15,6 +15,7 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 #include <cctype>
+#include <cstdio>
 #include <cstdlib>
 
 #include <curl/curl.h>
@@ -22,6 +23,7 @@
 #include <nlohmann/json.hpp>
 
 #include "ElevenLabsTTS.h"
+#include "SpeechCache.h"
 
 using namespace std;
 
@@ -205,6 +207,13 @@ bool ElevenLabsTTS::_post(const string& text, const string& language, string& re
     return true;
 }
 
+string ElevenLabsTTS::cacheKey(const string& text, const string& language, const string& tag) const {
+    const string said = tag.empty() ? text : tag + " " + text;
+    char speed[16];
+    snprintf(speed, sizeof(speed), "%.2f", _config.speed);
+    return "1|" + _config.model + "|" + _config.voiceId + "|" + speed + "|" + language + "|" + said;
+}
+
 bool ElevenLabsTTS::synthesize(const string& text, const string& language, const string& tag,
     vector<int16_t>& pcm, bool& cached, string& err) {
     cached = false;
@@ -214,10 +223,23 @@ bool ElevenLabsTTS::synthesize(const string& text, const string& language, const
     }
     const string said = tag.empty() ? text : tag + " " + text;
     // (the same words in another language, or with another tag, aren't the same speech)
-    const string key = language + "|" + said;
+    const string key = cacheKey(text, language, tag);
+    auto remember = [&]() {
+        _cache[key] = pcm;
+        _order.push_back(key);
+        while (_order.size() > CACHE_MAX) {
+            _cache.erase(_order.front());
+            _order.pop_front();
+        }
+    };
     auto hit = _cache.find(key);
     if (hit != _cache.end()) {
         pcm = hit->second;
+        cached = true;
+        return true;
+    }
+    if (_disk && _disk->get(key, pcm)) {
+        remember();
         cached = true;
         return true;
     }
@@ -254,11 +276,12 @@ bool ElevenLabsTTS::synthesize(const string& text, const string& language, const
     pcm.resize(n);
     for (size_t i = 0; i < n; i++)
         pcm[i] = (int16_t)((uint8_t)reply[2 * i] | ((uint8_t)reply[2 * i + 1] << 8));
-    _cache[key] = pcm;
-    _order.push_back(key);
-    while (_order.size() > CACHE_MAX) {
-        _cache.erase(_order.front());
-        _order.pop_front();
+    remember();
+    if (_disk) {
+        // (not kept on disk is only a cost later, not an error now)
+        string diskErr;
+        if (!_disk->put(key, pcm, diskErr))
+            _diskError = diskErr;
     }
     return true;
 }

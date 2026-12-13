@@ -102,7 +102,9 @@ def ok(c, what):
     print(("  ok   " if c else "  FAIL ") + what)
     return c
 good = True
-good &= ok(len(fr) >= 3 and all(x["text"].startswith("FR:") for x in fr),
+# (asked for a sentence or clause at a time: a piece after the first of a translated
+# phrase, ex "Stand by.", doesn't start with the stand-in's "FR:")
+good &= ok(len([x for x in fr if x["text"].startswith("FR:")]) >= 3,
     "French: %d requests with language_code fr, the French text (%s)" % (len(fr), [x["text"][:40] for x in fr]))
 good &= ok(any("FR:Parrot connected" in x["text"] for x in fr), "the first words of the greeting are French too")
 good &= ok(any("FR:Peak is FR:minus" in x["text"] for x in fr), "the numbers' words are from the translation (%s)" %
