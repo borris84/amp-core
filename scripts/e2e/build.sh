@@ -63,6 +63,7 @@ cc_test() {  # name sources...
     [ $rc -ne 0 ] && { grep -E "error" $W/$name-build.log | head; exit 1; }
 }
 cc_test stream-callers-test $C/tests/stream-callers-test.cpp $C/SubAudibleDetector.cpp $IAX $TRANS $TOOLS itu-g711-codec/src/codec.cpp $CMSIS
+cc_test amp-load $C/tools/amp-load.cpp $IAX $TRANS $TOOLS itu-g711-codec/src/codec.cpp $CMSIS
 cc_test stream-test $C/tests/stream-test.cpp $C/StreamMixer.cpp $C/StreamConfig.cpp $C/Mp3Encoder.cpp \
     $C/Resampler.cpp $CMSIS -lmp3lame
 cc_test stats-counters-test $C/tests/stats-counters-test.cpp $C/StatsTask.cpp $TOOLS

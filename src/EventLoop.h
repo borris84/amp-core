@@ -37,6 +37,19 @@ public:
         Runnable2** tasks, unsigned taskCount,
         std::function<bool(Log& log, Clock& clock)> cb = nullptr,
         bool trace = false);    
+
+    /**
+     * Logs how busy the loop is every 10 seconds: the share of the time it was
+     * working (not waiting), its average and slowest pass, how many passes took
+     * over 20 ms (the audio frame), and how late the 20 ms tick ran at worst.
+     * A loop that is busy most of the time, or whose passes or tick go over 20 ms,
+     * can't keep up with the audio.
+     */
+    static void setStatsLog(bool on) { _statsLog = on; }
+
+private:
+
+    static bool _statsLog;
 };
 
 }

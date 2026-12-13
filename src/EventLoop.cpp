@@ -15,6 +15,7 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 #include <algorithm>
+#include <vector>
 
 #ifdef _WIN32
 #include <winsock2.h>
@@ -30,6 +31,8 @@
 #include "EventLoop.h"
 
 namespace kc1fsz {
+
+bool EventLoop::_statsLog = false;
 
 void EventLoop::run(Log& log, Clock& clock, 
     Runnable** tasks1, unsigned task1Count,
@@ -52,7 +55,11 @@ void EventLoop::run(Log& log, Clock& clock,
     unsigned long loopCount = 0;   
     unsigned long maxLateUs = 0;
 
-    unsigned long usedUs[16] = { 0 };
+    unsigned long passesOver20Ms = 0;
+    uint64_t statsStartUs = clock.timeUs();
+
+    // (one for each task: a program can have any number of them)
+    std::vector<unsigned long> usedUs(std::max(taskCount, task1Count) + 1, 0);
 
     // IMPORTANT POINT: THIS IS THE ACTUAL EVENT LOOP OF THE APPLICATION. THIS
     // WHILE LOOP WILL NEVER EXIT!
@@ -177,13 +184,28 @@ void EventLoop::run(Log& log, Clock& clock,
         if (trace && workTimeUs > 10000)
             log.info("Loop time %lu us", workTimeUs);
         
+        if (workTimeUs > 20000)
+            passesOver20Ms++;
+
         if (workTimeUs > slowestLoopUs) {
             slowestLoopUs = workTimeUs;
             if (trace && slowestLoopUs > 5000)
                 log.info("Slowest loop %lu us", slowestLoopUs);
         }
 
-        if (trace && showStats) {
+        if (_statsLog && showStats) {
+            const uint64_t nowUs = clock.timeUs();
+            const double spanUs = (double)std::max((uint64_t)1, nowUs - statsStartUs);
+            log.info("Loop: %.1f%% busy, passes %.2f ms on average, slowest %.1f ms, %lu over 20 ms, "
+                "20 ms tick up to %.1f ms late",
+                100.0 * totalWorkUs / spanUs, 
+                loopCount ? totalWorkUs / 1000.0 / loopCount : 0.0,
+                slowestLoopUs / 1000.0, passesOver20Ms, maxLateUs / 1000.0);
+        }
+
+        if ((trace || _statsLog) && showStats) {
+            statsStartUs = clock.timeUs();
+            passesOver20Ms = 0;
             // Internal stats
             //log.info("AvgPoll: %6lu, AvgWork: %6lu, MaxWork: %6lu, MaxLate: %6lu", 
             //    totalPollUs / loopCount,
