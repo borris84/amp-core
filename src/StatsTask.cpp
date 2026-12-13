@@ -15,6 +15,8 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 #include <iostream>
+#include <cstring>
+#include <algorithm>
 
 #include "kc1fsz-tools/Log.h"
 #include "kc1fsz-tools/Clock.h"
@@ -48,14 +50,17 @@ static const uint32_t KEY_POST_MIN_INTERVAL_MS = 1000;
 std::string StatsTask::formatReport(const char* url, const char* node, 
     time_t now, unsigned seq, const char* nodes, const char* version, 
     long uptimeSec, const amp::StatsCounters::Snapshot& s) {
-    char msg[2048];
-    snprintf(msg, sizeof(msg), 
+    // The list of nodes is as long as the calls are many (about 8 characters
+    // a call): the rest fits in 1 KB
+    std::string msg(strlen(url) + strlen(nodes) + strlen(version) + strlen(node) + 1024, '\0');
+    const int n = snprintf(msg.data(), msg.size(), 
         "%s?node=%s&time=%ld&seqno=%u&nodes=%s&apprptvers=%s&apprptuptime=%ld"
         "&totalkerchunks=%u&totalkeyups=%u&totaltxtime=%llu&timeouts=%u"
         "&totalexecdcommands=%u&keyed=%d&keytime=%u",
         url, node, (long)now, seq, nodes, version, uptimeSec,
         s.totalKerchunks, s.totalKeyups, (unsigned long long)(s.totalTxMs / 1000), 
         s.timeouts, s.totalExecdCommands, s.keyed ? 1 : 0, s.keyTimeSec);
+    msg.resize(n > 0 ? std::min((size_t)n, msg.size() - 1) : 0);
     return msg;
 }
 

@@ -1209,9 +1209,10 @@ void Bridge::tenSecTick() {
     if (_stats)
         _stats->setNodeList(connectList.str());
 
-    if (!connectList.items().empty()) {
-
-        const string linkReport = connectList.str();
+    // (Not when the list is too long for a MessageCarrier, which is what a queue
+    // to another thread holds: a few hundred calls. The stats read _stats.)
+    const string linkReport = connectList.str();
+    if (!connectList.items().empty() && linkReport.length() + 1 <= MessageCarrier::capacity()) {
 
         // Make a message that will be picked up by something that can forward it 
         // on to the stats server.

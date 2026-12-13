@@ -154,6 +154,9 @@ public:
 
     virtual const uint8_t* body() const { return _body; }
 
+    // The most a MessageCarrier holds (it asserts on more)
+    static constexpr unsigned capacity() { return MAX_SIZE; }
+
     void clear();
 
 protected:

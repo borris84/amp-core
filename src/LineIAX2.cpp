@@ -213,9 +213,35 @@ int LineIAX2::open(short addrFamily, int listenPort) {
     }
 
 #ifndef _WIN32
-    optval = IAX_SOCKET_SNDBUF_BYTES;
+    optval = _txSocketBufferAsk ? _txSocketBufferAsk : IAX_SOCKET_SNDBUF_BYTES;
     if (setsockopt(iaxSockFd, SOL_SOCKET, SO_SNDBUF, (const char*)&optval, sizeof(optval)) == -1) {
         _log.error("Failed to adjust socket send buffer");
+    }
+    if (_rxSocketBufferAsk) {
+        optval = _rxSocketBufferAsk;
+        if (setsockopt(iaxSockFd, SOL_SOCKET, SO_RCVBUF, (const char*)&optval, sizeof(optval)) == -1)
+            _log.error("Failed to adjust socket receive buffer");
+    }
+    // Linux reports double what it was given (the rest is its bookkeeping),
+    // and gives at most net.core.rmem_max / wmem_max
+    if (_rxSocketBufferAsk || _txSocketBufferAsk) {
+        int got[2] = { 0, 0 };
+        const int opt[2] = { SO_RCVBUF, SO_SNDBUF };
+        const unsigned ask[2] = { _rxSocketBufferAsk,
+            _txSocketBufferAsk ? _txSocketBufferAsk : (unsigned)IAX_SOCKET_SNDBUF_BYTES };
+        for (unsigned i = 0; i < 2; i++) {
+            socklen_t len = sizeof(got[i]);
+            if (getsockopt(iaxSockFd, SOL_SOCKET, opt[i], &got[i], &len) < 0)
+                got[i] = 0;
+        }
+        _log.info("IAX socket buffers: receive %d KB, send %d KB", got[0] / 1024, got[1] / 1024);
+        for (unsigned i = 0; i < 2; i++) {
+            if (ask[i] && got[i] > 0 && (unsigned)got[i] < ask[i])
+                _log.info("The IAX socket's %s buffer is %d KB of the %u KB asked for: raise it with "
+                    "sysctl -w net.core.%s=%u (and in /etc/sysctl.d/ to keep it)",
+                    i == 0 ? "receive" : "send", got[i] / 1024, ask[i] / 1024,
+                    i == 0 ? "rmem_max" : "wmem_max", ask[i]);
+        }
     }
 
     // Get the current send buffer size

@@ -343,6 +343,16 @@ public:
     void setTrace(bool a) { _trace = a; }
     void setCapture(bool a) { _captureEnabled = a; }
 
+    /**
+     * The sizes asked for the IAX socket's receive and send buffers, for a
+     * server with many calls (0 leaves the system's default receive buffer,
+     * and the built-in 512 KB send buffer). Call before open(). The kernel
+     * caps them at net.core.rmem_max / wmem_max: open() logs what it got.
+     */
+    void setSocketBuffers(unsigned rxBytes, unsigned txBytes) {
+        _rxSocketBufferAsk = rxBytes; _txSocketBufferAsk = txBytes;
+    }
+
     unsigned getActiveCalls() const;
 
     void processManagementCommand(const char* msg);
@@ -648,6 +658,9 @@ private:
     int _iaxSockFd = -1;
     // The size of the transmit buffer as reported by the kernel
     unsigned _txSocketBufferSize = 0;
+    // What setSocketBuffers() asked for (0 = the default)
+    unsigned _rxSocketBufferAsk = 0;
+    unsigned _txSocketBufferAsk = 0;
 
     // Used to assign unique IDs to the calls.  Starting at 100
     // because call ID 1 may have special significance on 

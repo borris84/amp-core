@@ -2,7 +2,7 @@
 # amp-load (the hub load test): calls come up, the audio of the ones talking
 # reaches the others, the RESULT line and the CSV row; the calls are hung up at
 # the end (another run right after gets all its places); and the hub's main loop
-# timing with AMP_LOOP_STATS=ON.
+# timing with AMP_LOOP_STATS=ON; AMP_MAX_CALLS above 128.
 . /e2e/common.sh
 export AMP_HTTP_PORT=0 AMP_NET_TEST_BIND_ADDR4=0.0.0.0
 LOAD=$W/bin/amp-load
@@ -44,5 +44,18 @@ echo "==== The CSV, and the hub's loop timing"
 grep -oE "Loop: .*" $LOG/node.log | tail -2 | sed 's/^/  hub: /'
 grep -qE "Loop: [0-9.]+% busy, passes [0-9.]+ ms on average, slowest [0-9.]+ ms, [0-9]+ over 20 ms, 20 ms tick up to [0-9.]+ ms late" \
     $LOG/node.log && echo "  ok   the hub logs its loop timing" || { echo "  FAIL"; fail; }
+
+echo "==== AMP_MAX_CALLS=300: 260 calls (u-law), one talking"
+# (Past about 240 calls the list of nodes is too long for the queue to the stats
+# thread: the stats read it from the counters instead, and nothing asserts)
+start_node $HUB AMP_IAX_PORT=4570 AMP_MAX_CALLS=300 AMP_CODEC_PRIORITY=ulaw
+grep -q "Call capacity: 300" $LOG/node.log && echo "  ok   300 calls" || { echo "  FAIL"; grep -i capacity $LOG/node.log; fail; }
+grep -E "IAX socket buffers|IAX socket's" $LOG/node.log | sed 's/^.*\] */  hub: /'
+grep -q "IAX socket buffers: receive" $LOG/node.log && echo "  ok   bigger socket buffers asked for" || { echo "  FAIL"; fail; }
+run many --calls 260 --codec ulaw --talkers 1 --rate 50 --first-node 3001 --seconds 15
+kill -0 $NODE_PID 2>/dev/null && echo "  ok   the hub is still running" || { echo "  FAIL the hub stopped"; fail; }
+start_node $HUB AMP_IAX_PORT=4570 AMP_MAX_CALLS=5000
+grep -q "AMP_MAX_CALLS=5000 isn't 2 to 1000: 128 it is" $LOG/node.log && grep -q "Call capacity: 128" $LOG/node.log \
+    && echo "  ok   AMP_MAX_CALLS out of range: 128" || { echo "  FAIL"; grep -i "capacity\|MAX_CALLS" $LOG/node.log; fail; }
 
 finish
