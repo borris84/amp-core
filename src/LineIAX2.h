@@ -86,6 +86,34 @@ public:
 };
 
 /**
+ * A user that logs in with its own name and secret (MD5), like a [user] in
+ * Asterisk's iax.conf: an IAX client (a phone app, iaxRpt, DVSwitch Mobile in
+ * IAX mode...) that calls a node directly, without App Authentication.
+ */
+struct LocalIAXUser {
+    std::string secret;
+    // Who the user is on the node (the greeting, the link list, the logs). Empty:
+    // the callsign in the caller ID (for a login that several people share)
+    std::string callsign;
+    // With the caller ID's callsign, only these are let in (empty: any)
+    std::vector<std::string> callsigns;
+    // The nodes that the user may call (empty: all of them)
+    std::vector<std::string> nodes;
+    // Off for clients that can't do call tokens (Asterisk's requirecalltoken=no)
+    bool callToken = true;
+};
+
+/**
+ * Where the local IAX users come from. find() and any() are called from the
+ * LineIAX2's own thread.
+ */
+class LocalIAXUsers {
+public:
+    virtual bool any() = 0;
+    virtual bool find(const char* name, LocalIAXUser& user) = 0;
+};
+
+/**
  * Used to validate AllStarLink "App Authentication" (ASL002) tokens. An app
  * (ex: RepeaterPhone, DVSwitch Mobile) obtains a one-time token from the ASL 
  * API and passes "TOKEN/CALLSIGN" in the CALLING_NAME IE. The node asks the 
@@ -248,6 +276,28 @@ public:
     void setNodeAuthMode(const std::string& node, int mode) { _nodeAuth[node] = mode; }
     /** Private nodes (rpt.conf's [nodes]): called at their URI, let in from their host. */
     void setPrivateNodes(amp::PrivateNodes* p) { _privateNodes = p; }
+
+    /**
+     * Local IAX users (LocalIAXUser): they log in with their own name and
+     * secret, call one of the nodes and are known by their callsign. They can
+     * also register (REGREQ), so that a client that registers is answered.
+     */
+    void setLocalUsers(LocalIAXUsers* u) { _localUsers = u; }
+
+    /**
+     * The callsign in a caller ID ("N2DYI", "n2dyi Dustin", "N2DYI-P"): the
+     * first word, in capitals, up to anything that isn't a letter, a digit or
+     * '/'. Empty when it doesn't look like a callsign (a letter and a digit, 3
+     * to 10 characters).
+     */
+    static std::string callsignOf(const char* callerId);
+
+    struct Registration {
+        sockaddr_storage addr;
+        uint64_t expiresMs = 0;
+    };
+    // The local users registered now, by name
+    std::map<std::string, Registration> registrations() const;
 
     /**
      * Who may connect to which node (allow/deny lists): asked for each 
@@ -495,6 +545,9 @@ public:
         // App Authentication (ASL002). These are plain arrays since the 
         // token (64 hex characters) doesn't fit in a fixedstring.
         bool appClient = false;
+        // A local IAX user (LocalIAXUser) and who it is on the node
+        bool localUser = false;
+        fixedstring localUserIdentity;
         // A trunk call between Ampersand hubs (logged in as the trunk user), and
         // for a channel call the channel (0: the main trunk call, or not a trunk)
         bool trunk = false;
@@ -621,6 +674,10 @@ private:
     std::map<std::string, std::string> _backdoorOf;
     std::map<std::string, int> _nodeAuth;
     amp::PrivateNodes* _privateNodes = nullptr;
+    LocalIAXUsers* _localUsers = nullptr;
+    std::map<std::string, Registration> _registrations;
+    // Makes the registration challenges (nothing is kept until they are answered)
+    std::string _regSalt;
     static bool _isLoopback(const sockaddr& a);
     bool _linkReports = true;
     Admission _admission;
@@ -733,6 +790,9 @@ private:
      * call.password must already contain the shared secret.
      */
     void _sendMD5AuthReq(Call& call);
+    void _handleRegistration(const IAX2FrameFull& frame, const sockaddr& peerAddr);
+    std::string _regChallenge(const char* addr, uint64_t bucket) const;
+    bool _callTokenWaived(const IAX2FrameFull& frame);
 
     /**
      * Reads a CODEC IE pair (32-bit and 64-bit versions). See

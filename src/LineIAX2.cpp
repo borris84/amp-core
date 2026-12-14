@@ -46,6 +46,8 @@ struct udphdr {
 #include <cmath>
 #include <iostream>
 #include <algorithm>
+#include <random>
+#include <ctime>
 
 #include "kc1fsz-tools/Common.h"
 #include "kc1fsz-tools/NetUtils.h"
@@ -792,6 +794,15 @@ void LineIAX2::_processFullFrame(const uint8_t* potentiallyDangerousBuf,
         }
     }
 
+    // A local IAX user's registration (with any call number: it doesn't start
+    // a call, and nothing is kept until it's answered)
+    if (frame.getType() == FrameType::IAX2_TYPE_IAX &&
+        (frame.getSubclass() == IAXSubclass::IAX2_SUBCLASS_IAX_REGREQ ||
+         frame.getSubclass() == IAXSubclass::IAX2_SUBCLASS_IAX_REGREL)) {
+        _handleRegistration(frame, peerAddr);
+        return;
+    }
+
     // Determine whether we are associated with an existing call or not
     uint16_t destCallId = frame.getDestCallId();
 
@@ -806,7 +817,7 @@ void LineIAX2::_processFullFrame(const uint8_t* potentiallyDangerousBuf,
 
             // The very first level of authentication uses the calltoken protocol
             // to validate the caller's source IP address.
-            if (_authorizeWithCalltoken) {
+            if (_authorizeWithCalltoken && !_callTokenWaived(frame)) {
 
                 // Create a token relevant to this NEW request
                 char tokenClear[128];
@@ -880,6 +891,16 @@ void LineIAX2::_processFullFrame(const uint8_t* potentiallyDangerousBuf,
             }
             const bool isAppCall = appUser;
 
+            // A local IAX user (any name but radio, the app user and the trunk
+            // user, found in the users)
+            LocalIAXUser localUser;
+            bool isLocalUser = false;
+            if (!appUser && _localUsers && 
+                frame.getIE_str(IEType::IAX2_IE_USERNAME, temp, sizeof(temp)) &&
+                strcmp(temp, "radio") != 0 && 
+                (_trunkUser.empty() || strcmp(temp, _trunkUser.c_str()) != 0))
+                isLocalUser = _localUsers->find(temp, localUser);
+
             // IMPORTANT: The target number comes in with a leading "3"
             // which is removed here.
             fixedstring targetNumber;
@@ -916,7 +937,8 @@ void LineIAX2::_processFullFrame(const uint8_t* potentiallyDangerousBuf,
             fixedstring callingNumber;
             if (frame.getIE_str(IEType::IAX2_IE_CALLING_NUMBER, temp, 33))
                 callingNumber = temp;
-            else {
+            // (an IAX client may not send one)
+            else if (!isLocalUser) {
                 _log.error("No calling number provided");
                 _sendREJECT(destCallId, peerAddr, "Calling number missing");
                 return;
@@ -934,9 +956,46 @@ void LineIAX2::_processFullFrame(const uint8_t* potentiallyDangerousBuf,
                 return;
             }
 
+            // A local user: the nodes it may call, and who it is (its callsign,
+            // or the one in its caller ID). The secret is checked below.
+            std::string localIdentity;
+            if (isLocalUser) {
+                char user[33] = { 0 };
+                frame.getIE_str(IEType::IAX2_IE_USERNAME, user, sizeof(user));
+                if (!localUser.nodes.empty() && std::find(localUser.nodes.begin(), 
+                        localUser.nodes.end(), targetNumber.c_str()) == localUser.nodes.end()) {
+                    _log.info("Local user %s may not call %s", user, targetNumber.c_str());
+                    _sendREJECT(destCallId, peerAddr, "Wrong number");
+                    return;
+                }
+                if (!localUser.callsign.empty())
+                    localIdentity = localUser.callsign;
+                else {
+                    char callerName[80] = { 0 };
+                    frame.getIE_str(IEType::IAX2_IE_CALLING_NAME, callerName, sizeof(callerName));
+                    localIdentity = callsignOf(callerName);
+                    if (localIdentity.empty())
+                        localIdentity = callsignOf(callingNumber.c_str());
+                    if (localIdentity.empty() && localUser.callsigns.empty()) {
+                        // Nothing better than the user's name
+                        localIdentity = user;
+                        for (auto& ch : localIdentity) ch = toupper((unsigned char)ch);
+                    }
+                    if (localIdentity.empty() || (!localUser.callsigns.empty() && 
+                        std::find(localUser.callsigns.begin(), localUser.callsigns.end(), 
+                            localIdentity) == localUser.callsigns.end())) {
+                        _log.info("Local user %s with the caller ID \"%s\" / \"%s\": %s", user, 
+                            callerName, callingNumber.c_str(), localIdentity.empty() ?
+                            "no callsign in it, refused" : "not one of its callsigns, refused");
+                        _sendREJECT(destCallId, peerAddr, "Not allowed");
+                        return;
+                    }
+                }
+            }
+
             // NOTE: The source check doesn't apply to apps since they don't
             // have a node number.
-            if (!isAppCall && _sourceAuthorizer &&
+            if (!isAppCall && !isLocalUser && _sourceAuthorizer &&
                 !_sourceAuthorizer->isAuthorized(callingNumber.c_str())) {
                 _log.info("Call from %s rejected", callingNumber.c_str());
                 _sendREJECT(destCallId, peerAddr, "UNKNOWN");
@@ -1111,6 +1170,11 @@ void LineIAX2::_processFullFrame(const uint8_t* potentiallyDangerousBuf,
             call.callingName = callingName;
             call.trunkChannel = trunkChannel;
             call.trunk = !_trunkUser.empty() && !_trunkSecret.empty() && callingUser == _trunkUser.c_str();
+            if (isLocalUser) {
+                call.localUser = true;
+                call.localUserIdentity = localIdentity.c_str();
+                call.password = localUser.secret.c_str();
+            }
             // A node can have its own authentication mode (AMP_NODE<n>_AUTHMODE), a
             // back door number its node's
             {
@@ -1169,6 +1233,12 @@ void LineIAX2::_processFullFrame(const uint8_t* potentiallyDangerousBuf,
                 _log.info("Trunk call from %s%s", callingNumber.c_str(), 
                     call.trunkChannel ? (" for channel " + std::to_string(call.trunkChannel)).c_str() : "");
                 call.password = _trunkSecret.c_str();
+                _sendMD5AuthReq(call);
+            }
+            // A local user always gives its secret (whatever the node's mode)
+            else if (call.localUser) {
+                _log.info("Local user %s (%s): checking its secret", callingUser.c_str(),
+                    call.localUserIdentity.c_str());
                 _sendMD5AuthReq(call);
             }
             else if (call.appClient) {
@@ -1538,6 +1608,14 @@ void LineIAX2::_processFullFrame(const uint8_t* potentiallyDangerousBuf,
                         if (untrustedCall.appClient) {
                             // The MD5 secret is public, the token is what matters
                             untrustedCall.setState(Call::State::STATE_APPAUTH_REQUESTED);
+                        } else if (untrustedCall.localUser) {
+                            // Known by its callsign from now on (like an app)
+                            _log.info("Call %u is local user %s, as %s", destCallId,
+                                untrustedCall.callUser.c_str(), untrustedCall.localUserIdentity.c_str());
+                            untrustedCall.remoteNumber = untrustedCall.localUserIdentity;
+                            untrustedCall.callingName = untrustedCall.localUserIdentity;
+                            untrustedCall.setState(Call::State::STATE_CALLER_VALIDATED);
+                            untrustedCall.isRegistered = true;
                         } else {
                             untrustedCall.setState(Call::State::STATE_CALLER_VALIDATED);
                             untrustedCall.isRegistered = true;
@@ -1545,9 +1623,10 @@ void LineIAX2::_processFullFrame(const uint8_t* potentiallyDangerousBuf,
                     }
                     else {
                         // App callers and trunks must always pass (see STATE_APPAUTH_FAILED)
-                        if (untrustedCall.authRequired || untrustedCall.appClient || untrustedCall.trunk) {
+                        if (untrustedCall.authRequired || untrustedCall.appClient || untrustedCall.trunk ||
+                            untrustedCall.localUser) {
                             _log.info("Call %u authentication failed", destCallId);
-                            if (untrustedCall.appClient || untrustedCall.trunk)
+                            if (untrustedCall.appClient || untrustedCall.trunk || untrustedCall.localUser)
                                 _rejectCall(untrustedCall, "Authentication failed");
                             return;
                         }
@@ -2812,12 +2891,25 @@ void LineIAX2::_progressCallee(Call& call) {
         // checked with their own secret instead.
         if (_admission && call.side == Call::Side::SIDE_CALLED && !call.trunk) {
             std::string why;
-            if (!_admission(call.localNumber.c_str(), call.appClient, call.remoteNumber.c_str(), why)) {
+            if (!_admission(call.localNumber.c_str(), call.appClient || call.localUser, 
+                call.remoteNumber.c_str(), why)) {
                 _log.info("Call %u to %s refused: %s", call.localCallId, call.localNumber.c_str(), 
                     why.c_str());
                 _rejectCall(call, "Not allowed");
                 return;
             }
+        }
+
+        // A local user that calls again (ex: its network changed) replaces its
+        // call that is still up (that would otherwise stay until it timed out)
+        if (call.localUser) {
+            const unsigned id = call.localCallId;
+            const std::string who = call.remoteNumber.c_str(), node = call.localNumber.c_str();
+            _dropIf([id, &who, &node](const Call& c) {
+                return c.localCallId != id && c.localUser && 
+                    (c.state == Call::State::STATE_LINKED || c.state == Call::State::STATE_UP) &&
+                    who == c.remoteNumber.c_str() && node == c.localNumber.c_str();
+            });
         }
 
         // Send the ACCEPT message
@@ -2844,7 +2936,8 @@ void LineIAX2::_progressCallee(Call& call) {
         payload.codec = call.codec;
         payload.startMs = call.localStartMs;
         payload.sourceAddrValidated = call.isRegistered;
-        payload.appClient = call.appClient;
+        // (a local user is a station without a node number, as an app is)
+        payload.appClient = call.appClient || call.localUser;
         payload.backdoor = call.backdoor;
         strcpyLimited(payload.localNumber, call.localNumber.c_str(), sizeof(payload.localNumber));
         strcpyLimited(payload.remoteNumber, call.remoteNumber.c_str(), sizeof(payload.remoteNumber));
@@ -3153,7 +3246,7 @@ void LineIAX2::_rejectCall(Call& call, const char* cause) {
         call.outSeqNo, call.expectedInSeqNo, 
         FrameType::IAX2_TYPE_IAX, IAXSubclass::IAX2_SUBCLASS_IAX_REJECT);
     // See section 8.6.21
-    frame.addIE_str(0x31, cause);
+    frame.addIE_str(IEType::IAX2_IE_CAUSE, cause);
     _sendFrameToPeer(frame, call);
     _terminateCall(call);
 }
@@ -3162,8 +3255,11 @@ void LineIAX2::_sendMD5AuthReq(Call& call) {
     // MD5 method
     call.authMethod = 0x02;
     // Make a challenge nonce that uses some things that are unique to the call
-    char challenge[32];
-    snprintf(challenge, sizeof(challenge), "%u%u", call.localCallId, call.localStartMs);
+    // (and a random part: a local user's secret is only as safe as this is new)
+    char challenge[40];
+    static std::mt19937 rng(std::random_device{}());
+    snprintf(challenge, sizeof(challenge), "%u%u%09u", call.localCallId, call.localStartMs,
+        (unsigned)(rng() % 1000000000u));
     call.authChallenge = challenge;
 
     IAX2FrameFull authreqFrame;
@@ -3200,7 +3296,7 @@ void LineIAX2::_sendREJECT(uint16_t destCall, const sockaddr& peerAddr, const ch
     IAX2FrameFull frame;
     frame.setHeader(0, destCall, 0, 0, 0, 6, 6);
     // See section 8.6.21
-    frame.addIE_str(0x31, cause);
+    frame.addIE_str(IEType::IAX2_IE_CAUSE, cause);
     _sendFrameToPeer(frame, peerAddr);
 }
 
@@ -3657,6 +3753,8 @@ void LineIAX2::Call::reset() {
     authMethod = 0;
     authChallenge.clear();
     appClient = false;
+    localUser = false;
+    localUserIdentity.clear();
     trunk = false;
     trunkChannel = 0;
     backdoor = false;
@@ -3934,6 +4032,171 @@ void LineIAX2::Call::dtmfGen(Log& log, Clock& clock, LineIAX2& line, char symbol
         dispenseElapsedMs(clock), 
         outSeqNo, expectedInSeqNo, FrameType::IAX2_TYPE_DTMF2, symbol);
     line._sendFrameToPeer(frame, *this);
+}
+
+
+// ----- Local IAX users ------------------------------------------------------
+
+static std::string md5Hex(const std::string& text) {
+    MD5_CTX ctx;
+    MD5Init(&ctx);
+    MD5Update(&ctx, (unsigned char*)text.c_str(), text.size());
+    unsigned char hashed[16];
+    char hex[33];
+    MD5Final(hashed, &ctx);
+    MD5DigestToText(hashed, hex);
+    return hex;
+}
+
+std::string LineIAX2::callsignOf(const char* callerId) {
+    if (!callerId)
+        return "";
+    while (*callerId == ' ' || *callerId == '"')
+        callerId++;
+    std::string c;
+    for (const char* p = callerId; *p && (isalnum((unsigned char)*p) || *p == '/'); p++)
+        c += (char)toupper((unsigned char)*p);
+    bool letter = false, digit = false;
+    for (char ch : c) {
+        if (isalpha((unsigned char)ch)) letter = true;
+        if (isdigit((unsigned char)ch)) digit = true;
+    }
+    if (c.size() < 3 || c.size() > 10 || !letter || !digit)
+        return "";
+    return c;
+}
+
+std::map<std::string, LineIAX2::Registration> LineIAX2::registrations() const {
+    std::map<std::string, Registration> r;
+    for (const auto& e : _registrations)
+        if (_clock.timeMs() < e.second.expiresMs)
+            r.insert(e);
+    return r;
+}
+
+bool LineIAX2::_callTokenWaived(const IAX2FrameFull& frame) {
+    char user[33];
+    LocalIAXUser u;
+    return _localUsers && frame.getIE_str(IEType::IAX2_IE_USERNAME, user, sizeof(user)) &&
+        strcmp(user, "radio") != 0 && strcmp(user, APPAUTH_USER) != 0 &&
+        _localUsers->find(user, u) && !u.callToken;
+}
+
+// A challenge that the hub can make again when it is answered, from the
+// caller's address and the half minute it was made in
+std::string LineIAX2::_regChallenge(const char* addr, uint64_t bucket) const {
+    return md5Hex(_regSalt + "|" + addr + "|" + std::to_string(bucket)).substr(0, 16);
+}
+
+/**
+ * REGREQ / REGREL from a local IAX user (RFC 5456 6.3): the first comes
+ * without an answer and is sent a REGAUTH with a challenge, the second with
+ * the MD5 of the challenge and the secret, and is sent a REGACK (or REGREJ).
+ * Registering doesn't let a user call: every call gives the secret too. It
+ * answers a client that wants to register, and says where it is.
+ */
+void LineIAX2::_handleRegistration(const IAX2FrameFull& frame, const sockaddr& peerAddr) {
+
+    if (!_localUsers || !_localUsers->any())
+        return;
+    if (_regSalt.empty()) {
+        std::random_device rd;
+        _regSalt = std::to_string(rd()) + std::to_string(rd()) + std::to_string(_startTime);
+    }
+
+    const bool release = frame.getSubclass() == IAXSubclass::IAX2_SUBCLASS_IAX_REGREL;
+    char addr[80];
+    formatIPAddrAndPort(peerAddr, addr, sizeof(addr));
+
+    // The reply goes back in the client's own exchange
+    auto reply = [&frame](IAXSubclass sub, IAX2FrameFull& f) {
+        f.setHeader(1, frame.getSourceCallId(), frame.getTimeStamp(), 
+            frame.getISeqNo(), frame.getOSeqNo() + 1, FrameType::IAX2_TYPE_IAX, sub);
+    };
+    auto reject = [this, &reply, &peerAddr](const char* why) {
+        IAX2FrameFull f;
+        reply(IAXSubclass::IAX2_SUBCLASS_IAX_REGREJ, f);
+        f.addIE_str(IEType::IAX2_IE_CAUSE, why);
+        _sendFrameToPeer(f, peerAddr);
+    };
+
+    char user[33] = { 0 };
+    if (!frame.getIE_str(IEType::IAX2_IE_USERNAME, user, sizeof(user)) || !user[0]) {
+        reject("No user name");
+        return;
+    }
+    const uint64_t bucket = (uint64_t)time(0) / 30;
+
+    char answer[40] = { 0 };
+    if (!frame.getIE_str(IEType::IAX2_IE_MD5_RESULT, answer, sizeof(answer)) || !answer[0]) {
+        // (a challenge for a name that isn't known too: who is a user isn't told)
+        IAX2FrameFull f;
+        reply(IAXSubclass::IAX2_SUBCLASS_IAX_REGAUTH, f);
+        f.addIE_uint16(IEType::IAX2_IE_AUTHMETHODS, 0x02);
+        f.addIE_str(IEType::IAX2_IE_CHALLENGE, _regChallenge(addr, bucket).c_str());
+        f.addIE_str(IEType::IAX2_IE_USERNAME, user);
+        _sendFrameToPeer(f, peerAddr);
+        return;
+    }
+
+    LocalIAXUser u;
+    bool good = false;
+    if (_localUsers->find(user, u)) {
+        for (uint64_t b : { bucket, bucket - 1 })
+            if (strcasecmp(answer, md5Hex(_regChallenge(addr, b) + u.secret).c_str()) == 0)
+                good = true;
+    }
+    if (!good) {
+        _log.info("Registration of %s from %s refused", user, addr);
+        reject("Registration refused");
+        return;
+    }
+
+    // Like Asterisk's minregexpire/maxregexpire (60 s and 3600 s)
+    uint16_t refresh = 60;
+    frame.getIE_uint16(IEType::IAX2_IE_REFRESH, &refresh);
+    refresh = std::min<uint16_t>(3600, std::max<uint16_t>(60, refresh));
+
+    // (and the ones that ran out are forgotten)
+    for (auto it = _registrations.begin(); it != _registrations.end(); )
+        it = _clock.timeMs() >= it->second.expiresMs + 60000 ? _registrations.erase(it) : std::next(it);
+
+    auto it = _registrations.find(user);
+    if (release) {
+        if (it != _registrations.end()) {
+            _log.info("Local user %s is no longer registered (from %s)", user, addr);
+            _registrations.erase(it);
+        }
+        refresh = 0;
+    } else {
+        char was[80] = { 0 };
+        const bool known = it != _registrations.end() && _clock.timeMs() < it->second.expiresMs;
+        if (known)
+            formatIPAddrAndPort((const sockaddr&)it->second.addr, was, sizeof(was));
+        if (!known || strcmp(was, addr) != 0)
+            _log.info("Local user %s registered from %s (again every %u s)", user, addr, refresh);
+        Registration& r = _registrations[user];
+        memset(&r.addr, 0, sizeof(r.addr));
+        memcpy(&r.addr, &peerAddr, getIPAddrSize(peerAddr));
+        r.expiresMs = _clock.timeMs() + refresh * 1000ULL;
+    }
+
+    IAX2FrameFull f;
+    reply(IAXSubclass::IAX2_SUBCLASS_IAX_REGACK, f);
+    f.addIE_str(IEType::IAX2_IE_USERNAME, user);
+    // RFC 5456 8.6.28: the year from 2000, month, day, hour, minute, second / 2
+    const time_t now = time(0);
+    struct tm t;
+    localtime_r(&now, &t);
+    f.addIE_uint32(IEType::IAX2_IE_DATETIME, 
+        ((uint32_t)(t.tm_year - 100) << 25) | ((uint32_t)(t.tm_mon + 1) << 21) |
+        ((uint32_t)t.tm_mday << 16) | ((uint32_t)t.tm_hour << 11) | 
+        ((uint32_t)t.tm_min << 5) | ((uint32_t)t.tm_sec >> 1));
+    // As Asterisk sends it: the struct sockaddr_in (IPv4)
+    if (peerAddr.sa_family == AF_INET)
+        f.addIE_raw(IEType::IAX2_IE_APPARENT_ADDR, (const uint8_t*)&peerAddr, sizeof(sockaddr_in));
+    f.addIE_uint16(IEType::IAX2_IE_REFRESH, refresh);
+    _sendFrameToPeer(f, peerAddr);
 }
 
 }

@@ -61,6 +61,8 @@ enum IAXSubclass {
     IAX2_SUBCLASS_IAX_REGREQ = 0x0d,
     IAX2_SUBCLASS_IAX_REGAUTH = 0x0e,
     IAX2_SUBCLASS_IAX_REGACK = 0x0f,
+    IAX2_SUBCLASS_IAX_REGREJ = 0x10,
+    IAX2_SUBCLASS_IAX_REGREL = 0x11,
     IAX2_SUBCLASS_IAX_VNAK = 0x12,
     IAX2_SUBCLASS_IAX_POKE = 0x1e,
     // NOT IN RFC
@@ -223,7 +225,9 @@ enum IEType {
     IAX2_IE_CHALLENGE = 0x0f,
     IAX2_IE_MD5_RESULT = 0x10,
     IAX2_IE_APPARENT_ADDR = 0x12,
+    IAX2_IE_REFRESH = 0x13,
     IAX2_IE_CAUSE = 0x16,
+    IAX2_IE_DATETIME = 0x1f,
     // NOTE: Not in IANA yet, working on getting this registered
     IAX2_IE_ED25519_RESULT = 0x20,
     // NOTE: Not in IANA yet
