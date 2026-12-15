@@ -596,6 +596,11 @@ public:
         uint64_t lastTxVoiceFrameMs = 0;
         // The number of times we have received an out-of-sequence message
         unsigned _rxSeqErrorCount = 0;
+        // The last VNAK sent: the sequence number it asked for and when.
+        // One VNAK is enough for a gap (see VNAK_INTERVAL_MS).
+        bool vnakSent = false;
+        uint8_t vnakSeqNo = 0;
+        uint32_t vnakMs = 0;
         
         void reset();
 

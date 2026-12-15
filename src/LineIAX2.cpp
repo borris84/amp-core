@@ -100,6 +100,8 @@ static const char* DNS_IP_ADDR = "208.67.222.222";
 // Is appears that we need to be pretty aggressive about this 
 // to keep Asterisk happy.
 #define RETRANSMIT_INTERVAL_MS (1000)
+// The least time between two VNAKs for the same gap
+#define VNAK_INTERVAL_MS (100)
 // Controls the maximum number of messages that are allowed in the 
 // retransmit buffer
 #define RETRANSMIT_COUNT_LIMIT (16)
@@ -1813,14 +1815,30 @@ void LineIAX2::_processFullFrameInCall(const IAX2FrameFull& frame, Call& call,
     // If the sequence number is high then ignore the message but ask for a 
     // fill-in of the missed number(s)
     else {
-        _log.info("Call %u/%u got high sequence frame %d, expected %d", 
-            call.localCallId, call.remoteCallId,
-            (int)frame.getOSeqNo(), (int)call.expectedInSeqNo);
         call._rxSeqErrorCount++;
 
         // Send VNAK to try to get the missing messages.
         // ISeqNo will provide the starting point of the gap (i.e. vnak.iseqno = 
         // call.expectedInSeqNo)
+        //
+        // One VNAK per gap, repeated only every VNAK_INTERVAL_MS while the gap
+        // lasts (in case it was lost). Every frame that arrives past a gap 
+        // used to get its own VNAK, and a peer resends everything from the 
+        // gap on each one: a peer that couldn't get the missing frame through 
+        // (ex: a 48K linear frame, which is IP-fragmented, on a network that 
+        // drops fragments) was driven into tens of thousands of packets a 
+        // second.
+        const uint32_t nowMs = _clock.time();
+        if (call.vnakSent && call.vnakSeqNo == call.expectedInSeqNo &&
+            nowMs - call.vnakMs < VNAK_INTERVAL_MS)
+            return;
+        call.vnakSent = true;
+        call.vnakSeqNo = call.expectedInSeqNo;
+        call.vnakMs = nowMs;
+
+        _log.info("Call %u/%u got high sequence frame %d, expected %d, sent VNAK", 
+            call.localCallId, call.remoteCallId,
+            (int)frame.getOSeqNo(), (int)call.expectedInSeqNo);
 
         IAX2FrameFull vnakFrame;
         vnakFrame.setHeader(call.localCallId, call.remoteCallId,
@@ -3723,6 +3741,9 @@ void LineIAX2::Call::reset() {
     lastElapsedMsDispensed = 0;
     outSeqNo = 0;
     expectedInSeqNo = 0;
+    vnakSent = false;
+    vnakSeqNo = 0;
+    vnakMs = 0;
     lastVoiceFrameElapsedMs = 0;
     localNumber.clear();
     remoteNumber.clear();
