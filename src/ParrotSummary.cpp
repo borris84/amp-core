@@ -105,6 +105,10 @@ ParrotSummary::Blocks ParrotSummary::_defaults() const {
     // (version.unknown when it isn't reporting, or isn't registered)
     b["version"] = { "Your {app?} node reports version {app_version}." };
     b["version.unknown"] = { "Your node isn't reporting its version to AllStarLink." };
+    // DTMF 6: the real time echo, and back to the parrot (DTMF 6 again, or 0
+    // out of the listen channel)
+    b["echo"] = { "Real time echo mode." };
+    b["parrot.back"] = { "Back to the parrot." };
     b["summary"] = { "{measurements} {level} {tone} {audio}" };
     b["measurements"] = { "{peak}, {average}." };
     b["peak"] = { "Peak is {peak_db}" };

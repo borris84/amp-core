@@ -73,7 +73,10 @@ public:
         // The parrot listen channel: hears all parrot sessions (output and
         // live input) plus the other listeners, and talks only to the other
         // listeners. See Bridge::setParrotListen().
-        LISTEN
+        LISTEN,
+        // The parrot's real time echo (DTMF 6): what the caller sends comes
+        // straight back. See Bridge::setParrotEcho().
+        ECHO
     };
 
     BridgeCall();
@@ -115,6 +118,8 @@ public:
     bool isNormal() const { return _mode == Mode::NORMAL; }
     bool isParrot() const { return _mode == Mode::PARROT; }
     bool isListen() const { return _mode == Mode::LISTEN; }
+    /** In the parrot's real time echo (DTMF 6) */
+    bool isEchoMode() const { return _mode == Mode::ECHO; }
     /** A parrot session's greeting (up to its first recording) or its goodbye */
     bool isParrotGreetingOrGoodbye() const;
     /**
@@ -382,6 +387,12 @@ private:
     bool _listenJoined = false;
     bool _listenPromptDone = false;
     uint64_t _listenEnterMs = 0;
+    // The real time echo: echoing once its prompt has been played
+    bool _echoLive = false;
+    bool _echoPromptDone = false;
+    uint64_t _echoEnterMs = 0;
+    // The jitter buffer margin that this call has outside the echo (0: bypass)
+    unsigned _jbMarginMs = 0;
     bool _permanent = false;
     uint64_t _callStartMs = 0;
     // Set this to zero for non max-duration
@@ -466,6 +477,18 @@ private:
     void _enterListenMode();
     void _leaveListenMode();
     void _processListenAudio(const Message& msg);
+
+    // ----- Parrot Real Time Echo Related ---------------------------------------
+
+    void _enterEchoMode();
+    void _leaveEchoMode();
+    // Back to the parrot (the jitter buffer and squelch trim as they were)
+    void _endEcho();
+    void _processEchoAudio(const Message& msg);
+    void _echoOneSecTick();
+    // Says a block of the parrot summary (in the caller's language)
+    // @returns false if it says nothing
+    bool _sayParrotBlock(const char* block);
     // What the greeting.* blocks of the summary file can use
     ParrotSummary::Values _greetingValues() const;
     // DTMF 5: says the version that the caller's node reports to the stats server

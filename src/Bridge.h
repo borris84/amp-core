@@ -187,7 +187,18 @@ public:
      * parrot (empty: nothing is said).
      */
     void setParrotListenExitPrompt(const char* prompt) { 
-        _parrotListenExitPrompt = prompt ? prompt : ""; }
+        _parrotListenExitPrompt = prompt ? prompt : ""; 
+        _parrotListenExitPromptSet = true; }
+
+    /**
+     * The real time echo (DTMF 6, and 6 again to go back to the parrot): what 
+     * the caller sends comes straight back. It says the summary's echo block
+     * first, and the parrot.back block on the way out.
+     * @param jitterMs The jitter buffer's margin in the echo (20 to 1000): 
+     * the echo comes back this much (and up to 20 ms) after it is sent.
+     */
+    void setParrotEcho(bool enabled, unsigned jitterMs) {
+        _parrotEchoEnabled = enabled; _parrotEchoJitterMs = jitterMs; }
 
     /**
      * @param on True: what the listeners say goes into the Icecast stream (which
@@ -515,7 +526,11 @@ private:
     std::vector<std::string> _parrotLevelAudioFiles(int level) const;
     bool _parrotListenEnabled = false;
     std::string _parrotListenPrompt;
-    std::string _parrotListenExitPrompt = "Back to the parrot.";
+    // (not set: the summary's parrot.back block)
+    std::string _parrotListenExitPrompt;
+    bool _parrotListenExitPromptSet = false;
+    bool _parrotEchoEnabled = true;
+    unsigned _parrotEchoJitterMs = 60;
     bool _parrotListenStream = false;
     // Gain applied to the parrot audio while a listener is talking
     float _parrotListenDuckGain = 0.1f;

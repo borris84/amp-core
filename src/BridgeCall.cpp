@@ -124,6 +124,9 @@ BridgeCall::BridgeCall() {
         } else if (_mode == Mode::LISTEN) {
             if (msg.getType() == Message::Type::AUDIO)
                 _processListenAudio(msg);
+        } else if (_mode == Mode::ECHO) {
+            if (msg.getType() == Message::Type::AUDIO)
+                _processEchoAudio(msg);
         } else if (_mode == Mode::TONE) {
             // No input in tone mode
         } else if (_mode == Mode::PROGRAM) {
@@ -349,6 +352,7 @@ void BridgeCall::reset() {
     _recordLengthMs = 0;
     _captureFirstVad = -1;
     _calTone = _calToneStopping = false;
+    _echoLive = _echoPromptDone = false;
     _echo = false;
     // Default to scale of 1 in q11 format
     _echoScale = 2048;
@@ -447,11 +451,11 @@ void BridgeCall::setup(unsigned lineId, unsigned callId, uint32_t startMs, CODEC
     _captureFirstVad = -1;
     _calTone = _calToneStopping = false;
 
+    _echoLive = _echoPromptDone = false;
+
     _bridgeIn.setCodec(codec);
-    if (bypassJitterBuffer)
-        _bridgeIn.setJitterBufferInitialMargin(0);
-    else 
-        _bridgeIn.setJitterBufferInitialMargin(JB_INITIAL_MARGIN_MS);
+    _jbMarginMs = bypassJitterBuffer ? 0 : JB_INITIAL_MARGIN_MS;
+    _bridgeIn.setJitterBufferInitialMargin(_jbMarginMs);
     _bridgeIn.setStartTime(startMs);
     _bridgeOut.setCodec(codec);
 
@@ -670,6 +674,14 @@ void BridgeCall::consume(const Message& frame) {
                     _calToneStopping = true;
                 } else
                     _startCalTone();
+            } else if (symbol == '6') {
+                if (_bridge->_parrotEchoEnabled) {
+                    _countCommand("6");
+                    _log->info("Call %u/%d entering the real time echo", _lineId, _callId);
+                    _enterEchoMode();
+                } else {
+                    _log->info("Real time echo requested, but it is not enabled");
+                }
             } else if (symbol == '5') {
                 // (not while the greeting is being said: it has the version;
                 // and not for an app user: an app has no stats, so nothing)
@@ -685,6 +697,12 @@ void BridgeCall::consume(const Message& frame) {
             if (symbol == '0') {
                 _log->info("Call %u/%d leaving the listen channel", _lineId, _callId);
                 _leaveListenMode();
+            }
+        } else if (_mode == Mode::ECHO) {
+            // 6 again: back to the parrot
+            if (symbol == '6') {
+                _log->info("Call %u/%d leaving the real time echo", _lineId, _callId);
+                _leaveEchoMode();
             }
         } else if (_mode == Mode::PROGRAM) {
             if (symbol == '6') {
@@ -732,6 +750,16 @@ void BridgeCall::audioRateTick(uint32_t tickMs) {
         _log->info("Call %u/%d joined the listen channel", _lineId, _callId);
     }
 
+    // The echo starts once its prompt has been played (or after 15 s, if the 
+    // speech never comes)
+    if (_mode == Mode::ECHO && !_echoLive &&
+        ((_echoPromptDone && _playQueue.empty()) || 
+         _clock->timeMs() > _echoEnterMs + 15000)) {
+        _echoLive = true;
+        _log->info("Call %u/%d echoing (jitter buffer %u ms)", _lineId, _callId, 
+            _jbMarginMs == 0 ? 0 : _bridge->_parrotEchoJitterMs);
+    }
+
     if (_mode == Mode::TONE) {
         _toneAudioRateTick(tickMs);
     } else if (_mode == Mode::PARROT) {
@@ -742,6 +770,11 @@ void BridgeCall::audioRateTick(uint32_t tickMs) {
 }
 
 void BridgeCall::_applySquelchTrim() {
+    // (the echo sends back all of it, at once)
+    if (_mode == Mode::ECHO) {
+        _bridgeIn.setTrimMs(0);
+        return;
+    }
     if (_bridge && _bridge->_squelchTrim)
         _bridgeIn.setTrimMs(_bridge->_squelchTrim->get(_remoteNodeNumber));
 }
@@ -768,6 +801,8 @@ void BridgeCall::oneSecTick() {
         _normalOneSecTick();
     else if (_mode == Mode::PARROT)
         _parrotOneSecTick();
+    else if (_mode == Mode::ECHO)
+        _echoOneSecTick();
 }
 
 void BridgeCall::_normalOneSecTick() {
@@ -819,6 +854,9 @@ void BridgeCall::_processTTSAudio(const Message& frame) {
             _processParrotTTS_END(frame);
         else if (_mode == Mode::LISTEN)
             _listenPromptDone = true;
+        // (not for speech asked for before the echo, still on its way)
+        else if (_mode == Mode::ECHO && _ttsOutstanding == 0)
+            _echoPromptDone = true;
         else if (_mode == Mode::PROGRAM) 
             _processProgramTTS_END();
     }
@@ -1150,14 +1188,102 @@ void BridgeCall::_leaveListenMode() {
     _callStartMs = _clock->timeMs();
     _callMaxDurationMs = _permanent ? 0 : _bridge->_parrotSessionLimitMs;
     // No greeting or network test again: the prompt (if any), then waiting
-    // for the caller to talk
-    if (!_bridge->_parrotListenExitPrompt.empty()) {
-        requestTTS(_bridge->_parrotListenExitPrompt.c_str());
-        _parrotState = ParrotState::TTS_GREETING_1;
-    } else {
-        _parrotState = ParrotState::WAITING_FOR_RECORD;
-    }
+    // for the caller to talk. The parrot.back block, unless 
+    // AMP_PARROT_LISTEN_EXIT_PROMPT says otherwise.
+    bool saying;
+    if (_bridge->_parrotListenExitPromptSet) {
+        saying = !_bridge->_parrotListenExitPrompt.empty();
+        if (saying)
+            requestTTS(_bridge->_parrotListenExitPrompt.c_str());
+    } else
+        saying = _sayParrotBlock("parrot.back");
+    _parrotState = saying ? ParrotState::TTS_GREETING_1 : ParrotState::WAITING_FOR_RECORD;
     _parrotStateStartMs = _clock->time();
+}
+
+// ===== Parrot Real Time Echo ================================================
+//
+// DTMF 6: what the caller sends comes straight back, with no recording and no
+// analysis. The audio goes through a jitter buffer of its own (the parrot's
+// is 200 ms) and is sent back in the same 20 ms tick that it comes out of it.
+
+void BridgeCall::_enterEchoMode() {
+    _mode = Mode::ECHO;
+    _echoLive = false;
+    _echoPromptDone = false;
+    _echoEnterMs = _clock->timeMs();
+    // Drop any parrot activity in progress
+    _parrotState = ParrotState::NONE;
+    _stopSummary();
+    _calTone = _calToneStopping = false;
+    _scheduledAudio = nullptr;
+    _captureQueue = std::queue<PCM16Frame>();
+    _captureQueueDepth = 0;
+    _playQueue = std::queue<PCM16Frame>();
+    // No squelch trim (it holds the audio back), and a short jitter buffer
+    // (from the next transmission). A call that bypasses the jitter buffer 
+    // still does.
+    _bridgeIn.setTrimMs(0);
+    _bridgeIn.setJitterBufferInitialMargin(_jbMarginMs == 0 ? 0 : _bridge->_parrotEchoJitterMs);
+    if (!_sayParrotBlock("echo"))
+        _echoPromptDone = true;
+}
+
+void BridgeCall::_endEcho() {
+    _mode = Mode::PARROT;
+    _echoLive = false;
+    _playQueue = std::queue<PCM16Frame>();
+    _bridgeIn.setJitterBufferInitialMargin(_jbMarginMs);
+    _applySquelchTrim();
+}
+
+void BridgeCall::_leaveEchoMode() {
+    _endEcho();
+    // The session limit goes on from where it was: the prompt (if any), then
+    // waiting for the caller to talk
+    _parrotState = _sayParrotBlock("parrot.back") ? 
+        ParrotState::TTS_GREETING_1 : ParrotState::WAITING_FOR_RECORD;
+    _parrotStateStartMs = _clock->time();
+}
+
+void BridgeCall::_processEchoAudio(const Message& msg) {
+    // Nothing until the prompt is over
+    if (!_echoLive)
+        return;
+    int16_t pcm48k[BLOCK_SIZE_48K];
+    const uint8_t* p = msg.body();
+    for (unsigned i = 0; i < BLOCK_SIZE_48K; i++, p += 2)
+        pcm48k[i] = unpack_int16_le(p);
+    // Played this tick (one frame comes out of the jitter buffer each tick, 
+    // so this is never more than one deep, unless speech is still coming in:
+    // never let it fall behind)
+    while (_playQueue.size() >= 3)
+        _playQueue.pop();
+    _playQueue.push(PCM16Frame(pcm48k, BLOCK_SIZE_48K));
+}
+
+void BridgeCall::_echoOneSecTick() {
+    // The parrot's session limit: back to the parrot, which says goodbye
+    if (_callMaxDurationMs != 0 &&
+        _clock->isPastWindow(_callStartMs, _callMaxDurationMs)) {
+        _log->info("Call %u/%d session limit in the real time echo", _lineId, _callId);
+        _endEcho();
+        _parrotState = ParrotState::WAITING_FOR_RECORD;
+        _parrotStateStartMs = _clock->time();
+    }
+}
+
+bool BridgeCall::_sayParrotBlock(const char* block) {
+    _bridge->_reloadParrotSummary();
+    string lang, tag;
+    ParrotSummary& summary = _speechSummary(lang, tag);
+    const ParrotSummary::Values v = _greetingValues();
+    const string prompt = summary.say(block, v);
+    if (prompt.empty())
+        return false;
+    _requestSpeech(prompt, lang, tag, &summary == &_bridge->_parrotSummary ? "" :
+        _bridge->_parrotSummary.say(block, v));
+    return true;
 }
 
 ParrotSummary::Values BridgeCall::_greetingValues() const {
@@ -1740,7 +1866,7 @@ ParrotSummary& BridgeCall::_speechSummary(string& language, string& tag) {
 void BridgeCall::_requestSpeech(const string& text, const string& language,
     const string& tag, const string& english) {
     unsigned preSilenceMs = 0;
-    if ((_mode == Mode::PARROT || _mode == Mode::LISTEN) && _bridge)
+    if ((_mode == Mode::PARROT || _mode == Mode::LISTEN || _mode == Mode::ECHO) && _bridge)
         preSilenceMs = _bridge->_parrotSpeakDelayMs;
     _requestTTS(Message::Type::TTS_REQ, text.c_str(), preSilenceMs, 0, language, tag, english);
 }

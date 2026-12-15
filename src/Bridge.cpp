@@ -812,7 +812,8 @@ void Bridge::_mixListenChannel(uint32_t tickMs) {
     unsigned parrotSources = 0;
     for (unsigned j = 0; j < _calls.size(); j++) {
         const BridgeCall& c = _calls[j];
-        if (!c.isActive() || !c.isParrot())
+        // (the real time echo: what it sends back is all there is)
+        if (!c.isActive() || !(c.isParrot() || c.isEchoMode()))
             continue;
         // A new caller isn't heard here until the parrot has greeted them
         // (and the network test), nor while it says goodbye
