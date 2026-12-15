@@ -63,7 +63,11 @@
  *                               start, unless a talk=off is at 0. Prints "RX <sec> <call>
  *                               <dB of each call's tone>..." lines for what each call 
  *                               hears, for each second (STREAM_CALLERS_RX_BUCKET_MS), when it's
- *                               done (then a last column: all of the audio). Also freq=<hz>
+ *                               done (then a last column: all of the audio). With
+ *                               STREAM_CALLERS_RX_BY_STAMP=1 a frame goes in a bucket by
+ *                               the sender's timestamp (lined up with the arrival of its
+ *                               first frame), not by when it arrived, so that 20 ms buckets
+ *                               hold a frame each however the frames arrive. Also freq=<hz>
  *                               changes the tone that a call sends, and links=<a>/<b>/... sends
  *                               "L a,b,..." (what an ASL node says it is linked to), and
  *                               hangup ends the call.
@@ -127,6 +131,7 @@ public:
             _burstMs = atoi(getenv("STREAM_CALLERS_BURST_MS"));
         if (getenv("STREAM_CALLERS_RX_BUCKET_MS"))
             _rxBucketMs = max(20, atoi(getenv("STREAM_CALLERS_RX_BUCKET_MS")));
+        _rxByStamp = getenv("STREAM_CALLERS_RX_BY_STAMP") != nullptr;
         if (getenv("STREAM_CALLERS_SCRIPT")) {
             _scriptMode = true;
             stringstream ss(getenv("STREAM_CALLERS_SCRIPT"));
@@ -374,7 +379,17 @@ private:
         int16_t pcm[320];
         Transcoder_SLIN_16K dec;
         dec.decode(msg.body(), msg.size(), pcm, 320);
-        const unsigned sec = (unsigned)((_clock.timeMs() - _allUpMs) / _rxBucketMs);
+        int64_t atMs = (int64_t)(_clock.timeMs() - _allUpMs);
+        if (_rxByStamp) {
+            // By the sender's timestamp, lined up with the arrival of its first
+            // frame: frames that arrive bunched together still get a bucket each
+            if (!_stampSet[side]) {
+                _stampOffset[side] = atMs - (int64_t)msg.getOrigMs();
+                _stampSet[side] = true;
+            }
+            atMs = max((int64_t)0, (int64_t)msg.getOrigMs() + _stampOffset[side]);
+        }
+        const unsigned sec = (unsigned)(atMs / _rxBucketMs);
         auto key = make_pair(sec, side);
         auto& powers = _rxPower[key];
         if (powers.empty())
@@ -504,6 +519,10 @@ private:
     // The tone that each call is sending now (it can be changed by the script)
     double _toneHz[MAX_SIDES] = { 0 };
     unsigned _rxBucketMs = 1000;
+    // STREAM_CALLERS_RX_BY_STAMP: buckets by the sender's timestamps
+    bool _rxByStamp = false;
+    bool _stampSet[MAX_SIDES] = {};
+    int64_t _stampOffset[MAX_SIDES] = {};
     unsigned _burstMs = 0;
     deque<char> _pendingKeys[MAX_SIDES];
     uint64_t _nextKeyMs[MAX_SIDES] = { 0 };

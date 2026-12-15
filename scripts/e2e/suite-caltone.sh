@@ -37,7 +37,7 @@ grep -q "Calibration tone end (DTMF 4)" $LOG/node.log && echo "  ok   stopped by
 quiet 24 29 && echo "  ok   and quiet after" || fail
 stop_node
 
-echo "==== It stops by itself (AMP_PARROT_CAL_TONE_SEC=5), at another level and frequency"
+echo "==== It stops by itself (AMP_PARROT_CAL_TONE_SEC=5), at another level"
 start_node $PARROT AMP_PARROT_CAL_TONE_SEC=5 AMP_PARROT_CAL_TONE_DBFS=-10
 listen "14:1:dtmf=4" 26
 grep -E "Calibration tone" $LOG/node.log | cut -c1-120 | sed 's/^/  log: /'
@@ -47,13 +47,14 @@ quiet 21 25 && echo "  ok   and quiet after" || fail
 stop_node
 
 echo "==== The fade: no click at either end"
-# (in 20 ms buckets, by arrival: about 150 for 3 s. The first and the last block of the tone are quieter than the 
-# steady tone, it fades in and out, and no block is louder than it)
+# (in 20 ms buckets, one frame each: about 150 for 3 s, 145 to 160 allowed. By the parrot's timestamps, not by arrival, which
+# bunches frames together now and then and left buckets empty. The first and the last block of the tone are
+# quieter than the steady tone, it fades in and out, and no block is louder than it)
 start_node $PARROT AMP_PARROT_CAL_TONE_SEC=3
-STREAM_CALLERS_RX_BUCKET_MS=20 listen "14:1:dtmf=4" 22
+STREAM_CALLERS_RX_BUCKET_MS=20 STREAM_CALLERS_RX_BY_STAMP=1 listen "14:1:dtmf=4" 22
 awk '$3 == 1 && $2 >= 14000 && $4 > -60' $LOG/rx.log > $LOG/tone.log
 echo "  first: $(head -1 $LOG/tone.log | cut -d' ' -f4 | cut -c1-6) dB, then $(sed -n 3p $LOG/tone.log | cut -d' ' -f4 | cut -c1-6); last: $(tail -1 $LOG/tone.log | cut -d' ' -f4 | cut -c1-6) dB ($(wc -l < $LOG/tone.log) blocks)"
 awk 'NR == 1 { first = $4 } { if ($5 > -18.5) loud++; last = $4; n++ }
-     END { exit !(n >= 120 && n <= 160 && first < -21 && last < -21 && loud == 0) }' $LOG/tone.log \
+     END { exit !(n >= 145 && n <= 160 && first < -21 && last < -21 && loud == 0) }' $LOG/tone.log \
     && echo "  ok   fades in and out, and is never louder than the tone" || fail
 finish
