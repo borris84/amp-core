@@ -67,6 +67,7 @@ cc_test local-users-test $C/tests/local-users-test.cpp $C/LocalUsersFile.cpp $IA
 cc_test amp-load $C/tools/amp-load.cpp $IAX $TRANS $TOOLS itu-g711-codec/src/codec.cpp $CMSIS
 cc_test stream-test $C/tests/stream-test.cpp $C/StreamMixer.cpp $C/StreamConfig.cpp $C/Mp3Encoder.cpp \
     $C/Resampler.cpp $CMSIS -lmp3lame
+cc_test resampler-test $C/tests/resampler-test.cpp $C/Resampler.cpp
 cc_test stats-counters-test $C/tests/stats-counters-test.cpp $C/StatsTask.cpp $TOOLS
 cc_test node-commands-test $C/tests/node-commands-test.cpp $C/SquelchTrim.cpp $C/PlaybackQueue.cpp $C/AudioFile.cpp itu-g711-codec/src/codec.cpp $C/NodeCommands.cpp $C/NodeLists.cpp $C/ControlServer.cpp $C/NodeControl.cpp $TOOLS
 c++ -std=c++23 -O2 -Wall -Wpedantic -o $W/bin/amp-rx $C/tools/amp-rx.cpp || { echo "amp-rx build failed"; exit 1; }

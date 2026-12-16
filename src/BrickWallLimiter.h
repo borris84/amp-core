@@ -18,6 +18,7 @@
 
 #include <cstdint>
 #include <cmath>
+#include <cstring>
 #include <vector>
 #include <algorithm>
 
@@ -66,7 +67,9 @@ public:
         std::fill(_req.begin(), _req.end(), 1.0f);
         std::fill(_min.begin(), _min.end(), 1.0f);
         _n = 0;
+        _rp = _dp = 0;
         _gain = 1.0f;
+        _sinceOver = 2 * _look + 1;
     }
 
     /** Processes int16 samples in place (one channel). */
@@ -98,21 +101,59 @@ public:
      * @param ch One pointer per channel.
      */
     void process(float* const* ch, unsigned n) {
+        // The usual case, quickly: one channel, nothing over the ceiling in this
+        // block or still in the windows, no release going on. Then the block 
+        // only moves _look samples later (exactly what the loop below does then).
+        if (_channels == 1 && n >= _look && _sinceOver > 2 * _look && _gain == 1.0f) {
+            float* x = ch[0];
+            bool over = false;
+            for (unsigned i = 0; i < n && !over; i++)
+                over = std::fabs(x[i]) > _ceiling;
+            if (!over) {
+                std::vector<float>& dl = _delay[0];
+                // The last _look samples go into the delay line (oldest at 0);
+                // what was in it comes out first
+                float held[512];
+                float* tail = _look <= 512 ? held : nullptr;
+                std::vector<float> big;
+                if (!tail) { big.resize(_look); tail = big.data(); }
+                std::copy(x + n - _look, x + n, tail);
+                std::memmove(x + _look, x, (n - _look) * sizeof(float));
+                for (unsigned j = 0; j < _look; j++)
+                    x[j] = dl[(_dp + j) % _look];
+                std::copy(tail, tail + _look, dl.begin());
+                _dp = 0;
+                _rp = (unsigned)((_rp + n) % (2 * _look));
+                _n += n;
+                // (_req and _min are all 1 already)
+                return;
+            }
+        }
         for (unsigned i = 0; i < n; i++) {
             // The loudest channel sets the gain
             float peak = 0;
             for (unsigned c = 0; c < _channels; c++)
                 peak = std::max(peak, std::fabs(ch[c][i]));
             const float r = peak > _ceiling ? _ceiling / peak : 1.0f;
-            _req[_n % (2 * _look)] = r;
+            _req[_rp] = r;
+            if (r < 1.0f)
+                _sinceOver = 0;
+            else if (_sinceOver <= 2 * _look)
+                _sinceOver++;
             // The output sample is _look behind the input
-            if (_n >= _look) {
+            if (_n >= _look && _sinceOver > 2 * _look && _gain == 1.0f) {
+                // Nothing over the ceiling in either window, and no release
+                // going on: the gain stays at 1 (the same as below, quicker)
+                // ((_n - _look) % _look is _dp)
+                _min[_dp] = 1.0f;
+            }
+            else if (_n >= _look) {
                 const uint64_t k = _n - _look;
                 // Lowest requirement from k to now
                 float m = 1.0f;
                 for (uint64_t j = k; j <= _n; j++)
                     m = std::min(m, _req[j % (2 * _look)]);
-                _min[k % _look] = m;
+                _min[_dp] = m;
                 // Smooth over the last _look minimums. Each of these 
                 // covers sample k so the average can't be above the 
                 // requirement for k.
@@ -126,7 +167,7 @@ public:
                 _minGain = std::min(_minGain, g);
             }
             // Delay line
-            const unsigned d = _n % _look;
+            const unsigned d = _dp;
             for (unsigned c = 0; c < _channels; c++) {
                 const float delayed = _delay[c][d];
                 _delay[c][d] = ch[c][i];
@@ -134,6 +175,8 @@ public:
                 ch[c][i] = std::max(-_ceiling, std::min(_ceiling, y));
             }
             _n++;
+            if (++_rp == 2 * _look) _rp = 0;
+            if (++_dp == _look) _dp = 0;
         }
     }
 
@@ -149,7 +192,11 @@ private:
     // Windowed minimum for the last LOOKAHEAD output samples
     std::vector<float> _min;
     uint64_t _n = 0;
+    // _n % (2 * _look) and _n % _look, kept as they go
+    unsigned _rp = 0, _dp = 0;
     float _gain = 1.0f;
+    // Input samples since the last one over the ceiling (counted up to 2 * _look + 1)
+    unsigned _sinceOver = 0xffffffffu;
     float _minGain = 1.0f;
 };
 

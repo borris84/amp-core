@@ -15,6 +15,7 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 #include <cstring>
+#include <cmath>
 #include <cassert>
 
 #include "amp/Resampler.h"
@@ -44,32 +45,35 @@ const int16_t Resampler::F16_COEFFS[] = {
 
 void Resampler::setRates(unsigned inRate, unsigned outRate) {
 
-    reset();
-
     _inRate = inRate;
     _outRate = outRate;
 
     if (_inRate == _outRate) {
         // No filter needed
+        _coeffs = nullptr; _taps = 0;
     } else if (_inRate == 8000 && _outRate == 48000) {
-        arm_fir_init_q15(&_lpfFilter, F1_TAPS, F1_COEFFS, _lpfState, BLOCK_SIZE_48K);
+        _coeffs = F1_COEFFS; _taps = F1_TAPS;
     } else if (_inRate == 48000 && _outRate == 8000) {
-        //arm_fir_init_q15(&_lpfFilter, F2_TAPS, F2_COEFFS, _lpfState, BLOCK_SIZE_48K);
-        arm_fir_decimate_init_q15(&_lpfDecimationFilter, F2_TAPS, 6, F2_COEFFS, 
-            _lpfState, BLOCK_SIZE_48K);
+        _coeffs = F2_COEFFS; _taps = F2_TAPS;
     } else if (_inRate == 16000 && _outRate == 48000) {
-        arm_fir_init_q15(&_lpfFilter, F16_TAPS, F16_COEFFS, _lpfState, BLOCK_SIZE_48K);
+        _coeffs = F16_COEFFS; _taps = F16_TAPS;
     } else if (_inRate == 48000 && _outRate == 16000) {
-        //arm_fir_init_q15(&_lpfFilter, F16_TAPS, F16_COEFFS, _lpfState, BLOCK_SIZE_48K);
-        arm_fir_decimate_init_q15(&_lpfDecimationFilter, F16_TAPS, 3, F16_COEFFS, 
-            _lpfState, BLOCK_SIZE_48K);
+        _coeffs = F16_COEFFS; _taps = F16_TAPS;
     } else {
         assert(false);
     }
+    // -0.1 dBFS, 2 ms ahead, back up over 100 ms
+    if (_taps)
+        _limiter = std::make_unique<BrickWallLimiter>(1, -0.1f, 100.0f, _outRate, _outRate / 500);
+    else
+        _limiter.reset();
+    reset();
 }
 
 void Resampler::reset() {
-    memset(_lpfState, 0, sizeof(_lpfState));
+    memset(_hist, 0, sizeof(_hist));
+    if (_limiter)
+        _limiter->reset();
 }
 
 unsigned Resampler::getInBlockSize() const {
@@ -101,15 +105,12 @@ void Resampler::resample(const int16_t* inBlock, unsigned inSize,
     else if (_inRate == 8000 && _outRate == 48000) {
         assert(inSize == BLOCK_SIZE_8K);
         assert(outSize == BLOCK_SIZE_48K);
-        // Perform the upsampling to 48k.
-        int16_t pcm48k_1[BLOCK_SIZE_48K];
-        int16_t* p1 = pcm48k_1;
-        const int16_t* p0 = inBlock;
-        for (unsigned i = 0; i < BLOCK_SIZE_8K; i++, p0++)
+        // Perform the upsampling to 48k (each sample 6 times), then the LPF
+        int16_t* p1 = _hist + _taps - 1;
+        for (unsigned i = 0; i < BLOCK_SIZE_8K; i++)
             for (unsigned j = 0; j < 6; j++)
-                *(p1++) = *p0;
-        // Apply the LPF anti-aliasing filter
-        arm_fir_q15(&_lpfFilter, pcm48k_1, outBlock, BLOCK_SIZE_48K);
+                *(p1++) = inBlock[i];
+        _filter(BLOCK_SIZE_48K, 1, outBlock);
     }
     // NOTE: This is a particularly performance-critical area given the 
     // scenario with a lot of 8K callers attached to a conference bridge
@@ -117,33 +118,52 @@ void Resampler::resample(const int16_t* inBlock, unsigned inSize,
     else if (_inRate == 48000 && _outRate == 8000) {
         assert(inSize == BLOCK_SIZE_48K);
         assert(outSize == BLOCK_SIZE_8K);
-        // Decimate from 48k to 8k
-        // Apply a LPF to the block because we are decimating.
-        arm_fir_decimate_q15(&_lpfDecimationFilter, inBlock, outBlock, BLOCK_SIZE_48K);
+        // The LPF, then every 6th sample (decimating)
+        memcpy(_hist + _taps - 1, inBlock, BLOCK_SIZE_48K * sizeof(int16_t));
+        _filter(BLOCK_SIZE_8K, 6, outBlock);
     }
     else if (_inRate == 16000 && _outRate == 48000) {
         assert(inSize == BLOCK_SIZE_16K);
         assert(outSize == BLOCK_SIZE_48K);
-        // Perform the upsampling to 48k.
-        int16_t pcm48k_1[BLOCK_SIZE_48K];
-        int16_t* p1 = pcm48k_1;
-        const int16_t* p0 = inBlock;
-        for (unsigned i = 0; i < BLOCK_SIZE_16K; i++, p0++)
+        int16_t* p1 = _hist + _taps - 1;
+        for (unsigned i = 0; i < BLOCK_SIZE_16K; i++)
             for (unsigned j = 0; j < 3; j++)
-                *(p1++) = *p0;
-        // Apply the LPF anti-aliasing filter
-        arm_fir_q15(&_lpfFilter, pcm48k_1, outBlock, BLOCK_SIZE_48K);
+                *(p1++) = inBlock[i];
+        _filter(BLOCK_SIZE_48K, 1, outBlock);
     }
     else if (_inRate == 48000 && _outRate == 16000) {
         assert(inSize == BLOCK_SIZE_48K);
         assert(outSize == BLOCK_SIZE_16K);
-        // Decimate from 48k 
-        // Apply a LPF to the block because we are decimating.
-        arm_fir_decimate_q15(&_lpfDecimationFilter, inBlock, outBlock, BLOCK_SIZE_48K);
+        memcpy(_hist + _taps - 1, inBlock, BLOCK_SIZE_48K * sizeof(int16_t));
+        _filter(BLOCK_SIZE_16K, 3, outBlock);
     }
     else {
         assert(false);
     }
 }
+
+void Resampler::_filter(unsigned outSize, unsigned step, int16_t* outBlock) {
+    // The same arithmetic as CMSIS-DSP's q15 FIR (a 32-bit sum of the products,
+    // shifted down 15), but kept in 32 bits: no wrapping around. (The sum fits:
+    // the coefficients' magnitudes add up to under 2^16.) The coefficients are 
+    // symmetrical, so half of the multiplies are saved.
+    const unsigned half = _taps >> 1;
+    const int16_t* h = _hist;
+    for (unsigned k = 0; k < outSize; k++, h += step) {
+        int32_t a = 0;
+        for (unsigned i = 0; i < half; i++)
+            a += ((int32_t)h[i] + (int32_t)h[_taps - 1 - i]) * _coeffs[i];
+        a += (int32_t)h[half] * _coeffs[half];
+        _acc[k] = (float)(a >> 15);
+    }
+    // Keep the last _taps - 1 samples for the next block
+    memmove(_hist, _hist + BLOCK_SIZE_48K, (_taps - 1) * sizeof(int16_t));
+    // What would go over full scale is turned down
+    float* ch[1] = { _acc };
+    _limiter->process(ch, outSize);
+    for (unsigned k = 0; k < outSize; k++)
+        outBlock[k] = (int16_t)(_acc[k] >= 0 ? (int32_t)(_acc[k] + 0.5f) : (int32_t)(_acc[k] - 0.5f));
+}
+
     }
 }

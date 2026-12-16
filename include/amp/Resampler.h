@@ -18,12 +18,14 @@
 
 #include <cstdint>
 #include <algorithm>
+#include <memory>
 
 // NOTE: This may be the real ARM library or a mock, depending on the
 // platfom that we are building for.
 #include <arm_math.h>
 
 #include "amp/Ampersand.h"
+#include "../../src/BrickWallLimiter.h"
 
 namespace kc1fsz {
     namespace amp {
@@ -32,6 +34,13 @@ namespace kc1fsz {
  * Used to convert between various PCM16 sampling rates. The 
  * most efficient/effective method will be chosen for each
  * combination.
+ *
+ * The filters can go over full scale (they ring on audio that is at full scale,
+ * or that has peaks between its samples that are): what would go over is turned
+ * down smoothly by a look-ahead limiter at -0.1 dBFS, instead of clipping (or
+ * worse, wrapping around, as CMSIS-DSP's q15 FIR does without saturation). The
+ * output is 2 ms later than the input because of the limiter; audio under the
+ * ceiling comes out exactly as the filter makes it.
  * 
  * NOTE: You shouldn't share resamplers between audio streams
  * since there is state maintained inside of the filter that improves
@@ -89,14 +98,21 @@ public:
 private:
 
     unsigned _getBlockSize(unsigned rate) const;
+    // Filters the 48K block that is in _hist after the history (every
+    // step-th output) into _acc, then limits it into outBlock
+    void _filter(unsigned outSize, unsigned step, int16_t* outBlock);
 
     unsigned _inRate = 0, _outRate = 0;
 
-    arm_fir_instance_q15 _lpfFilter;
-    arm_fir_decimate_instance_q15 _lpfDecimationFilter;
-    // Space for the largest possible filter
+    const int16_t* _coeffs = nullptr;
+    unsigned _taps = 0;
+    // Space for the largest possible filter: the last _taps - 1 samples (at 48K)
+    // and then the new block
     static constexpr unsigned MAX_TAPS = std::max(F1_TAPS, std::max(F2_TAPS, F16_TAPS));
-    int16_t _lpfState[MAX_TAPS + BLOCK_SIZE_48K - 1];
+    int16_t _hist[MAX_TAPS + BLOCK_SIZE_48K - 1];
+    float _acc[BLOCK_SIZE_48K];
+    // At the output rate (made by setRates())
+    std::unique_ptr<BrickWallLimiter> _limiter;
 };
     }
 }
