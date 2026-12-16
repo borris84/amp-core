@@ -162,9 +162,12 @@ public:
     /** The connections here, not counting links to this program's own nodes. */
     unsigned stations() const;
 
-    /** Fills in an app greeting (public for tests). */
+    /** 
+     * Fills in an app greeting (public for tests): $links, $alinks (every node 
+     * that is connected, those behind the links too), $node, $callsign.
+     */
     static std::string fillAppGreeting(const std::string& text, unsigned links, 
-        const std::string& node, const std::string& callsign);
+        const std::string& node, const std::string& callsign, unsigned allLinks);
 
     /**
      * Sets the maximum length of a parrot session. Zero means no limit.
@@ -499,6 +502,8 @@ private:
     std::vector<PendingGreeting> _pendingGreetings;
     void _greetingsTick();
     unsigned _connectionCount() const;
+    // _connectionCount() and the nodes behind the links (from their link lists)
+    unsigned _allConnectionCount() const;
 
     unsigned _parrotSessionLimitMs = 120 * 1000;
     float _parrotCalToneHz = 1000;

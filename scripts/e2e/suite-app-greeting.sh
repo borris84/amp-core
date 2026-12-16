@@ -60,6 +60,23 @@ grep "App greeting to" $LOG/node.log | tail -1 | sed 's/^.*App greeting/  log: A
 grep "App greeting to" $LOG/node.log | tail -1 | grep -q "There are 2 connected." \
     && echo "  ok   with a caller on the linked node: 2 (that caller and this one, not the link)" || { echo "  FAIL"; fail; }
 wait $CN
+echo "---- \$alinks: the nodes behind the links too (each once, not this node)"
+# 1001 says it has 5001 and 5002, 1002 says 5001, 6001 and this node: $links is 3 (the two
+# nodes and the app caller), $alinks 6 (and 5001, 5002, 6001)
+start_node $HUB $APPENV AMP_APP_GREETING_DELAY_MS=1000 \
+    AMP_APP_GREETING_TEXT='There are $links connected, $alinks in all.'
+STREAM_CALLERS_PORT_BASE=4700 STREAM_CALLERS_ALLOW_END=1 \
+    STREAM_CALLERS_SCRIPT="0:1:talk=off,0:2:talk=off,1:1:links=T5001/T5002,1:2:links=T5001/R6001/T999999" \
+    $W/bin/stream-callers-test 127.0.0.1:4569/999999 10 500,700 0.2 > $LOG/ct-nodes.log 2>&1 &
+CN=$!
+for i in $(seq 1 50); do grep -q "All calls up" $LOG/ct-nodes.log && break; sleep 0.2; done
+sleep 2
+$CALL "$APP" app-greeting 1000 1500 > $LOG/ct.log 2>&1
+sleep 1
+grep "App greeting to" $LOG/node.log | tail -1 | sed 's/^.*App greeting/  log: App greeting/'
+grep "App greeting to" $LOG/node.log | tail -1 | grep -q "There are 3 connected, 6 in all." \
+    && echo "  ok   \$links 3, \$alinks 6" || { echo "  FAIL"; fail; }
+wait $CN
 echo "---- missing file is reported, the hub still runs"
 start_node $HUB $APPENV AMP_APP_GREETING_FILE=$LOG/nope.wav
 grep -q "Unable to load app greeting" $LOG/node.log && echo "reported" || { echo "NOT reported"; fail; }

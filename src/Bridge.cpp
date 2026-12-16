@@ -1241,11 +1241,12 @@ void Bridge::_visitActiveCalls(std::function<bool(const BridgeCall&)> cb) const 
 // ----- App greetings in words ----------------------------------------------
 
 string Bridge::fillAppGreeting(const string& text, unsigned links, const string& node,
-    const string& callsign) {
+    const string& callsign, unsigned allLinks) {
     string out;
     for (size_t i = 0; i < text.size(); ) {
         if (text[i] == '$') {
             if (text.compare(i, 6, "$links") == 0) { out += to_string(links); i += 6; continue; }
+            if (text.compare(i, 7, "$alinks") == 0) { out += to_string(allLinks); i += 7; continue; }
             if (text.compare(i, 5, "$node") == 0) { out += addSpaces(node.c_str()); i += 5; continue; }
             if (text.compare(i, 9, "$callsign") == 0) { out += callsign; i += 9; continue; }
         }
@@ -1279,6 +1280,31 @@ unsigned Bridge::_connectionCount() const {
     return n;
 }
 
+unsigned Bridge::_allConnectionCount() const {
+    // The nodes behind the links, each once: not this node, not this program's
+    // own nodes (their stations are in _connectionCount()), not one that is
+    // linked here directly (it's counted already)
+    vector<string> exclude = _ownNodes;
+    exclude.push_back(_nodeNumber);
+    LinkListBuilder all(exclude);
+    size_t direct = 0;
+    for (unsigned pass = 0; pass < 2; pass++) {
+        for (unsigned i = 0; i < _calls.size(); i++) {
+            const BridgeCall& c = _calls[i];
+            if (!c.isActive() || c.isPermanent() || c.isTrunkChannel() ||
+                std::find(_ownNodes.begin(), _ownNodes.end(), c.getRemoteNodeNumber()) != _ownNodes.end())
+                continue;
+            if (pass == 0)
+                all.add('T', c.getRemoteNodeNumber());
+            else
+                all.addBehind('T', c.getLinkReportOthers());
+        }
+        if (pass == 0)
+            direct = all.items().size();
+    }
+    return _connectionCount() + (unsigned)(all.items().size() - direct);
+}
+
 void Bridge::_greetingsTick() {
     const uint64_t now = _clock.timeMs();
     for (auto it = _pendingGreetings.begin(); it != _pendingGreetings.end(); ) {
@@ -1294,7 +1320,8 @@ void Bridge::_greetingsTick() {
                 const string& words = (links <= 1 && !_appGreetingTextAlone.empty()) ?
                     _appGreetingTextAlone : _appGreetingText;
                 if (!words.empty()) {
-                    const string text = fillAppGreeting(words, links, _nodeNumber, c.getRemoteNodeNumber());
+                    const string text = fillAppGreeting(words, links, _nodeNumber, c.getRemoteNodeNumber(),
+                        words.find("$alinks") != string::npos ? _allConnectionCount() : links);
                     _log.info("App greeting to %s: %s", c.getRemoteNodeNumber().c_str(), text.c_str());
                     c.requestTTS(text.c_str());
                 }
