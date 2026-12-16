@@ -362,6 +362,10 @@ int LineIAX2::call(const char* localNumber, const char* targetNode,
 
     _log.info("Request to call %s -> %s", localNumber, targetNode);
 
+    // (ex: amp-server, which opens its port once it has its configuration)
+    if (_iaxSockFd < 0)
+        return -10;
+
     // It's possible that the node has been specified in explicit 
     // format: iax:radio@127.0.0.1:4569/1951,NONE. If so, parse out the other
     // pieces too.
@@ -3089,6 +3093,9 @@ void LineIAX2::consume(const Message& msg) {
             } else if (rc == -5) {
                 _publishCallFailed(payload->localNumber, payload->targetNumber,
                     "Address format error");
+            } else if (rc == -10) {
+                _publishCallFailed(payload->localNumber, payload->targetNumber,
+                    "IAX port not open");
             } else {
                 _publishCallFailed(payload->localNumber, payload->targetNumber,
                     "Other error");

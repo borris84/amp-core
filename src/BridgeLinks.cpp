@@ -198,6 +198,10 @@ void Bridge::_linksOneSecTick() {
 
     if (!_links)
         return;
+    // (not before the node has its number: amp-server learns it from its
+    // configuration, a moment after it starts)
+    if (_nodeNumber.empty())
+        return;
     // Permanent links that aren't up are dialed again, less and less often
     for (const auto& l : _links->all()) {
         if (_connectedTo(l.node)) {

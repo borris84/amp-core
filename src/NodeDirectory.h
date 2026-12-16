@@ -40,6 +40,8 @@ class NodeDirectory {
 public:
 
     struct Entry {
+        // Empty: the node number that the counters have (amp-server's, which the
+        // configuration sets and can change)
         std::string number;
         const NodeCommands* commands = nullptr;
         const StatsCounters* counters = nullptr;
@@ -54,6 +56,10 @@ public:
     }
 
     const std::vector<Entry>& entries() const { return _entries; }
+    /** An entry's node number now (see Entry::number). */
+    static std::string numberOf(const Entry& e) {
+        return (e.number.empty() && e.counters) ? e.counters->getNodeNumber() : e.number;
+    }
     const Entry* find(const std::string& number) const;
 
     /** From the control socket (the socket's permissions apply). */

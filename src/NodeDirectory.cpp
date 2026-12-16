@@ -25,7 +25,7 @@ namespace kc1fsz {
 
 const NodeDirectory::Entry* NodeDirectory::find(const string& number) const {
     for (const auto& e : _entries)
-        if (e.number == number)
+        if (numberOf(e) == number)
             return &e;
     return nullptr;
 }
@@ -71,7 +71,7 @@ string NodeDirectory::_route(const string& line, bool perUser, bool canChange) c
     if (w.size() == 2 && w[0] == "rpt" && w[1] == "localnodes") {
         string r = "\nNode\n----\n";
         for (const auto& e : _entries)
-            r += e.number + "\n";
+            r += numberOf(e) + "\n";
         return r + "\n";
     }
     string cmd = line;
