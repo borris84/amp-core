@@ -37,6 +37,8 @@
 #include "Transcoder_G722.h"
 #include "Transcoder_Opus.h"
 #include "KerchunkFilter.h"
+#include "BrickWallLimiter.h"
+#include <memory>
 
 namespace kc1fsz {
 
@@ -88,6 +90,18 @@ public:
     using NativeTap = std::function<void(const int16_t* pcm, unsigned samples, 
         unsigned sampleRate, bool silent)>;
     void setNativeTap(NativeTap tap) { _nativeTap = tap; }
+
+    /**
+     * A brick wall limiter on the audio at the CODEC's own rate, with a 2 ms 
+     * look-ahead (the audio is that much later): no sample goes over ceilingDb 
+     * (dBFS, peak). Used for EchoLink (AMP_ECHOLINK_LIMITER).
+     */
+    void setLimiter(bool on, float ceilingDb = -5.0f) {
+        if (on != _limiterOn || ceilingDb != _limiterDb)
+            _limiter.reset();
+        _limiterOn = on; _limiterDb = ceilingDb;
+    }
+    bool isLimiterOn() const { return _limiterOn; }
 
     /**
      * Frames with nothing but zeros in them are dropped (some stations send them
@@ -207,6 +221,20 @@ private:
     // Last time audio was processed 
     uint64_t _lastAudioMs = 0;
     NativeTap _nativeTap = nullptr;
+    // setLimiter(): made at the CODEC's rate when it is first needed
+    bool _limiterOn = false;
+    float _limiterDb = -5.0f;
+    unsigned _limiterRate = 0;
+    std::unique_ptr<kc1fsz::amp::BrickWallLimiter> _limiter;
+    void _limit(int16_t* pcm, unsigned n, unsigned rate) {
+        if (!_limiterOn)
+            return;
+        if (!_limiter || _limiterRate != rate) {
+            _limiter = std::make_unique<kc1fsz::amp::BrickWallLimiter>(1, _limiterDb, 100.0f, rate, rate / 500);
+            _limiterRate = rate;
+        }
+        _limiter->process(pcm, n);
+    }
     bool _dropSilent = true; 
 
     // Current status, used to detect transitions  

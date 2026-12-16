@@ -120,6 +120,12 @@ public:
     bool isListen() const { return _mode == Mode::LISTEN; }
     /** In the parrot's real time echo (DTMF 6) */
     bool isEchoMode() const { return _mode == Mode::ECHO; }
+
+    /** A brick wall limiter both ways (see BridgeIn::setLimiter) */
+    void setLimiter(bool on, float ceilingDb) {
+        _bridgeIn.setLimiter(on, ceilingDb);
+        _bridgeOut.setLimiter(on, ceilingDb);
+    }
     /** A parrot session's greeting (up to its first recording) or its goodbye */
     bool isParrotGreetingOrGoodbye() const;
     /**

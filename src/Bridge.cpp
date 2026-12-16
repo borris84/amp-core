@@ -495,6 +495,9 @@ void Bridge::consume(const Message& msg) {
             call.setBackdoor(payload.backdoor);
             call.setPeer(payload.peerIp, payload.peerPort, payload.originated);
             call.setTrunk(payload.trunk, payload.trunkChannel);
+            // EchoLink stations: the limiter (AMP_ECHOLINK_LIMITER), both ways
+            call.setLimiter(_echoLinkLimiter && _echoLinkLineId != 0 && 
+                msg.getSourceBusId() == _echoLinkLineId, _echoLinkLimiterDb);
             if (payload.trunkChannel) {
                 // A channel call from/to another hub goes straight into its channel
                 if (payload.trunkChannel > _maxChannel) {

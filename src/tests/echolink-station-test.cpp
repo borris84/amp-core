@@ -29,6 +29,8 @@
  * Prints what happens: CONNECTED, BYE, INFO <text>, CHAT <from> <text>, and
  * every 500 ms "RX <ms> <dB at the tone of each station in TONES> <dB of all>"
  * (TONES: comma-separated Hz, from the environment; default the own tone).
+ * The levels at the tones are of a sine's peak (a full-scale sine is 0 dB).
+ * TONE_DBFS: the peak level of the tone that is sent (default 10000, -10.3 dBFS).
  * RAW=<prefix> keeps the GSM frames received and sent in
  * <prefix>.rx and <prefix>.tx; "--decode <file>" prints the level of such a
  * file, per 500 ms.
@@ -126,6 +128,7 @@ int main(int argc, const char** argv) {
     const string phone = "08:30";
     const int hubPort = getenv("HUB_PORT") ? atoi(getenv("HUB_PORT")) : 5198;
     const int ourPort = getenv("OUR_PORT") ? atoi(getenv("OUR_PORT")) : 5198;
+    const double toneAmp = getenv("TONE_DBFS") ? 32767.0 * pow(10.0, atof(getenv("TONE_DBFS")) / 20.0) : 10000.0;
     vector<double> tones;
     {
         stringstream ss(getenv("TONES") ? getenv("TONES") : to_string((int)toneHz));
@@ -215,7 +218,7 @@ int main(int argc, const char** argv) {
             for (unsigned f = 0; f < 4; f++) {
                 int16_t pcm[160];
                 for (unsigned i = 0; i < 160; i++, sampleIndex++)
-                    pcm[i] = (int16_t)(10000 * sin(2 * M_PI * toneHz * sampleIndex / 8000.0));
+                    pcm[i] = (int16_t)lround(toneAmp * sin(2 * M_PI * toneHz * sampleIndex / 8000.0));
                 enc.encode(pcm, 160, gsm + f * 33, 33);
             }
             uint8_t pkt[256];

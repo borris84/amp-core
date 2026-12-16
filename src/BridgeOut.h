@@ -31,6 +31,8 @@
 #include "Transcoder_GSM.h"
 #include "Transcoder_G722.h"
 #include "Transcoder_Opus.h"
+#include "BrickWallLimiter.h"
+#include <memory>
 
 namespace kc1fsz {
 
@@ -49,6 +51,18 @@ public:
     void setSink(std::function<void(const Message& msg)> sink) { _sink = sink; }
 
     void setCodec(CODECType codecType);
+
+    /**
+     * A brick wall limiter on the audio at the CODEC's own rate, with a 2 ms 
+     * look-ahead (the audio is that much later): no sample goes over ceilingDb 
+     * (dBFS, peak). Used for EchoLink (AMP_ECHOLINK_LIMITER).
+     */
+    void setLimiter(bool on, float ceilingDb = -5.0f) {
+        if (on != _limiterOn || ceilingDb != _limiterDb)
+            _limiter.reset();
+        _limiterOn = on; _limiterDb = ceilingDb;
+    }
+    bool isLimiterOn() const { return _limiterOn; }
 
     void init(Log* log, Clock* clock) { 
         _log = log; 
@@ -74,6 +88,21 @@ public:
     bool isActiveRecently() const;
 
 private:
+
+    // setLimiter(): made at the CODEC's rate when it is first needed
+    bool _limiterOn = false;
+    float _limiterDb = -5.0f;
+    unsigned _limiterRate = 0;
+    std::unique_ptr<kc1fsz::amp::BrickWallLimiter> _limiter;
+    void _limit(int16_t* pcm, unsigned n, unsigned rate) {
+        if (!_limiterOn)
+            return;
+        if (!_limiter || _limiterRate != rate) {
+            _limiter = std::make_unique<kc1fsz::amp::BrickWallLimiter>(1, _limiterDb, 100.0f, rate, rate / 500);
+            _limiterRate = rate;
+        }
+        _limiter->process(pcm, n);
+    }
 
     void _sendOpus(const int16_t* pcm48k, const Message& frame);
 

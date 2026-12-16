@@ -190,6 +190,8 @@ void BridgeIn::_newTransmission() {
     _transcoder0e.reset();
     _transcoder0f.reset();
     _transcoder0h.reset();
+    if (_limiter)
+        _limiter->reset();
 }
 
 /**
@@ -325,6 +327,12 @@ void BridgeIn::_handleJitBufOut(const Message& frame) {
                 if (pcm2[i] != 0)
                     silent = false;
             _nativeTap(pcm2, n, n * (1000 / BLOCK_PERIOD_MS), silent);
+        }
+
+        // (after the archive: it keeps what the caller sent)
+        {
+            const unsigned n = codecBlockSize(_codecType);
+            _limit(pcm2, n, n * (1000 / BLOCK_PERIOD_MS));
         }
 
         // Resample PCM data up to 48K

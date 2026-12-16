@@ -101,6 +101,9 @@
 #include "Transcoder_SLIN_48K.h"
 #include "SubAudibleDetector.h"
 #include "Transcoder_SLIN_16K.h"
+#include "Transcoder_G711_ULAW.h"
+#include "Transcoder_G722.h"
+#include "Transcoder_Opus.h"
 
 using namespace std;
 using namespace kc1fsz;
@@ -181,7 +184,7 @@ public:
         else if (msg.getType() == Message::Type::AUDIO) {
             // What the node sends us (the parrot's greeting, for one)
             _lastRxMs = _clock.timeMs();
-            if (_scriptMode && msg.size() == 640)
+            if (_scriptMode)
                 _analyzeRx(side, msg);
             if (_timeline && side == 0 && _talkStartMs != 0 && _lastRxMs > _talkStartMs + _talkMs &&
                 msg.size() == 640)
@@ -370,15 +373,51 @@ private:
         struct Held { vector<uint8_t> slin; uint32_t tickMs; };
         vector<Held> held;
         uint64_t heldSinceMs = 0;
+        // What the node sends, decoded for the RX levels (the CODECs that keep state)
+        Transcoder_G711_ULAW ulawDec;
+        Transcoder_G722 g722Dec;
+        Transcoder_Opus opusDec;
     };
 
     // How much of each of the calls' tones this call is hearing, by the second
     void _analyzeRx(unsigned side, const Message& msg) {
         if (_allUpMs == 0)
             return;
-        int16_t pcm[320];
-        Transcoder_SLIN_16K dec;
-        dec.decode(msg.body(), msg.size(), pcm, 320);
+        // At the CODEC's own rate
+        int16_t pcm[960];
+        unsigned n = 0, rate = 0;
+        Side& sd = _s[side];
+        switch (msg.getFormat()) {
+            case CODECType::IAX2_CODEC_SLIN_16K: {
+                if (msg.size() != 640)
+                    return;
+                Transcoder_SLIN_16K dec;
+                dec.decode(msg.body(), msg.size(), pcm, 320);
+                n = 320; rate = 16000;
+                break;
+            }
+            case CODECType::IAX2_CODEC_G711_ULAW:
+                sd.ulawDec.decode(msg.body(), msg.size(), pcm, 160);
+                n = 160; rate = 8000;
+                break;
+            case CODECType::IAX2_CODEC_G722:
+                sd.g722Dec.decode(msg.body(), msg.size(), pcm, 320);
+                n = 320; rate = 16000;
+                break;
+            case CODECType::IAX2_CODEC_SLIN_48K: {
+                Transcoder_SLIN_48K dec;
+                dec.decode(msg.body(), msg.size(), pcm, 960);
+                n = 960; rate = 48000;
+                break;
+            }
+            case CODECType::IAX2_CODEC_OPUS:
+                if (!sd.opusDec.decode(msg.body(), msg.size(), pcm, 960))
+                    return;
+                n = 960; rate = 48000;
+                break;
+            default:
+                return;
+        }
         int64_t atMs = (int64_t)(_clock.timeMs() - _allUpMs);
         if (_rxByStamp) {
             // By the sender's timestamp, lined up with the arrival of its first
@@ -397,20 +436,20 @@ private:
         _rxCount[key]++;
         for (unsigned f = 0; f < _hz.size(); f++) {
             double re = 0, im = 0;
-            for (unsigned i = 0; i < 320; i++) {
+            for (unsigned i = 0; i < n; i++) {
                 const double x = pcm[i] / 32768.0;
-                re += x * cos(2 * M_PI * _hz[f] * i / 16000.0);
-                im += x * sin(2 * M_PI * _hz[f] * i / 16000.0);
+                re += x * cos(2 * M_PI * _hz[f] * i / rate);
+                im += x * sin(2 * M_PI * _hz[f] * i / rate);
             }
             // The mean square of the part that is this tone (a sine of amplitude A 
             // is A^2 / 2)
-            powers[f] += 2.0 * (re * re + im * im) / (320.0 * 320.0);
+            powers[f] += 2.0 * (re * re + im * im) / ((double)n * n);
         }
         // All of the audio (mean square), ex: to tell whether speech was heard
         double sq = 0;
-        for (unsigned i = 0; i < 320; i++)
+        for (unsigned i = 0; i < n; i++)
             sq += (pcm[i] / 32768.0) * (pcm[i] / 32768.0);
-        powers[_hz.size()] += sq / 320.0;
+        powers[_hz.size()] += sq / n;
     }
 
     // Quiet, speech or the 500 Hz tone? Kept as runs of the same thing; a gap in the 

@@ -15,7 +15,8 @@ mkdir -p $LOG
 FAILS=0
 NODE_PID=""
 
-fail() { FAILS=$((FAILS + 1)); }
+# (says where it was called from, for the failures that print nothing else)
+fail() { FAILS=$((FAILS + 1)); echo "  (a failure at line ${BASH_LINENO[0]})"; }
 
 # start_node <binary> [VAR=value ...]: (re)starts the hub or parrot
 start_node() {

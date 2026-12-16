@@ -105,6 +105,13 @@ public:
      * EchoLink line of this node. 0: there's none (they go to the network).
      */
     void setEchoLinkLine(unsigned lineId) { _echoLinkLineId = lineId; }
+    /**
+     * A brick wall limiter on the audio of the EchoLink stations, both what 
+     * comes from them and what goes to them: no sample over ceilingDb (dBFS, 
+     * peak). From the next station that connects.
+     */
+    void setEchoLinkLimiter(bool on, float ceilingDb) { 
+        _echoLinkLimiter = on; _echoLinkLimiterDb = ceilingDb; }
 
     void setKerchunkFilterNodes(std::vector<std::string> nodes);
 
@@ -469,6 +476,8 @@ private:
     unsigned _netTestLineId;
     unsigned _networkDestLineId;
     unsigned _echoLinkLineId = 0;
+    bool _echoLinkLimiter = false;
+    float _echoLinkLimiterDb = -5.0f;
     bool _linkAnnouncements = true;
     unsigned _statsLineId;
     unsigned _simpleTtsLineId;
