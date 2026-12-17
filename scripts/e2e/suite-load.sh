@@ -2,7 +2,7 @@
 # amp-load (the hub load test): calls come up, the audio of the ones talking
 # reaches the others, the RESULT line and the CSV row; the calls are hung up at
 # the end (another run right after gets all its places); and the hub's main loop
-# timing with AMP_LOOP_STATS=ON; AMP_MAX_CALLS above 128.
+# timing with AMP_LOOP_STATS=ON; Opus complexity and its CPU; AMP_MAX_CALLS above 128.
 . /e2e/common.sh
 export AMP_HTTP_PORT=0 AMP_NET_TEST_BIND_ADDR4=0.0.0.0
 LOAD=$W/bin/amp-load
@@ -44,6 +44,20 @@ echo "==== The CSV, and the hub's loop timing"
 grep -oE "Loop: .*" $LOG/node.log | tail -2 | sed 's/^/  hub: /'
 grep -qE "Loop: [0-9.]+% busy, passes [0-9.]+ ms on average, slowest [0-9.]+ ms, [0-9]+ over 20 ms, 20 ms tick up to [0-9.]+ ms late" \
     $LOG/node.log && echo "  ok   the hub logs its loop timing" || { echo "  FAIL"; fail; }
+
+echo "==== Opus complexity (AMP_OPUS_COMPLEXITY): 30 Opus calls all talking, the hub's loop at 9, 5 and 2"
+grep -q "Opus encoding: complexity 9, 64000 bps" $LOG/node.log && echo "  ok   the default: complexity 9, 64 kbps" \
+    || { echo "  FAIL"; grep -i opus $LOG/node.log; fail; }
+for c in 9 5 2; do
+    start_node $HUB AMP_IAX_PORT=4570 AMP_LOOP_STATS=ON AMP_CODEC_PRIORITY=opus AMP_OPUS_COMPLEXITY=$c AMP_OPUS_BITRATE=48
+    grep -q "Opus encoding: complexity $c, 48000 bps" $LOG/node.log && echo "  ok   complexity $c, 48 kbps" \
+        || { echo "  FAIL"; grep -i opus $LOG/node.log; fail; }
+    run opus-c$c --calls 30 --codec opus --talkers all --rate 20 --first-node $((4000 + c * 100)) --seconds 25
+    grep -oE "Loop: [0-9.]+% busy, passes [0-9.]+ ms on average" $LOG/node.log | tail -1 | sed "s/^/  hub at complexity $c: /"
+done
+start_node $HUB AMP_IAX_PORT=4570 AMP_OPUS_COMPLEXITY=high
+grep -q "AMP_OPUS_COMPLEXITY isn't a number: high (Opus keeps complexity 9, 64000 bps)" $LOG/node.log \
+    && echo "  ok   a bad value is reported and the default kept" || { echo "  FAIL"; grep -i opus $LOG/node.log; fail; }
 
 echo "==== AMP_MAX_CALLS=300: 260 calls (u-law), one talking"
 # (Past about 240 calls the list of nodes is too long for the queue to the stats

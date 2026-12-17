@@ -1,3 +1,4 @@
+#include <cstdlib>
 #include <iostream>
 #include <cassert>
 #include <cstring>
@@ -655,6 +656,40 @@ static void testOpus() {
         tc.reset();
         opusRoundTrip(tc, 1000, &snr, &level, &maxPacket);
         assert(snr > 5.0);
+    }
+    {
+        // Complexity: the default is 9, and the lowest still carries speech
+        Transcoder_Opus tc;
+        assert(tc.getComplexity() == 9);
+        tc.setComplexity(0);
+        assert(tc.getComplexity() == 0);
+        opusRoundTrip(tc, 1000, &snr, &level, &maxPacket);
+        cout << "Opus complexity 0 SNR " << snr << " dB" << endl;
+        assert(snr > 10.0);
+        tc.setComplexity(11);
+        assert(tc.getComplexity() == 10);
+    }
+    {
+        // Process-wide defaults from the environment, for encoders made later
+        std::string err;
+        setenv("AMP_OPUS_COMPLEXITY", "5", 1);
+        setenv("AMP_OPUS_BITRATE", "32", 1);
+        assert(Transcoder_Opus::configureFromEnv(err));
+        Transcoder_Opus tc;
+        assert(tc.getComplexity() == 5);
+        assert(tc.getBitrate() == 32000);
+        setenv("AMP_OPUS_BITRATE", "48000", 1);
+        assert(Transcoder_Opus::configureFromEnv(err));
+        assert(Transcoder_Opus::getDefaultBitrate() == 48000);
+        // A bad value changes nothing
+        setenv("AMP_OPUS_COMPLEXITY", "high", 1);
+        assert(!Transcoder_Opus::configureFromEnv(err));
+        assert(err.find("AMP_OPUS_COMPLEXITY") != std::string::npos);
+        assert(Transcoder_Opus::getDefaultComplexity() == 5);
+        unsetenv("AMP_OPUS_COMPLEXITY");
+        unsetenv("AMP_OPUS_BITRATE");
+        Transcoder_Opus::setDefaults(Transcoder_Opus::DEFAULT_BITRATE, 
+            Transcoder_Opus::DEFAULT_COMPLEXITY);
     }
     {
         Transcoder_Opus tc;

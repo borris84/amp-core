@@ -18,6 +18,8 @@
 
 #include <cstdint>
 
+#include <string>
+
 #include "Transcoder.h"
 
 // Forward declarations so that users of this header don't need libopus
@@ -42,6 +44,25 @@ public:
     static const unsigned SAMPLE_RATE = 48000;
     static const unsigned BLOCK_SIZE = SAMPLE_RATE / 50;
     static const int DEFAULT_BITRATE = 64000;
+    // libopus's own default for a new encoder, set explicitly so every
+    // libopus version behaves the same
+    static const int DEFAULT_COMPLEXITY = 9;
+
+    /**
+     * Process-wide settings for encoders created from now on.
+     * Bitrate is clamped to 6000-510000 bps, complexity to 0-10.
+     */
+    static void setDefaults(int bitrate, int complexity);
+    static int getDefaultBitrate();
+    static int getDefaultComplexity();
+
+    /**
+     * Reads AMP_OPUS_BITRATE (bps, or kbps if under 1000) and
+     * AMP_OPUS_COMPLEXITY (0-10) into the process-wide defaults. Anything
+     * not set keeps its default. Returns false (with err) if a value is
+     * set but isn't a number; the defaults are left alone then.
+     */
+    static bool configureFromEnv(std::string& err);
 
     Transcoder_Opus();
     ~Transcoder_Opus();
@@ -53,6 +74,12 @@ public:
      */
     void setBitrate(int bps);
     int getBitrate() const { return _bitrate; }
+
+    /**
+     * 0 (fastest) to 10 (best). Takes effect on the next encode.
+     */
+    void setComplexity(int c);
+    int getComplexity() const { return _complexity; }
 
     /**
      * Decodes one packet. destLen must be BLOCK_SIZE. On failure the
@@ -99,7 +126,8 @@ private:
     bool _makeDecoder();
     void _destroy();
 
-    int _bitrate = DEFAULT_BITRATE;
+    int _bitrate;
+    int _complexity;
     OpusEncoder* _enc = nullptr;
     OpusDecoder* _dec = nullptr;
 };

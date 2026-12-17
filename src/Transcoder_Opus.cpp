@@ -14,6 +14,8 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
+#include <atomic>
+#include <cstdlib>
 #include <opus/opus.h>
 
 #include "Transcoder_Opus.h"
@@ -29,7 +31,66 @@ static void silence(int16_t* dest, unsigned destLen) {
         dest[i] = 0;
 }
 
-Transcoder_Opus::Transcoder_Opus() {
+static std::atomic<int> defaultBitrate(Transcoder_Opus::DEFAULT_BITRATE);
+static std::atomic<int> defaultComplexity(Transcoder_Opus::DEFAULT_COMPLEXITY);
+
+static int clampBitrate(int bps) {
+    return bps < 6000 ? 6000 : (bps > 510000 ? 510000 : bps);
+}
+
+static int clampComplexity(int c) {
+    return c < 0 ? 0 : (c > 10 ? 10 : c);
+}
+
+void Transcoder_Opus::setDefaults(int bitrate, int complexity) {
+    defaultBitrate = clampBitrate(bitrate);
+    defaultComplexity = clampComplexity(complexity);
+}
+
+int Transcoder_Opus::getDefaultBitrate() { return defaultBitrate; }
+
+int Transcoder_Opus::getDefaultComplexity() { return defaultComplexity; }
+
+// A whole number, or false
+static bool parseInt(const char* s, int& out) {
+    if (!s)
+        return false;
+    char* end = nullptr;
+    const long v = strtol(s, &end, 10);
+    while (end && (*end == ' ' || *end == '\t'))
+        end++;
+    if (end == s || !end || *end != 0)
+        return false;
+    out = (int)v;
+    return true;
+}
+
+bool Transcoder_Opus::configureFromEnv(std::string& err) {
+    int bitrate = getDefaultBitrate(), complexity = getDefaultComplexity();
+    const char* b = getenv("AMP_OPUS_BITRATE");
+    if (b && b[0]) {
+        if (!parseInt(b, bitrate) || bitrate <= 0) {
+            err = std::string("AMP_OPUS_BITRATE isn't a number: ") + b;
+            return false;
+        }
+        // 64 means 64 kbps
+        if (bitrate < 1000)
+            bitrate *= 1000;
+    }
+    const char* c = getenv("AMP_OPUS_COMPLEXITY");
+    if (c && c[0]) {
+        if (!parseInt(c, complexity)) {
+            err = std::string("AMP_OPUS_COMPLEXITY isn't a number: ") + c;
+            return false;
+        }
+    }
+    setDefaults(bitrate, complexity);
+    return true;
+}
+
+Transcoder_Opus::Transcoder_Opus() 
+:   _bitrate(defaultBitrate),
+    _complexity(defaultComplexity) {
 }
 
 Transcoder_Opus::~Transcoder_Opus() {
@@ -59,6 +120,12 @@ void Transcoder_Opus::setBitrate(int bps) {
         opus_encoder_ctl(_enc, OPUS_SET_BITRATE(_bitrate));
 }
 
+void Transcoder_Opus::setComplexity(int c) {
+    _complexity = clampComplexity(c);
+    if (_enc)
+        opus_encoder_ctl(_enc, OPUS_SET_COMPLEXITY(_complexity));
+}
+
 bool Transcoder_Opus::_makeEncoder() {
     if (_enc)
         return true;
@@ -69,6 +136,7 @@ bool Transcoder_Opus::_makeEncoder() {
         return false;
     }
     opus_encoder_ctl(_enc, OPUS_SET_BITRATE(_bitrate));
+    opus_encoder_ctl(_enc, OPUS_SET_COMPLEXITY(_complexity));
     opus_encoder_ctl(_enc, OPUS_SET_SIGNAL(OPUS_SIGNAL_VOICE));
     opus_encoder_ctl(_enc, OPUS_SET_MAX_BANDWIDTH(OPUS_BANDWIDTH_FULLBAND));
     opus_encoder_ctl(_enc, OPUS_SET_INBAND_FEC(1));
