@@ -17,7 +17,7 @@ echo "1001|N2DYI|Test node|Somewhere" > /tmp/e2e/astdb.txt
 cat > /tmp/e2e/br-lists.json <<JSON
 {"bridgeignore": {"1003": "a trusted hub"}}
 JSON
-start_node $HUB AMP_IAX_PORT=4570 AMP_CONTROL_SOCKET=$SOCK AMP_LISTS_FILE=/tmp/e2e/br-lists.json \
+start_node $HUB AMP_LOOP_CHECK=OFF AMP_IAX_PORT=4570 AMP_CONTROL_SOCKET=$SOCK AMP_LISTS_FILE=/tmp/e2e/br-lists.json \
     AMP_BRIDGE_CHECK=ON AMP_BRIDGE_GRACE_SEC=8 AMP_ASTDB_URL=OFF AMP_ASTDB_FILE=/tmp/e2e/astdb.txt
 grep -oE "bridging check on.*|Node list: .*" $LOG/node.log | sed 's/^/  log: /'
 

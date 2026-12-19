@@ -3503,6 +3503,29 @@ int LineIAX2::_sendDNSRequestTXT(uint16_t requestId, const char* name) {
 }
 
 void LineIAX2::oneSecTick() { 
+
+    // The link lists are sent every 10 s, and when something in them has changed
+    // (a node that decides by them whether it can connect has to know)
+    if (_linkReports) {
+        size_t h = 0;
+        auto mix = [&h](const std::string& s) { h = h * 1000003 + std::hash<std::string>()(s); };
+        _visitActiveCallsIf(
+            [&mix](const Call& call) {
+                mix(call.remoteNumber.c_str());
+                mix(call.localNumber.c_str());
+                mix(call.linkList);
+            },
+            [](const Call& call) { return call.state == Call::State::STATE_UP; }
+        );
+        if (h != _linkListsHash) {
+            _linkListsHash = h;
+            _visitActiveCallsIf(
+                [line=this](Call& call) { call.sendLinkList(line->_clock, *line, true); },
+                [](const Call& call) { return call.state == Call::State::STATE_UP; }
+            );
+        }
+    }
+
     _visitActiveCallsIf(
         // This function will be called for each active call in the system.
         // (Even the terminated ones)
@@ -3755,6 +3778,7 @@ void LineIAX2::Call::reset() {
     localNumber.clear();
     remoteNumber.clear();
     linkList.clear();
+    linkListSent.clear();
     callUser.clear();
     password.clear();
     calltoken.clear();
@@ -3967,76 +3991,82 @@ void LineIAX2::Call::oneSecTick(Log& log, Clock& clock, LineIAX2& line) {
     );
 }
 
+// The L message with the list of linked nodes
+// #### TODO: CONSIDER WHETHER THIS SHOULD BE INITIATED IN BRIDGE?
+void LineIAX2::Call::sendLinkList(Clock& clock, LineIAX2& line, bool onlyIfChanged) {
+
+    // NOTE: There is a limit to the number of nodes that can be reported here.
+    // Anything above the limit will be quietly dropped.
+    const unsigned textBufferCapacity = IAX2FrameFull::MAX_BODY_LEN;
+    char textBuffer[textBufferCapacity];
+
+    strcpy(textBuffer, "L ");
+    unsigned textBufferLen = 2;
+
+    // Each of the other links and then, as app_rpt does, the nodes that it says
+    // are linked to it (so a node sees all of the nodes that it is connected to
+    // through this one, not only this one's own links). Not the node that this
+    // goes to, or this node, and each node once.
+    LinkListBuilder list({ remoteNumber.c_str(), localNumber.c_str() });
+    std::vector<const Call*> links;
+    line._visitActiveCallsIf(
+        // Visitor
+        [&list, &links](const Call& call) {
+            list.add('T', call.remoteNumber.c_str());
+            links.push_back(&call);
+        },
+        // Predicate: as app_rpt does, the other links of the same node (not 
+        // the one it goes to, not another node's calls when several share the
+        // port, and not the channel calls between hubs). A call to a back door
+        // number only hears of the others on that number; the node's other
+        // calls hear of those as their own links.
+        [this, &line](const Call& call) {
+            if (call.localCallId == localCallId || call.trunkChannel != 0)
+                return false;
+            if (backdoor)
+                return call.localNumber == localNumber;
+            if (call.localNumber == localNumber)
+                return true;
+            auto bd = line._backdoorOf.find(call.localNumber.c_str());
+            return bd != line._backdoorOf.end() && bd->second == localNumber.c_str();
+        }
+    );
+    for (const Call* c : links)
+        list.addBehind('T', c->linkList);
+    for (const std::string& item : list.items()) {
+        // (anything that doesn't fit is left out)
+        if (textBufferLen + item.size() + 1 < textBufferCapacity) {
+            strcpy(textBuffer + textBufferLen, item.c_str());
+            textBufferLen += item.size();
+            textBuffer[textBufferLen++] = ',';
+            textBuffer[textBufferLen] = 0;
+        }
+    }
+    // Add terminating null which will cover the last comma (or end the
+    // "L " of an empty list)
+    if (textBuffer[textBufferLen - 1] == ',')
+        textBuffer[textBufferLen - 1] = 0;
+    else
+        textBuffer[textBufferLen++] = 0;
+
+    if (onlyIfChanged && linkListSent == textBuffer)
+        return;
+    linkListSent = textBuffer;
+
+    IAX2FrameFull respFrame2;
+    respFrame2.setHeader(localCallId, remoteCallId, 
+        dispenseElapsedMs(clock), 
+        outSeqNo, expectedInSeqNo, FrameType::IAX2_TYPE_TEXT, 0);
+    respFrame2.setBody((const uint8_t*)textBuffer, textBufferLen);
+    line._sendFrameToPeer(respFrame2, *this);
+}
+
 void LineIAX2::Call::tenSecTick(Log& log, Clock& clock, LineIAX2& line) {
 
     resetStats();
 
-    // Generate the L message with the list of linked nodes
-    // #### TODO: CONSIDER WHETHER THIS SHOULD BE INITIATED IN BRIDGE?
-
-    if (state == Call::State::STATE_UP && line._linkReports) {
-
-        // NOTE: There is a limit to the number of nodes that can be reported here.
-        // Anything above the limit will be quietly dropped.
-        const unsigned textBufferCapacity = IAX2FrameFull::MAX_BODY_LEN;
-        char textBuffer[textBufferCapacity];
-
-        strcpy(textBuffer, "L ");
-        unsigned textBufferLen = 2;
-
-        // Each of the other links and then, as app_rpt does, the nodes that it says
-        // are linked to it (so a node sees all of the nodes that it is connected to
-        // through this one, not only this one's own links). Not the node that this
-        // goes to, or this node, and each node once.
-        LinkListBuilder list({ remoteNumber.c_str(), localNumber.c_str() });
-        std::vector<const Call*> links;
-        line._visitActiveCallsIf(
-            // Visitor
-            [&list, &links](const Call& call) {
-                list.add('T', call.remoteNumber.c_str());
-                links.push_back(&call);
-            },
-            // Predicate: as app_rpt does, the other links of the same node (not 
-            // the one it goes to, not another node's calls when several share the
-            // port, and not the channel calls between hubs). A call to a back door
-            // number only hears of the others on that number; the node's other
-            // calls hear of those as their own links.
-            [this, &line](const Call& call) {
-                if (call.localCallId == localCallId || call.trunkChannel != 0)
-                    return false;
-                if (backdoor)
-                    return call.localNumber == localNumber;
-                if (call.localNumber == localNumber)
-                    return true;
-                auto bd = line._backdoorOf.find(call.localNumber.c_str());
-                return bd != line._backdoorOf.end() && bd->second == localNumber.c_str();
-            }
-        );
-        for (const Call* c : links)
-            list.addBehind('T', c->linkList);
-        for (const std::string& item : list.items()) {
-            // (anything that doesn't fit is left out)
-            if (textBufferLen + item.size() + 1 < textBufferCapacity) {
-                strcpy(textBuffer + textBufferLen, item.c_str());
-                textBufferLen += item.size();
-                textBuffer[textBufferLen++] = ',';
-                textBuffer[textBufferLen] = 0;
-            }
-        }
-        // Add terminating null which will cover the last comma (or end the
-        // "L " of an empty list)
-        if (textBuffer[textBufferLen - 1] == ',')
-            textBuffer[textBufferLen - 1] = 0;
-        else
-            textBuffer[textBufferLen++] = 0;
-
-        IAX2FrameFull respFrame2;
-        respFrame2.setHeader(localCallId, remoteCallId, 
-            dispenseElapsedMs(clock), 
-            outSeqNo, expectedInSeqNo, FrameType::IAX2_TYPE_TEXT, 0);
-        respFrame2.setBody((const uint8_t*)textBuffer, textBufferLen);
-        line._sendFrameToPeer(respFrame2, *this);
-    }
+    if (state == Call::State::STATE_UP && line._linkReports)
+        sendLinkList(clock, line, false);
 
     // Clear things out of the retransmit buffer that aren't being acknowledged.
     // IMPORTANT: This shouldn't happen!

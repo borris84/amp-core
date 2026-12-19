@@ -104,9 +104,12 @@ public:
     bool isLimiterOn() const { return _limiterOn; }
 
     /**
-     * Frames with nothing but zeros in them are dropped (some stations send them
-     * all the time), unless this is false (the parrot: a transmission with no
-     * sound in it is still a transmission, and its silence counts).
+     * Frames with nothing but zeros in them are dropped when they aren't part of a
+     * transmission that has had sound in it (some stations send them all the time).
+     * After sound they are kept, so that a pause (ex: a noise gate) doesn't unkey
+     * everybody who is listening: until the far end unkeys or stops sending, or
+     * for 5 s if it has never unkeyed. False keeps all of them (the parrot: a 
+     * transmission with no sound in it is still a transmission).
      */
     void setDropSilentFrames(bool d) { _dropSilent = d; }
 
@@ -143,6 +146,13 @@ public:
         _trimQueue.clear();
         _trimInTransmission = false;
         _lastDecodeMs = 0;
+        _heardSound = false;
+        _lastSoundMs = 0;
+        _lastGoodFrameMs = 0;
+        _lastInOrigMs = 0;
+        _unkeyPending = false;
+        _unkeyOrigMs = 0;
+        _settleUntilMs = 0;
     }
 
     // Statistics
@@ -236,6 +246,22 @@ private:
         _limiter->process(pcm, n);
     }
     bool _dropSilent = true; 
+    // Is a silent block (that has just come out of the jitter buffer) kept?
+    bool _keepSilence(bool interpolated, uint64_t now) const;
+    // The transmission that is being played out has had sound in it, and when
+    // the last of it was
+    bool _heardSound = false;
+    uint64_t _lastSoundMs = 0;
+    // When a block that wasn't a concealed one last came out of the jitter buffer
+    uint64_t _lastGoodFrameMs = 0;
+    // The timestamp of the last frame that arrived, and what it was at the last
+    // unkey: the frames up to that one (they may still be in the jitter buffer) are
+    // the transmission that ended, the ones after it aren't.
+    uint32_t _lastInOrigMs = 0;
+    bool _unkeyPending = false;
+    uint32_t _unkeyOrigMs = 0;
+    // Sound before this isn't counted (see SETTLE_MS)
+    uint64_t _settleUntilMs = 0;
 
     // Current status, used to detect transitions  
     bool _activeStatus = false;

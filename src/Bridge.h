@@ -386,6 +386,15 @@ public:
         const NodeDatabase* nodeDb, const std::vector<std::string>& localNodes);
 
     /** The node numbers in a link report that aren't in `ours` (public for tests). */
+    /**
+     * Loop check: two links that lead to each other (each one's link list has the
+     * other, or both have a node that neither of them is) are a loop, and what is said 
+     * goes round it. The newer link is told and dropped if it is still there after
+     * graceSec. Trunks, permanent links and this program's own nodes aren't dropped if 
+     * the other one can be. Nothing else is exempt (not the bridgeignore list). Links 
+     * that would make a loop aren't dialed either.
+     */
+    void setLoopCheck(bool on, unsigned graceSec);
     static std::vector<std::string> bridgedNodes(const std::string& linkReport,
         const std::vector<std::string>& ours);
     /** Fills in a bridging warning (public for tests). */
@@ -583,6 +592,14 @@ private:
     bool _dtmfLinkAllowed(const BridgeCall& call) const;
     // ----- Bridging check (BridgeBridging.cpp)
     void _bridgeCheckTick();
+    void _loopCheckTick();
+    // The link that a node is already in the network behind (empty: it isn't)
+    std::string _networkBehind(const std::string& node) const;
+    bool _loopCheck = false;
+    unsigned _loopGraceSec = 20;
+    // Loops that nothing can be done about, and links that aren't dialed: logged once
+    std::string _loopStuck;
+    std::map<std::string, std::string> _loopNotDialed;
     bool _bridgeCheck = false;
     unsigned _bridgeGraceSec = 60;
     std::string _bridgeWarning;

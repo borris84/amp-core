@@ -32,6 +32,7 @@
 #include "StatsCounters.h"
 #include "NodeCommands.h"
 #include "NodeControl.h"
+#include "LinkList.h"
 
 using namespace std;
 using namespace kc1fsz;
@@ -60,7 +61,35 @@ static string ask(const string& path, const string& line) {
     return r;
 }
 
+static void loops() {
+    auto find = [](const vector<LoopLink>& l) {
+        string r;
+        for (const Loop& p : findLoops(l))
+            r += l[p.a].node + "-" + l[p.b].node + " via " + p.via + ";";
+        return r;
+    };
+    // No loop: networks with nothing in common, and nodes that say nothing
+    CHECK(find({ { "2001", "T5001,T5002" }, { "2002", "T6001" }, { "2003", "" } }) == "");
+    // The two are linked to each other as well
+    CHECK(find({ { "2001", "T2002" }, { "2002", "T2001" } }) == "2001-2002 via 2001;");
+    // The lists go round the loop, so 2003 and what is behind it (7001) are in 
+    // them, but it isn't in the loop
+    CHECK(find({ { "2001", "T2002,T2003,T7001" }, { "2002", "T2001,T2003,T7001" }, { "2003", "T7001" } }) == 
+        "2001-2002 via 2001;");
+    // Through a node that doesn't say what it is linked to
+    CHECK(find({ { "2001", "T5001" }, { "2002", "T5001" } }) == "2001-2002 via 5001;");
+    // An old list: 2002 was behind 2001 a moment ago
+    CHECK(find({ { "2001", "T2002" }, { "2002", "" } }) == "");
+    // Monitored or connecting, private numbers and app users don't make a loop
+    CHECK(find({ { "2001", "R5001,C5002,T1999,TN2DYI" }, { "2002", "T5001,T5002,T1999,TN2DYI" } }) == "");
+    // Three links that all lead to each other
+    CHECK(find({ { "2001", "T2002,T2003" }, { "2002", "T2001,T2003" }, { "2003", "T2001,T2002" } }) == 
+        "2001-2002 via 2001;2001-2003 via 2001;2002-2003 via 2002;");
+}
+
 int main(int, const char**) {
+
+    loops();
 
     StatsCounters c;
     NodeCommands cmds("61057", c, time(nullptr) - 3725);
@@ -99,6 +128,22 @@ int main(int, const char**) {
         CHECK(r.find("   RPT_ALINKS=2,2000TK,1999TU\n") != string::npos);
         CHECK(r.find("   RPT_RXKEYED=1\n") != string::npos);
         CHECK(r.find("   RPT_TXKEYED=1\n") != string::npos);
+    }
+
+    // LINKS has the nodes behind the links as well (each once), ALINKS doesn't
+    {
+        StatsCounters::NodeStatus s;
+        StatsCounters::Link a, b;
+        a.name = "2000"; a.report = "T3000,T3001";
+        b.name = "2001"; b.report = "T3000,R3002"; b.mode = 'R';
+        s.links = { a, b };
+        StatsCounters d;
+        d.setNodeStatus(s);
+        const string r = NodeCommands("61057", d, time(nullptr)).execute("rpt show variables 61057");
+        CHECK(r.find("   RPT_NUMLINKS=5\n") != string::npos);
+        CHECK(r.find("   RPT_LINKS=5,T2000,R2001,T3000,T3001,R3002\n") != string::npos);
+        CHECK(r.find("   RPT_NUMALINKS=2\n") != string::npos);
+        CHECK(r.find("   RPT_ALINKS=2,2000TU,2001RU\n") != string::npos);
     }
 
     // A program that only learns its node number from its configuration

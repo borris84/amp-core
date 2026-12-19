@@ -97,7 +97,7 @@ void Bridge::_rxTimeoutTick() {
                     if (j == i || !o.isActive() || !o.isNormal() || o.getChannel() != c.getChannel())
                         continue;
                     if (!_rxBeepAudio.empty())
-                        o.playFrames(_rxBeepAudio);
+                        o.playFramesOver(_rxBeepAudio);
                     else
                         o.requestTTS(_rxBeepText.c_str());
                 }

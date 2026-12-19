@@ -77,15 +77,41 @@ void BridgeIn::consume(const Message& frame) {
             _lastActiveStatusChangedMs = _lastAudioMs;
         }
 
+        _lastInOrigMs = frame.getOrigMs();
+
         // The first stop in the pipeline is the jitter buffer
         _jitBuf.consume(*_log, frame);
     }
     else if (frame.isSignal(Message::SignalType::RADIO_UNKEY)) {
         _lastUnkeyMs = _clock->timeMs();
+        _unkeyPending = true;
+        _unkeyOrigMs = _lastInOrigMs;
     }
     else {
         assert(false);
     }
+}
+
+// How long silence is kept after the last sound: from a station that has never
+// unkeyed (it may be one that sends silence all the time), and from one that does 
+// unkey (only so that nothing can hold everybody keyed forever)
+#define SILENCE_NO_UNKEY_MS (5 * 1000)
+#define SILENCE_MAX_MS (3 * 60 * 1000)
+// Concealed blocks of silence are kept for this long after the last real one: 
+// enough for lost frames, but not all of those made up after a station stops
+#define SILENCE_CONCEAL_MS (100)
+// When frames go straight on after an unkey, the decoder, the loss concealment and
+// the resampler still give out the end of the sound before it for a moment
+#define SETTLE_MS (100)
+
+bool BridgeIn::_keepSilence(bool interpolated, uint64_t now) const {
+    if (!_dropSilent)
+        return true;
+    if (!_heardSound)
+        return false;
+    if (interpolated && now > _lastGoodFrameMs + SILENCE_CONCEAL_MS)
+        return false;
+    return now <= _lastSoundMs + (_lastUnkeyMs == 0 ? SILENCE_NO_UNKEY_MS : SILENCE_MAX_MS);
 }
 
 /**
@@ -185,6 +211,7 @@ void BridgeIn::_trimTick() {
  * one if it is missing).
  */
 void BridgeIn::_newTransmission() {
+    _heardSound = false;
     _plc.reset();
     _resampler.reset();
     _transcoder0e.reset();
@@ -212,6 +239,17 @@ void BridgeIn::_handleJitBufOut(const Message& frame) {
             (_lastDecodeMs == 0 || now > _lastDecodeMs + 2 * BLOCK_PERIOD_MS))
             _newTransmission();
         _lastDecodeMs = now;
+
+        const bool interpolated = frame.getType() == Message::Type::AUDIO_INTERPOLATE;
+        if (!interpolated) {
+            _lastGoodFrameMs = now;
+            // The first frame that was sent after an unkey (with no pause)
+            if (_unkeyPending && (int32_t)(frame.getOrigMs() - _unkeyOrigMs) > 0) {
+                _unkeyPending = false;
+                _heardSound = false;
+                _settleUntilMs = now + SETTLE_MS;
+            }
+        }
     
         int16_t pcm2[BLOCK_SIZE_48K];
 
@@ -347,9 +385,16 @@ void BridgeIn::_handleJitBufOut(const Message& frame) {
             if (pcm48k[i] != 0)
                 isSilence = false;
 
-        // A completely silent frame is ignored. This can happen for stations
-        // that sent continuous silent frames, like the ASL Telephone Portal.
-        if (isSilence && _dropSilent)
+        // A completely silent frame is ignored if it isn't a pause in a 
+        // transmission. This can happen for stations that sent continuous silent 
+        // frames, like the ASL Telephone Portal.
+        if (!isSilence) {
+            // (what is left of the last transmission isn't sound in this one)
+            if (now >= _settleUntilMs) {
+                _heardSound = true;
+                _lastSoundMs = now;
+            }
+        } else if (!_keepSilence(interpolated, now))
             return;
        
         // Transcode to SLIN_48K

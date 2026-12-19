@@ -557,6 +557,10 @@ public:
         // The far end's last link list ("L" text, without the "L "): the nodes
         // linked to it, which go into what the node's other calls are told
         std::string linkList;
+        // The last link list that was sent to it
+        std::string linkListSent;
+        // Sends it the list of linked nodes (the L text)
+        void sendLinkList(Clock& clock, LineIAX2& line, bool onlyIfChanged);
         // How this call is authenticated (the called node's mode, or the line's)
         bool authRequired = true;
         bool authChecked = true;
@@ -685,6 +689,8 @@ private:
     std::string _regSalt;
     static bool _isLoopback(const sockaddr& a);
     bool _linkReports = true;
+    // What the link lists are made of, the last time it was looked at
+    size_t _linkListsHash = 0;
     Admission _admission;
     unsigned _destLineFor(const Call& call) const;
     unsigned _destLineForNumber(const char* localNumber) const;

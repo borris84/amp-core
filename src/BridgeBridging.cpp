@@ -19,11 +19,13 @@
  */
 #include <algorithm>
 #include <cctype>
+#include <map>
 #include <sstream>
 
 #include "kc1fsz-tools/Log.h"
 
 #include "Bridge.h"
+#include "LinkList.h"
 
 using namespace std;
 
@@ -157,6 +159,124 @@ void Bridge::_bridgeCheckTick() {
                 c._bridgeWarnedMs = 0;
                 c._bridgeNodes.clear();
             }
+        }
+    }
+}
+
+// ----- Loops ----------------------------------------------------------------
+
+void Bridge::setLoopCheck(bool on, unsigned graceSec) {
+    _loopCheck = on;
+    _loopGraceSec = graceSec;
+}
+
+string Bridge::_networkBehind(const string& node) const {
+    if (!_loopCheck || !isPublicNode(node))
+        return "";
+    for (unsigned i = 0; i < _calls.size(); i++) {
+        const BridgeCall& c = _calls[i];
+        // (what we dial goes in the main channel)
+        if (!c.isActive() || !c.isNormal() || c.isPermanent() || c.isMonitor() || c.isTrunkChannel() ||
+            c.getChannel() != 0 || c.getRemoteNodeNumber() == node)
+            continue;
+        bool found = false;
+        visitLinkList(c.getLinkReportOthers(), [&](char mode, const string& n) {
+            found |= mode == 'T' && n == node; });
+        if (found)
+            return c.getRemoteNodeNumber();
+    }
+    return "";
+}
+
+void Bridge::_loopCheckTick() {
+    if (!_loopCheck)
+        return;
+    const uint64_t now = _clock.timeMs();
+
+    // Links in different channels don't hear each other: not a loop
+    map<unsigned, vector<unsigned>> channels;
+    for (unsigned i = 0; i < _calls.size(); i++) {
+        const BridgeCall& c = _calls[i];
+        if (c.isActive() && c.isNormal() && !c.isPermanent() && !c.isMonitor() && !c.isTrunkChannel() &&
+            !c.isAppClient())
+            channels[c.getChannel()].push_back(i);
+    }
+    // The links to drop: which link each one loops with, and the node that shows it
+    map<unsigned, pair<string, string>> drop;
+    string stuck;
+    for (const auto& ch : channels) {
+        vector<LoopLink> links;
+        for (unsigned i : ch.second)
+            links.push_back({ _calls[i].getRemoteNodeNumber(), _calls[i].getLinkReportOthers() });
+        for (const Loop& l : findLoops(links)) {
+            unsigned a = ch.second[l.a], b = ch.second[l.b];
+            auto keep = [this](const BridgeCall& c) {
+                const string n = c.getRemoteNodeNumber();
+                return c.isTrunk() || _isPermanentLink(n) ||
+                    std::find(_localNodes.begin(), _localNodes.end(), n) != _localNodes.end() ||
+                    std::find(_ownNodes.begin(), _ownNodes.end(), n) != _ownNodes.end();
+            };
+            const bool ka = keep(_calls[a]), kb = keep(_calls[b]);
+            if (ka && kb) {
+                stuck += (stuck.empty() ? "" : ", ") + links[l.a].node + " and " + links[l.b].node;
+                continue;
+            }
+            // b is the one to drop: the newer one
+            if (kb || (!ka && _calls[a]._callStartMs > _calls[b]._callStartMs))
+                std::swap(a, b);
+            drop.insert({ b, { _calls[a].getRemoteNodeNumber(), l.via } });
+        }
+    }
+    if (stuck != _loopStuck) {
+        _loopStuck = stuck;
+        if (!stuck.empty())
+            _log.info("Loop: %s lead to each other, and are kept (permanent links, trunks or nodes of this hub)",
+                stuck.c_str());
+    }
+
+    // Hubs that find the same loop don't all break it at once, which would cut off 
+    // what is between them: each waits up to 9 s more, by its number
+    unsigned extra = 0;
+    for (char ch : _nodeNumber)
+        extra = (extra * 7 + (unsigned char)ch) % 10;
+    const uint64_t graceMs = ((uint64_t)_loopGraceSec + extra) * 1000;
+
+    for (unsigned i = 0; i < _calls.size(); i++) {
+        BridgeCall& c = _calls[i];
+        if (!c.isActive())
+            continue;
+        const string node = c.getRemoteNodeNumber();
+        auto d = drop.find(i);
+        if (c._loopToldMs) {
+            // It has been told: dropped when that has been said
+            if (now >= c._loopToldMs + 1000 && (!c.isPlayingMessage() || now >= c._loopToldMs + 20000)) {
+                _log.info("Loop: %s dropped", node.c_str());
+                _dropCallOf(c);
+                // (it's active until its line says it has ended)
+                c._loopToldMs = now + 10000;
+            }
+            continue;
+        }
+        if (d == drop.end()) {
+            if (c._loopSinceMs) {
+                _log.info("Loop: the one with %s is gone, it stays", node.c_str());
+                c._loopSinceMs = 0;
+            }
+            continue;
+        }
+        const string& other = d->second.first;
+        if (!c._loopSinceMs) {
+            c._loopSinceMs = now;
+            _log.info("Loop: %s and %s lead to each other (both reach %s): %s is dropped in %u s if it's still so",
+                node.c_str(), other.c_str(), d->second.second.c_str(), node.c_str(), (unsigned)(graceMs / 1000));
+        } 
+        else if (now >= c._loopSinceMs + graceMs) {
+            _log.info("Loop: %s still makes a loop with %s (both reach %s), dropping it", node.c_str(),
+                other.c_str(), d->second.second.c_str());
+            c.requestTTS(("Node " + addSpaces(node.c_str()) + " is making a loop with node " + 
+                addSpaces(other.c_str()) + ", and is being disconnected from " + 
+                addSpaces(_nodeNumber.c_str()) + ".").c_str());
+            c._loopToldMs = now;
         }
     }
 }

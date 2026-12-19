@@ -18,9 +18,13 @@
  * transmission that stops (with or without an unkey), a pause, then one that is
  * all zeros. What comes out for the second must be all zeros too (the loss
  * concealment and the resampler keep a few ms of what came before).
+ *
+ * And a pause in a transmission (nothing but zeros, ex: from a noise gate) comes
+ * out like the rest of it, but a station that only sends silence isn't heard.
  */
 #include <cmath>
 #include <cstring>
+#include <functional>
 #include <iostream>
 #include <vector>
 
@@ -33,6 +37,7 @@
 #include "Transcoder_G711_ULAW.h"
 #include "Transcoder_SLIN_8K.h"
 #include "Transcoder_SLIN_16K.h"
+#include "Transcoder_SLIN_48K.h"
 #include "Transcoder_G722.h"
 
 using namespace std;
@@ -128,7 +133,104 @@ static int run(CODECType codec, bool unkey, const char* name) {
     return peak;
 }
 
+// Sends slin48 by the frame: plan(t) is 's' (sound), 'z' (zeros), '-' (nothing), 
+// 'u' (an unkey, nothing else) or 'U' (an unkey and then a frame of zeros). Returns 
+// when blocks came out.
+static vector<Out> runPlan(uint32_t endMs, function<char(uint32_t)> plan) {
+    MTLog log;
+    TestClock clock;
+    BridgeIn in;
+    in.init(&log, &log, &clock);
+    in.setCodec(CODECType::IAX2_CODEC_SLIN_48K);
+    in.setJitterBufferInitialMargin(40);
+    in.setStartTime(0);
+    vector<Out> outs;
+    in.setSink([&](const Message& m) {
+        const int16_t* s = (const int16_t*)m.body();
+        int peak = 0;
+        for (unsigned i = 0; i < m.size() / 2; i++)
+            peak = max(peak, abs((int)s[i]));
+        outs.push_back({ clock.time(), peak });
+    });
+    Transcoder_SLIN_48K s48;
+    for (uint32_t t = 1000; t < endMs; t += 20) {
+        clock.setTime(t);
+        const char c = plan(t);
+        if (c == 'u' || c == 'U') {
+            MessageEmpty m = MessageEmpty::signal(Message::SignalType::RADIO_UNKEY);
+            in.consume(m);
+        }
+        if (c == 's' || c == 'z' || c == 'U') {
+            int16_t pcm[960] = { 0 };
+            uint8_t enc[1920];
+            if (c == 's')
+                for (unsigned i = 0; i < 960; i++)
+                    pcm[i] = (int16_t)(8000 * sin(2 * M_PI * 1000.0 * i / 48000));
+            s48.encode(pcm, 960, enc, sizeof(enc));
+            MessageWrapper m(Message::Type::AUDIO, CODECType::IAX2_CODEC_SLIN_48K, sizeof(enc), enc, t, t);
+            in.consume(m);
+        }
+        in.audioRateTick(t);
+    }
+    return outs;
+}
+
+// The longest time with nothing out in [from, to)
+static uint32_t longestGap(const vector<Out>& outs, uint32_t from, uint32_t to) {
+    uint32_t last = from, gap = 0;
+    for (const Out& o : outs)
+        if (o.ms >= from && o.ms < to) {
+            gap = max(gap, o.ms - last);
+            last = o.ms;
+        }
+    return max(gap, to - last);
+}
+
+static uint32_t lastOut(const vector<Out>& outs) { return outs.empty() ? 0 : outs.back().ms; }
+
+static void pauses() {
+    // Sound, a 3 s pause, sound, unkey: all of it comes out, and it ends on time
+    auto o = runPlan(9000, [](uint32_t t) { 
+        return t < 2000 ? 's' : t < 5000 ? 'z' : t < 6000 ? 's' : t == 6000 ? 'u' : '-'; });
+    cout << "a pause: longest gap " << longestGap(o, 1100, 6000) << " ms, the end at " << lastOut(o) << endl;
+    CHECK(longestGap(o, 1100, 6000) <= 20);
+    CHECK(lastOut(o) >= 6000 && lastOut(o) <= 6100);
+    // With a lost frame in the pause
+    o = runPlan(9000, [](uint32_t t) { 
+        return t < 2000 ? 's' : t == 3000 ? '-' : t < 5000 ? 'z' : t < 6000 ? 's' : t == 6000 ? 'u' : '-'; });
+    CHECK(longestGap(o, 1100, 6000) <= 20);
+    // Nothing but silence: not heard
+    o = runPlan(9000, [](uint32_t) { return 'z'; });
+    CHECK(o.empty());
+    // Never unkeys, and goes on sending silence: 5 s of it, then sound is heard again
+    o = runPlan(20000, [](uint32_t t) { return t < 2000 ? 's' : t < 15000 ? 'z' : 's'; });
+    cout << "no unkey: longest gap " << longestGap(o, 1100, 20000) << " ms" << endl;
+    CHECK(longestGap(o, 1100, 7000) <= 20);
+    CHECK(longestGap(o, 7200, 15000) == 15000 - 7200);
+    CHECK(longestGap(o, 15100, 20000) <= 20);
+    // Has unkeyed before: a pause longer than 5 s is kept
+    o = runPlan(20000, [](uint32_t t) { 
+        return t < 2000 ? 's' : t == 2000 ? 'u' : t < 4000 ? '-' : t < 5000 ? 's' : t < 17000 ? 'z' : 
+            t == 17000 ? 'u' : '-'; });
+    CHECK(longestGap(o, 4100, 17000) <= 20);
+    CHECK(lastOut(o) <= 17100);
+    // ... but not forever
+    o = runPlan(260000, [](uint32_t t) { 
+        return t < 2000 ? 's' : t == 2000 ? 'u' : t < 4000 ? '-' : t < 5000 ? 's' : 'z'; });
+    cout << "stuck: silence ends at " << lastOut(o) << endl;
+    CHECK(lastOut(o) > 184000 && lastOut(o) < 186000);
+    // Unkeys, and silence goes straight on: over at the unkey
+    o = runPlan(9000, [](uint32_t t) { return t < 2000 ? 's' : t == 2000 ? 'U' : 'z'; });
+    cout << "silence after the unkey: the end at " << lastOut(o) << endl;
+    CHECK(lastOut(o) >= 1980 && lastOut(o) <= 2100);
+    // Stops in a pause with no unkey: no long tail of made up silence
+    o = runPlan(9000, [](uint32_t t) { return t < 2000 ? 's' : t < 3000 ? 'z' : '-'; });
+    cout << "stopped with no unkey: the end at " << lastOut(o) << endl;
+    CHECK(lastOut(o) >= 2980 && lastOut(o) <= 3160);
+}
+
 int main(int, const char**) {
+    pauses();
     int bad = 0;
     for (CODECType c : { CODECType::IAX2_CODEC_G711_ULAW, CODECType::IAX2_CODEC_SLIN_8K,
                          CODECType::IAX2_CODEC_SLIN_16K, CODECType::IAX2_CODEC_G722 })

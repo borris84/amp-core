@@ -368,7 +368,13 @@ void BridgeCall::reset() {
     _rxTimeoutMs = 0;
     _bridgeWarnedMs = 0;
     _bridgeNodes.clear();
+    _loopSinceMs = 0;
+    _loopToldMs = 0;
     _ttsOutstanding = 0;
+    _overFrames = 0;
+    _inMessage = false;
+    _messageLastMs = 0;
+    _holdDueMs = 0;
     _trunk = false;
     _trunkChannel = 0;
     _keyAt = 0;
@@ -991,8 +997,12 @@ void BridgeCall::_processNormalAudio(const Message& msg) {
     assert(msg.size() == BLOCK_SIZE_48K * 2);
     assert(msg.getFormat() == CODECType::IAX2_CODEC_SLIN_48K);
     const uint8_t* p = msg.body();
-    for (unsigned i = 0; i < BLOCK_SIZE_48K; i++, p += 2)
+    _stageInSilent = true;
+    for (unsigned i = 0; i < BLOCK_SIZE_48K; i++, p += 2) {
         _stageIn[i] = unpack_int16_le(p);
+        if (_stageIn[i] != 0)
+            _stageInSilent = false;
+    }
     _stageInSet = true;
 }
 
@@ -1032,6 +1042,24 @@ void BridgeCall::clearInputAudio() {
  * The bridge calls this function to set the final output audio for this call.
  * Takes 48K PCM and passes it into the BridgeOut pipeline for transcoding, etc.
  */
+// Speech comes in pieces: a message isn't over while more of it is on its way, but 
+// no longer than this after the last piece
+#define MESSAGE_GAP_MS (2000)
+// A greeting that hasn't started this long after it was due: the caller is let in
+// without it. The first is when nothing has been asked for, the second when the 
+// speech doesn't come.
+#define GREETING_NONE_MS (500)
+#define GREETING_MAX_WAIT_MS (10 * 1000)
+
+// Still waiting for a greeting?
+bool BridgeCall::_holdConference(uint64_t now) const {
+    if (_holdDueMs == 0)
+        return false;
+    if (_inMessage || now < _holdDueMs + GREETING_NONE_MS)
+        return true;
+    return (_ttsOutstanding > 0 || _scheduledAudio) && now < _holdDueMs + GREETING_MAX_WAIT_MS;
+}
+
 void BridgeCall::setConferenceOutput(const int16_t* pcm48k, unsigned blockSize, uint32_t tickMs,
     unsigned mixCount) {
 
@@ -1049,6 +1077,40 @@ void BridgeCall::setConferenceOutput(const int16_t* pcm48k, unsigned blockSize, 
 
     int16_t outputPCM48[BLOCK_SIZE_48K] = { 0 };
     int16_t sources = 0;
+
+    // A message to this caller is heard by itself: the conference is left out until
+    // it's over, and while a greeting is waited for.
+    const uint64_t nowMs = _clock->timeMs();
+    if (_playQueue.empty())
+        _overFrames = 0;
+    // (the parrot and the others time what they play themselves)
+    if (_mode != Mode::NORMAL) {
+        _inMessage = false;
+        _holdDueMs = 0;
+    }
+    else if (_overFrames > 0)
+        _overFrames--;
+    else if (!_playQueue.empty()) {
+        _inMessage = true;
+        _messageLastMs = nowMs;
+        mixCount = 0;
+    }
+    else if (_inMessage) {
+        if (_ttsOutstanding > 0 && nowMs <= _messageLastMs + MESSAGE_GAP_MS) {
+            // The next piece isn't here yet: silence, so that it stays keyed
+            sources++;
+            mixCount = 0;
+        } else {
+            _inMessage = false;
+            // (that was the greeting, if it was due)
+            if (nowMs >= _holdDueMs && _ttsOutstanding == 0 && !_scheduledAudio)
+                _holdDueMs = 0;
+        }
+    }
+    if (_holdConference(nowMs))
+        mixCount = 0;
+    else
+        _holdDueMs = 0;
 
     // If there is anything in the play queue then contribute it to 
     // the final output.

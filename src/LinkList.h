@@ -19,6 +19,8 @@
 #include <algorithm>
 #include <cctype>
 #include <functional>
+#include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -102,5 +104,51 @@ private:
     std::vector<std::string> _nodes;
     std::vector<std::string> _items;
 };
+
+// Numbers under 2000 are private: the same one can be in two places
+inline bool isPublicNode(const std::string& n) {
+    return n.size() >= 4 && n.find_first_not_of("0123456789") == std::string::npos && 
+        !(n.size() == 4 && n[0] == '1');
+}
+
+/** One of the links for findLoops(): report is its link list. */
+struct LoopLink { std::string node; std::string report; };
+/** Two links (indexes) that make a loop, and a node that shows it. */
+struct Loop { unsigned a, b; std::string via; };
+
+/** The links that lead to each other. */
+inline std::vector<Loop> findLoops(const std::vector<LoopLink>& links) {
+    std::vector<Loop> loops;
+    // The nodes that each link leads to (both ways: not what is only monitored), 
+    // and the links that lead to each node
+    std::vector<std::set<std::string>> behind(links.size());
+    std::map<std::string, std::vector<unsigned>> leadTo;
+    for (unsigned i = 0; i < links.size(); i++)
+        visitLinkList(links[i].report, [&](char mode, const std::string& n) {
+            if (mode == 'T' && n != links[i].node && isPublicNode(n) && behind[i].insert(n).second)
+                leadTo[n].push_back(i);
+        });
+    std::set<std::pair<unsigned, unsigned>> seen;
+    // Each leads to the other. (Not just one of them: the lists go round a loop,
+    // so the links that are in it lead to the ones that aren't as well.)
+    for (unsigned i = 0; i < links.size(); i++) {
+        auto l = leadTo.find(links[i].node);
+        if (l == leadTo.end())
+            continue;
+        for (unsigned j : l->second)
+            if (j > i && behind[i].count(links[j].node) && seen.insert({ i, j }).second)
+                loops.push_back({ i, j, links[i].node });
+    }
+    // Both lead to the same node, which doesn't say what it is linked to itself
+    for (const auto& l : leadTo)
+        for (size_t x = 0; x < l.second.size(); x++)
+            for (size_t y = x + 1; y < l.second.size(); y++) {
+                const unsigned i = l.second[x], j = l.second[y];
+                if (!behind[i].count(links[j].node) && !behind[j].count(links[i].node) &&
+                    seen.insert({ i, j }).second)
+                    loops.push_back({ i, j, l.first });
+            }
+    return loops;
+}
 
 }

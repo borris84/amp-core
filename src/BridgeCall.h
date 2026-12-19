@@ -131,7 +131,7 @@ public:
     /**
      * @returns true if a listen-channel caller provided audio this tick.
      */
-    bool hasListenInput() const { return isListenJoined() && _stageInSet; }
+    bool hasListenInput() const { return isListenJoined() && _stageInSet && !_stageInSilent; }
     /** In the listen channel: its prompt is over, so it hears and is heard */
     bool isListenJoined() const { return isListen() && _listenJoined; }
 
@@ -160,6 +160,10 @@ public:
 
     // (a call muted for an RX timeout isn't heard)
     bool hasInputAudio() const { return isNormal() && _stageInSet && !_rxMuted; }
+    /** There is input audio, but it's a pause: nothing but zeros. It keeps those who
+     * are listening keyed, but it isn't a voice in the mix (the others aren't turned
+     * down for it). */
+    bool isInputSilent() const { return _stageInSilent; }
 
     // ----- RX timeout (see Bridge::setRxTimeout())
     enum class RxTimeout { NONE, MUTED, REPEATING };
@@ -173,6 +177,15 @@ public:
     /** Plays frames to this call only, after what is already playing. */
     void playFrames(const std::vector<PCM16Frame>& frames) { 
         for (const auto& f : frames) _playQueue.push(f); }
+    /** The same, but over what is being said and not instead of it (ex: a beep). */
+    void playFramesOver(const std::vector<PCM16Frame>& frames) {
+        if (_playQueue.empty()) _overFrames = frames.size();
+        playFrames(frames); }
+    /**
+     * A greeting is coming, at dueMs: this call hears nothing of the conference
+     * until it's over (or until it's clear that there won't be one).
+     */
+    void holdForGreeting(uint64_t dueMs) { _holdDueMs = std::max(_holdDueMs, dueMs); }
 
     std::string getInputTalkerId() const { return _talkerId; }
     
@@ -409,6 +422,16 @@ private:
 
     // The audio waiting to be sent to the caller in PCM16 48K format.
     std::queue<PCM16Frame> _playQueue;
+    // What is said to this caller only (the play queue) is heard instead of the
+    // conference, not over it. How many frames at the front of the queue are the
+    // exception (see playFramesOver()):
+    size_t _overFrames = 0;
+    // A message is being played, and when its last frame so far was
+    bool _inMessage = false;
+    uint64_t _messageLastMs = 0;
+    // holdForGreeting(): when the greeting is due (0: not waiting for one)
+    uint64_t _holdDueMs = 0;
+    bool _holdConference(uint64_t now) const;
     // Audio waiting to be put on the play queue (see scheduleAudio())
     const std::vector<PCM16Frame>* _scheduledAudio = nullptr;
     uint64_t _scheduledAudioMs = 0;
@@ -471,6 +494,8 @@ private:
     int16_t _stageIn[BLOCK_SIZE_48K];
     // Indicates whether any input was provided during this tick
     bool _stageInSet = false;
+    // Nothing but zeros in _stageIn
+    bool _stageInSilent = false;
 
     // Used to identify the trailing edge of output generation so that we 
     // can make an UNKEY at the right time.
@@ -654,6 +679,10 @@ private:
     // Bridging check: when it was warned (0: not) and what it is bringing in
     uint64_t _bridgeWarnedMs = 0;
     std::string _bridgeNodes;
+    // Loop check: since when it makes a loop (0: it doesn't), and when it was told
+    // that it is being dropped
+    uint64_t _loopSinceMs = 0;
+    uint64_t _loopToldMs = 0;
     bool _rxMuted = false;
     uint64_t _rxTimeoutMs = 0;
     // TTS requests whose end hasn't come back yet

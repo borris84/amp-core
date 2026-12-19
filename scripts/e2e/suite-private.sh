@@ -29,7 +29,7 @@ start_node $HUB AMP_IAX_AUTHMODE=REQUIRED AMP_IAX_PORT=4570 AMP_CONTROL_SOCKET=$
     AMP_LINKS_FILE=/tmp/e2e/priv-links.json AMP_PRIVATE_NODES_FILE=$PRIV \
     AMP_NODE1_NUMBER=999997 AMP_NODE1_AUTHMODE=OPEN AMP_NODE2_NUMBER=999996 \
     AMP_BACKDOOR_NODES=1666 AMP_GREETING="Welcome" \
-    AMP_BRIDGE_CHECK=ON AMP_BRIDGE_GRACE_SEC=60 AMP_ASTDB_URL=OFF AMP_ASTDB_FILE=/tmp/e2e/none.txt
+    AMP_BRIDGE_CHECK=ON AMP_BRIDGE_WARNING='Attention. You are bridging.' AMP_BRIDGE_GRACE_SEC=60 AMP_ASTDB_URL=OFF AMP_ASTDB_FILE=/tmp/e2e/none.txt
 grep -oE "[0-9]+ private node.*|back door number.*|authentication OPEN" $LOG/node.log | sed 's/^/  log: /'
 calls_of() { $RA "node $1 calls" | grep -oE "^[0-9]+ +[a-z]+" | awk '$2 != "connecting" {print $1}' | tr "\n" " "; }
 

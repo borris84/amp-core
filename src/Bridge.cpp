@@ -513,15 +513,22 @@ void Bridge::consume(const Message& msg) {
             // we originated in the first place
             // (a back door call gets nothing: no telemetry)
             if (!payload.originated && call.isNormal() && !payload.trunk && !payload.backdoor) {
-                if (!_greetingText.empty())       
+                // (the caller hears the conference when its greetings are over)
+                if (!_greetingText.empty()) {
                     call.requestTTS(_greetingText.c_str());
+                    call.holdForGreeting(_clock.timeMs());
+                }
                 // App callers can get a sound file after a delay (like ASL3)
-                if (payload.appClient && _appGreetingAudio) 
+                if (payload.appClient && _appGreetingAudio) {
                     call.scheduleAudio(_appGreetingAudio, _appGreetingDelayMs);
+                    call.holdForGreeting(_clock.timeMs() + _appGreetingDelayMs);
+                }
                 // ... or words, when there's no sound file (filled in when spoken)
-                else if (payload.appClient && (!_appGreetingText.empty() || !_appGreetingTextAlone.empty()))
+                else if (payload.appClient && (!_appGreetingText.empty() || !_appGreetingTextAlone.empty())) {
                     _pendingGreetings.push_back({ call._lineId, (unsigned)call._callId, 
                         _clock.timeMs() + _appGreetingTextDelayMs });
+                    call.holdForGreeting(_clock.timeMs() + _appGreetingTextDelayMs);
+                }
             } 
 
             // Announce the new connection to all of the *other* active calls
@@ -676,6 +683,9 @@ void Bridge::audioRateTick(uint32_t tickMs) {
         // Figure out how many calls we are mixing. Keep in mind that calls only contribute
         // audio to themselves if echo mode is enabled for that call.
         int mixCount = 0;
+        // Someone is transmitting, but it's a pause (nothing but zeros): keeps
+        // this call keyed, with nothing to mix
+        bool pause = false;
         for (unsigned j = 0; j < _calls.size(); j++) {
             // Ignore calls that are inactive or are silent
             if (!_calls[j].isActive())
@@ -688,6 +698,10 @@ void Bridge::audioRateTick(uint32_t tickMs) {
             // Ignore ourself if echo is turned off
             if (i == j && !_calls[j].isEcho())
                 continue;
+            if (_calls[j].isInputSilent()) {
+                pause = true;
+                continue;
+            }
             mixCount++;
         }
         // A monitor link hears nothing from us
@@ -719,7 +733,7 @@ void Bridge::audioRateTick(uint32_t tickMs) {
                 if (!_calls[j].isActive())
                     continue;
                 // Ignore calls that have nothing to contribute
-                if (!_calls[j].hasInputAudio())
+                if (!_calls[j].hasInputAudio() || _calls[j].isInputSilent())
                     continue;
                 if (_calls[j].getChannel() != _calls[i].getChannel())
                     continue;
@@ -740,7 +754,8 @@ void Bridge::audioRateTick(uint32_t tickMs) {
         }
 
         // Output call i's final/total result
-        _calls[i].setConferenceOutput(mixedFrame, BLOCK_SIZE_48K, tickMs, mixCount);
+        _calls[i].setConferenceOutput(mixedFrame, BLOCK_SIZE_48K, tickMs, 
+            mixCount > 0 ? mixCount : (pause ? 1 : 0));
     }
 
     if (_parrotListenEnabled)
@@ -956,7 +971,7 @@ void Bridge::_runTap() {
             BridgeTapSource& s = sources[n++];
             s.id = i;
             s.name = c._remoteNodeNumber.c_str();
-            s.a = c.isListenJoined() && c._stageInSet ? c._stageIn : nullptr;
+            s.a = c.isListenJoined() && c._stageInSet && !c._stageInSilent ? c._stageIn : nullptr;
             s.b = nullptr;
             continue;
         }
@@ -973,7 +988,7 @@ void Bridge::_runTap() {
         s.keyed = c.isTransmitting();
         if (c.isNormal()) {
             // (a call muted for an RX timeout isn't streamed either)
-            s.a = c._stageInSet && !c._rxMuted ? c._stageIn : nullptr;
+            s.a = c._stageInSet && !c._stageInSilent && !c._rxMuted ? c._stageIn : nullptr;
             s.b = nullptr;
         } else {
             // Parrot (and tone/program) sessions: what the caller hears 
@@ -1065,6 +1080,7 @@ void Bridge::oneSecTick() {
     _channelsOneSecTick();
     _rxTimeoutTick();
     _bridgeCheckTick();
+    _loopCheckTick();
     _linksOneSecTick();
     _trunksOneSecTick();
 }

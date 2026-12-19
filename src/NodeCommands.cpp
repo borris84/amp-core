@@ -636,26 +636,26 @@ string NodeCommands::formatVariables(const string& node,
     const StatsCounters::NodeStatus st = aslView(stIn);
 
     // Same encoding as app_rpt: the count, then the nodes. ALINKS has each 
-    // node's name, mode and K(eyed)/U(nkeyed). LINKS has the mode and the name. 
+    // node's name, mode and K(eyed)/U(nkeyed): only the nodes linked here directly. 
+    // LINKS has the mode and the name, and the nodes behind the links as well. 
     // When there are none ALINKS is empty and LINKS is 0 (app_rpt does that).
     const unsigned n = st.links.size();
     string alinks, links = "0";
+    LinkListBuilder all;
     if (n > 0) {
-        alinks = to_string(n) + ",";
-        links = to_string(n) + ",";
-        for (unsigned i = 0; i < n; i++) {
-            if (i > 0) {
-                alinks += ",";
-                links += ",";
-            }
-            alinks += st.links[i].name + st.links[i].mode + (st.links[i].keyed ? 'K' : 'U');
-            links += st.links[i].mode + st.links[i].name;
+        alinks = to_string(n);
+        for (const auto& l : st.links) {
+            alinks += "," + l.name + l.mode + (l.keyed ? 'K' : 'U');
+            all.add(l.mode, l.name);
         }
+        for (const auto& l : st.links)
+            all.addBehind(l.mode, l.report);
+        links = to_string(all.items().size()) + "," + all.str();
     }
 
     const string vars[][2] = {
         { "RPT_ETXKEYED", "0" },
-        { "RPT_NUMLINKS", to_string(n) },
+        { "RPT_NUMLINKS", to_string(all.items().size()) },
         { "RPT_LINKS", links },
         { "RPT_NUMALINKS", to_string(n) },
         { "RPT_ALINKS", alinks },

@@ -70,7 +70,9 @@
  *                               hold a frame each however the frames arrive. Also freq=<hz>
  *                               changes the tone that a call sends, and links=<a>/<b>/... sends
  *                               "L a,b,..." (what an ASL node says it is linked to), and
- *                               hangup ends the call.
+ *                               hangup ends the call. mute=on sends nothing but zeros
+ *                               (still keyed) until mute=off, and talk=stop stops sending
+ *                               without an unkey, as some apps do.
  *   STREAM_CALLERS_USER/_SECRET  Call as this user with this password (default: the
  *                               public user "radio").
  *   STREAM_CALLERS_SILENT=1     The calls never talk.
@@ -244,6 +246,9 @@ public:
                     }
                     _talkOn[e.call] = false;
                 }
+                else if (e.action == "talk=stop") _talkOn[e.call] = false;
+                else if (e.action == "mute=on") _muted[e.call] = true;
+                else if (e.action == "mute=off") _muted[e.call] = false;
                 else if (e.action.rfind("freq=", 0) == 0) _toneHz[e.call] = atof(e.action.c_str() + 5);
                 // What this call says it is linked to, as an ASL node does ("links=" alone: nothing)
                 else if (e.action.rfind("links=", 0) == 0 && _s[e.call].up) {
@@ -506,7 +511,7 @@ private:
                 s.dcsLp += 0.0322 * (level - s.dcsLp);
                 v += subAmp * s.dcsLp;
             }
-            pcm[i] = (int16_t)(max(-1.0, min(1.0, v)) * 32767.0);
+            pcm[i] = _muted[side] ? 0 : (int16_t)(max(-1.0, min(1.0, v)) * 32767.0);
         }
         uint8_t slin[BLOCK_SIZE_48K * 2];
         Transcoder_SLIN_48K t;
@@ -555,6 +560,7 @@ private:
     bool _scriptMode = false;
     vector<ScriptEvent> _script;
     bool _talkOn[MAX_SIDES] = { true, true, true, true, true, true, true, true };
+    bool _muted[MAX_SIDES] = { false };
     // The tone that each call is sending now (it can be changed by the script)
     double _toneHz[MAX_SIDES] = { 0 };
     unsigned _rxBucketMs = 1000;

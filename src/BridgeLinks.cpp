@@ -218,6 +218,16 @@ void Bridge::_linksOneSecTick() {
         Redial& r = _redial[l.node];
         if (now < r.next)
             continue;
+        // It's in the network already, behind another link: this would make a loop
+        const string behind = l.mode == 'T' && !l.trunk ? _networkBehind(l.node) : "";
+        if (!behind.empty()) {
+            if (_loopNotDialed[l.node] != behind)
+                _log.info("Loop: permanent link %s isn't dialed while it is linked through %s",
+                    l.node.c_str(), behind.c_str());
+            _loopNotDialed[l.node] = behind;
+            continue;
+        }
+        _loopNotDialed.erase(l.node);
         _dial(l.node, l.target, l.mode);
         r.next = now + r.backoffSec;
         r.backoffSec = std::min(REDIAL_MAX_SEC, r.backoffSec * 2);
@@ -327,6 +337,12 @@ string Bridge::ilink(unsigned function, const string& arg) {
             }
             return r + "Node " + node + " is already connected.\n";
         }
+    }
+    const string behind = mode == 'T' ? _networkBehind(node) : "";
+    if (!behind.empty()) {
+        _log.info("Loop: %s isn't dialed, it is linked already through %s", node.c_str(), behind.c_str());
+        return r + "Node " + node + " is already in the network, through " + behind + 
+            (permanent ? ": it is dialed when it isn't.\n" : ". Not connected, that would make a loop.\n");
     }
     string dialTarget = target;
     LinksFile::Link l;
