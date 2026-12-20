@@ -524,6 +524,11 @@ public:
         uint32_t lastVoiceFrameElapsedMs = 0;
         fixedstring localNumber;
         fixedstring remoteNumber;
+        // The number that is asked for at the far end, when it isn't remoteNumber
+        // (a private node whose URI has another number). Otherwise empty.
+        fixedstring dialNumber;
+        // The host name being looked up, if the address given for the call has one
+        std::string lookupHost;
         fixedstring callUser;
         fixedstring password;
         fixedstring calltoken;

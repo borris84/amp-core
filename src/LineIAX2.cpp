@@ -370,6 +370,8 @@ int LineIAX2::call(const char* localNumber, const char* targetNode,
     // format: iax:radio@127.0.0.1:4569/1951,NONE. If so, parse out the other
     // pieces too.
     IAXURIParameters targetParams = { 0 };
+    // The node this call is to, if its URI may ask for another number
+    std::string privateNode;
     if (strncmp(targetNode, "iax:", 4) == 0)
         targetParams = parseIAXURI(targetNode);
     else {
@@ -393,6 +395,7 @@ int LineIAX2::call(const char* localNumber, const char* targetNode,
         else if (_privateNodes && _privateNodes->lookup(targetNode, privateUri)) {
             _log.info("%s is a private node: %s", targetNode, privateUri.c_str());
             targetParams = parseIAXURI(privateUri.c_str());
+            privateNode = targetNode;
         }
         // If there is no local mapping then all we have is the node number
         else 
@@ -413,6 +416,12 @@ int LineIAX2::call(const char* localNumber, const char* targetNode,
     if (trunkChannel < 0)
         return -4;
     strcpyLimited(targetParams.number, targetNumber.c_str(), sizeof(targetParams.number));
+
+    // Everything here knows a private node by its own number, whatever number
+    // its URI asks for (ex: 51018=radio@host/151018,NONE)
+    const std::string dialNumber = targetParams.number;
+    if (!privateNode.empty())
+        strcpyLimited(targetParams.number, privateNode.c_str(), sizeof(targetParams.number));
 
     // Make sure we don't have an active call already to the same target number
     // (a hub's channel calls are each their own)
@@ -447,6 +456,8 @@ int LineIAX2::call(const char* localNumber, const char* targetNode,
 
     call.localNumber = localNumber;
     call.remoteNumber = targetParams.number;
+    if (dialNumber != targetParams.number)
+        call.dialNumber = dialNumber.c_str();
     call.callUser = targetParams.username;
     call.password = targetParams.password;
     call.trunkChannel = trunkChannel;
@@ -474,10 +485,24 @@ int LineIAX2::call(const char* localNumber, const char* targetNode,
         memset(&targetAddr, 0, sizeof(sockaddr_storage));
         // #### TODO: IPv6
         targetAddr.ss_family = AF_INET;
-        setIPAddr(targetAddr, targetParams.hostname);
         setIPPort(targetAddr, targetParams.port);
+        in_addr numeric;
+        const bool isNumeric = inet_pton(AF_INET, targetParams.hostname, &numeric) == 1;
+        if (isNumeric)
+            setIPAddr(targetAddr, targetParams.hostname);
         memcpy(&call.peerAddr, &targetAddr, getIPAddrSize((const sockaddr&)targetAddr));
-        call.setState(Call::State::STATE_INITIATION_REQUESTED);
+        if (isNumeric)
+            call.setState(Call::State::STATE_INITIATION_REQUESTED);
+        else {
+            // A host name: looked up for every call, the address can change
+            call.lookupHost = targetParams.hostname;
+            call.dnsRequestId = _dnsRequestIdCounter++;
+            if (_sendDNSRequestA(call.dnsRequestId, targetParams.hostname) != 0)
+                call.setState(Call::State::STATE_LOOKUP_FAILED);
+            else
+                call.setState(Call::State::STATE_LOOKUP_WAIT_1, DNS_REQUEST_TIMEOUT_MS,
+                    Call::State::STATE_LOOKUP_FAILED);
+        }
         call.active = true;
     }
     // Otherwise, we're in a state that will trigger a DNS lookup that will convert
@@ -2705,6 +2730,20 @@ void LineIAX2::_progressCaller(Call& call) {
                 DNS_REQUEST_TIMEOUT_MS, Call::State::STATE_LOOKUP_FAILED);
     }
     else if (call.state == Call::State::STATE_LOOKUP_FAILED) {
+        // A private node's host may be one that only this computer knows (ex: in 
+        // /etc/hosts), or an alias: the private node table has its address then
+        std::string ip;
+        if (!call.lookupHost.empty() && _privateNodes && 
+            _privateNodes->address(call.remoteNumber.c_str(), ip)) {
+            _log.info("No DNS answer for %s, using the address this computer has for it: %s",
+                call.lookupHost.c_str(), ip.c_str());
+            call.dnsRequestId = 0;
+            setIPAddr(call.peerAddr, ip.c_str());
+            call.setState(Call::State::STATE_INITIATION_REQUESTED);
+            return;
+        }
+        if (!call.lookupHost.empty())
+            _log.info("Can't find the address of %s", call.lookupHost.c_str());
         _publishCallFailed(call.localNumber.c_str(), call.remoteNumber.c_str(),
             "DNS lookup error");
         _terminateCall(call);
@@ -2743,11 +2782,13 @@ void LineIAX2::_progressCaller(Call& call) {
         // From RFC: A NEW message MUST include the 'version' IE, and it MUST 
         // be the first IE; the order of other IEs is unspecified. 
         frame.addIE_uint16(IEType::IAX2_IE_VERSION, 0x0002);
+        const fixedstring& calledNumber = call.dialNumber.empty() ? call.remoteNumber : 
+            call.dialNumber;
         if (call.trunkChannel)
-            frame.addIE_str(1, (std::string(call.remoteNumber.c_str()) + "+ch" + 
+            frame.addIE_str(1, (std::string(calledNumber.c_str()) + "+ch" + 
                 std::to_string(call.trunkChannel)).c_str());
         else
-            frame.addIE_str(1, call.remoteNumber);
+            frame.addIE_str(1, calledNumber);
         // CODECs are mapped to letters using Asterisk's codec preference 
         // table (see codecLetterToMask()). Ex: "POHDN" means SLIN16, G722, 
         // SLIN8, ULAW, G726_AAL2.
@@ -3777,6 +3818,8 @@ void LineIAX2::Call::reset() {
     lastVoiceFrameElapsedMs = 0;
     localNumber.clear();
     remoteNumber.clear();
+    dialNumber.clear();
+    lookupHost.clear();
     linkList.clear();
     linkListSent.clear();
     callUser.clear();

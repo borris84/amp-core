@@ -7,7 +7,7 @@
 # container and network, so they don't get in each other's way. The longest ones
 # start first; each suite's output is printed when it ends.
 #
-# Suites: unit vnak codecs auth app-greeting caltone echo listen opus-fec stream stats control tones summary archive channels trim silence messages playback links linklist loops trunks multinode hubcodec utf8 lists rxtimeout bridging private speech load iaxusers echolink echolink-levels server server-echolink server-ami central  (default: all)
+# Suites: unit vnak codecs auth app-greeting caltone echo listen opus-fec stream stats control tones summary archive channels trim silence messages playback links linklist loops trunks multinode hubcodec utf8 lists rxtimeout bridging private privatehost speech load iaxusers echolink echolink-levels server server-echolink server-ami central  (default: all)
 #
 # Environment:
 #   PARROT_DIR  asl-parrot checkout    (default: two levels above amp-core's parent)
@@ -41,7 +41,7 @@ while [ $# -gt 0 ]; do
 done
 SUITES=("$@")
 if [ ${#SUITES[@]} -eq 0 ]; then
-    SUITES=(unit nettest parrot-tail languages translations codecs auth app-greeting caltone echo hub-archive listen opus-fec stream stats control tones summary archive channels trim silence messages playback links linklist loops trunks multinode hubcodec utf8 lists rxtimeout bridging private speech load iaxusers echolink echolink-levels vnak)
+    SUITES=(unit nettest parrot-tail languages translations codecs auth app-greeting caltone echo hub-archive listen opus-fec stream stats control tones summary archive channels trim silence messages playback links linklist loops trunks multinode hubcodec utf8 lists rxtimeout bridging private privatehost speech load iaxusers echolink echolink-levels vnak)
     [ -n "$SERVER_DIR" ] && SUITES+=(server server-echolink server-ami)
     [ -n "$CENTRAL_DIR" ] && SUITES+=(central)
 fi
@@ -57,7 +57,7 @@ docker run --rm ${PLATFORM[@]+"${PLATFORM[@]}"} "${MOUNTS[@]}" $IMAGE bash /e2e/
 [ $BUILD_ONLY -eq 1 ] && exit 0
 
 # Longest first, so that the last one to start isn't a long one
-ORDER="summary load iaxusers listen tones archive codecs stats trunks central multinode hubcodec utf8 lists rxtimeout bridging private speech echolink echolink-levels server-echolink server-ami opus-fec stream trim silence messages channels links linklist loops control auth server playback app-greeting caltone echo parrot-tail translations languages nettest vnak unit"
+ORDER="summary load iaxusers listen tones archive codecs stats trunks central multinode hubcodec utf8 lists rxtimeout bridging private privatehost speech echolink echolink-levels server-echolink server-ami opus-fec stream trim silence messages channels links linklist loops control auth server playback app-greeting caltone echo parrot-tail translations languages nettest vnak unit"
 rank() { local i=0; for o in $ORDER; do [ "$o" = "$1" ] && { echo $i; return; }; i=$((i + 1)); done; echo 99; }
 SORTED=()
 for s in $(for s in "${SUITES[@]}"; do echo "$(rank $s) $s"; done | sort -n | awk '{print $2}'); do SORTED+=("$s"); done
@@ -75,7 +75,10 @@ run_one() {
     local s=$1 t0=$(date +%s)
     local r=0
     # (a failing suite must not stop this, so not a plain command under set -e)
-    docker run --rm --name "$TAG-$s" --network none ${PLATFORM[@]+"${PLATFORM[@]}"} "${MOUNTS[@]}" \
+    local caps=()
+    # (it puts the DNS server's address on its own loopback)
+    [ "$s" = privatehost ] && caps=(--cap-add NET_ADMIN)
+    docker run --rm --name "$TAG-$s" --network none ${caps[@]+"${caps[@]}"} ${PLATFORM[@]+"${PLATFORM[@]}"} "${MOUNTS[@]}" \
         $IMAGE bash "/e2e/suite-$s.sh" > "$OUT/$s.log" 2>&1 || r=$?
     echo $r > "$OUT/$s.rc"
     echo $(( $(date +%s) - t0 )) > "$OUT/$s.sec"

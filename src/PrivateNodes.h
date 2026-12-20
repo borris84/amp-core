@@ -59,6 +59,8 @@ public:
     bool has(const std::string& node) const;
     /** True if this address is the node's host (looked up). */
     bool fromAddress(const std::string& node, const std::string& ip) const;
+    /** An address of the node's host (as it was last looked up); false if it isn't known. */
+    bool address(const std::string& node, std::string& ip) const;
 
     bool put(const std::string& node, const std::string& uri, std::string& err);
     bool del(const std::string& node, std::string& err);

@@ -4,8 +4,9 @@ nodes and their hosts' A records (127.0.0.1). Each SRV answer carries extra TXT
 records, so it is much bigger than 128 bytes, as real answers can be.
   1001: port 4601   1002: port 4602   1003: port 4603 (nothing answers)
   1004: port 4601, SERVFAIL the first time it's asked
-  anything else: no such name"""
-import socket, struct
+  anything else: no such name
+The address to listen on can be given (default: 127.0.0.1)."""
+import socket, struct, sys
 
 SRV = {"1001": 4601, "1002": 4602, "1003": 4603, "1004": 4601}
 asked = {}
@@ -21,7 +22,7 @@ def qname(buf, p):
     return ".".join(parts), p + 1
 
 s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-s.bind(("127.0.0.1", 53))
+s.bind((sys.argv[1] if len(sys.argv) > 1 else "127.0.0.1", 53))
 while True:
     q, addr = s.recvfrom(2048)
     qid, = struct.unpack(">H", q[:2])

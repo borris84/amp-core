@@ -175,6 +175,15 @@ bool PrivateNodes::fromAddress(const string& node, const string& ip) const {
     return it != _addrs.end() && it->second.count(ip) > 0;
 }
 
+bool PrivateNodes::address(const string& node, string& ip) const {
+    lock_guard<mutex> g(_mutex);
+    auto it = _addrs.find(node);
+    if (it == _addrs.end() || it->second.empty())
+        return false;
+    ip = *it->second.begin();
+    return true;
+}
+
 map<string, string> PrivateNodes::all() const {
     lock_guard<mutex> g(_mutex);
     return _nodes;
