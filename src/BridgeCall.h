@@ -159,7 +159,8 @@ public:
     }
 
     // (a call muted for an RX timeout isn't heard)
-    bool hasInputAudio() const { return isNormal() && _stageInSet && !_rxMuted; }
+    // (nor is one that isn't heard during a broadcast)
+    bool hasInputAudio() const { return isNormal() && _stageInSet && !_rxMuted && !_bcMuted; }
     /** There is input audio, but it's a pause: nothing but zeros. It keeps those who
      * are listening keyed, but it isn't a voice in the mix (the others aren't turned
      * down for it). */
@@ -169,6 +170,8 @@ public:
     enum class RxTimeout { NONE, MUTED, REPEATING };
     RxTimeout getRxTimeout() const { return _rxTimeout; }
     bool isRxMuted() const { return _rxMuted; }
+    /** Not heard in the main channel during a broadcast. */
+    bool isBroadcastMuted() const { return _bcMuted; }
     /** How long the far end has been transmitting (0 if it isn't). */
     uint64_t keyedForMs(uint64_t nowMs) const { 
         return _statsKeyed && nowMs > _statsKeyStartMs ? nowMs - _statsKeyStartMs : 0; }
@@ -684,6 +687,9 @@ private:
     uint64_t _loopSinceMs = 0;
     uint64_t _loopToldMs = 0;
     bool _rxMuted = false;
+    // Not heard during a broadcast (and the log has said so for this transmission)
+    bool _bcMuted = false;
+    bool _bcMutedTold = false;
     uint64_t _rxTimeoutMs = 0;
     // TTS requests whose end hasn't come back yet
     unsigned _ttsOutstanding = 0;

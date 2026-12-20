@@ -395,6 +395,12 @@ public:
      * that would make a loop aren't dialed either.
      */
     void setLoopCheck(bool on, unsigned graceSec);
+    /**
+     * Broadcast nodes: while one is connected in the main channel, only it and the
+     * allowed nodes (numbers or call signs) are heard there. Trunk peers are told,
+     * and keep their own callers out too.
+     */
+    void setBroadcast(const std::vector<std::string>& nodes, const std::vector<std::string>& allowed);
     static std::vector<std::string> bridgedNodes(const std::string& linkReport,
         const std::vector<std::string>& ours);
     /** Fills in a bridging warning (public for tests). */
@@ -605,6 +611,23 @@ private:
     std::string _bridgeWarning;
     const NodeDatabase* _nodeDb = nullptr;
     std::vector<std::string> _localNodes;
+
+    // ----- Broadcasts (BridgeTrunks.cpp)
+    struct PeerBroadcast {
+        std::vector<std::string> on;
+        std::vector<std::string> allowed;
+        time_t heardAt = 0;
+    };
+    void _broadcastTick();
+    void _broadcastText(BridgeCall& from, const std::string& text);
+    bool _isTrunkUp(const std::string& peer) const;
+    std::vector<std::string> _bcNodes;
+    std::vector<std::string> _bcAllowed;
+    // trunk peer -> the broadcasts it said there are
+    std::map<std::string, PeerBroadcast> _bcPeers;
+    // trunk peer -> what it was last told, and when
+    std::map<std::string, std::pair<std::string, time_t>> _bcSent;
+    std::string _bcLogged;
 
     // ----- RX timeout (BridgeRxTimeout.cpp)
     void _rxTimeoutTick();

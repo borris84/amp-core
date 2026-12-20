@@ -29,6 +29,7 @@
  * Everything here runs on the loop thread.
  */
 #include <algorithm>
+#include <cctype>
 #include <cstring>
 
 #include <nlohmann/json.hpp>
@@ -303,6 +304,190 @@ void Bridge::_trunksOneSecTick() {
             }
         } else
             d.emptySince = 0;
+    }
+}
+
+// ----- Broadcasts ------------------------------------------------------------
+//
+// Broadcasts: while a broadcast node (ex: one that plays a news bulletin) is
+// connected to the main channel, only it and the allowed nodes are heard there.
+// Everyone else still hears the broadcast, their DTMF still works (to go to
+// another channel, to the parrot), and the other channels aren't touched.
+//
+// Hubs that share channels over trunks tell each other (TEXT on the trunk call,
+// "A <node> AMPBC {json}"), so the spokes keep their own callers out too: a 
+// spoke mixes its callers together before the core hears them. Each hub tells
+// each trunk peer of the broadcasts here and the ones heard of from the other
+// peers (in a star that is all of them), again every few seconds while there is
+// one. What a peer said ends with its trunk call, or when it stops saying it.
+//
+
+// While there is a broadcast it is said again this often; a peer that hasn't
+// heard it for BROADCAST_EXPIRE_SEC takes it as over
+static const time_t BROADCAST_REFRESH_SEC = 5;
+static const time_t BROADCAST_EXPIRE_SEC = 20;
+
+static string upper(string s) {
+    for (char& c : s)
+        c = (char)toupper((unsigned char)c);
+    return s;
+}
+
+static bool listHas(const vector<string>& list, const string& who) {
+    const string u = upper(who);
+    for (const string& s : list)
+        if (upper(s) == u)
+            return true;
+    return false;
+}
+
+static void addAll(vector<string>& to, const vector<string>& from) {
+    for (const string& s : from)
+        if (!s.empty() && !listHas(to, s))
+            to.push_back(s);
+}
+
+void Bridge::setBroadcast(const vector<string>& nodes, const vector<string>& allowed) {
+    _bcNodes = nodes;
+    _bcAllowed = allowed;
+}
+
+bool Bridge::_isTrunkUp(const string& peer) const {
+    for (unsigned i = 0; i < _calls.size(); i++)
+        if (_calls[i].isActive() && _calls[i].isTrunk() && !_calls[i].isTrunkChannel() &&
+            _calls[i].getRemoteNodeNumber() == peer)
+            return true;
+    return false;
+}
+
+void Bridge::_broadcastText(BridgeCall& from, const string& text) {
+    // "A <node> AMPBC {"on": [...], "allow": [...]}"
+    const size_t p = text.find(" AMPBC ");
+    if (p == string::npos || from.isTrunkChannel())
+        return;
+    const string peer = from.getRemoteNodeNumber();
+    try {
+        json j = json::parse(text.substr(p + 7));
+        auto strings = [&j](const char* key) {
+            vector<string> out;
+            if (j.contains(key) && j[key].is_array())
+                for (auto& s : j[key])
+                    if (s.is_string() && out.size() < 64)
+                        out.push_back(s.get<string>().substr(0, 32));
+            return out;
+        };
+        PeerBroadcast b;
+        b.on = strings("on");
+        b.allowed = strings("allow");
+        b.heardAt = time(nullptr);
+        if (b.on.empty())
+            _bcPeers.erase(peer);
+        else
+            _bcPeers[peer] = b;
+    } catch (json::exception& ex) {
+        _log.info("Broadcast: what %s said isn't valid: %s", peer.c_str(), ex.what());
+    }
+}
+
+void Bridge::_broadcastTick() {
+    const time_t now = time(nullptr);
+
+    // What the trunk peers said ends with their trunk, or when they stop saying it
+    for (auto it = _bcPeers.begin(); it != _bcPeers.end(); ) {
+        if (!_isTrunkUp(it->first) || now - it->second.heardAt > BROADCAST_EXPIRE_SEC)
+            it = _bcPeers.erase(it);
+        else
+            ++it;
+    }
+    for (auto it = _bcSent.begin(); it != _bcSent.end(); )
+        it = _isTrunkUp(it->first) ? std::next(it) : _bcSent.erase(it);
+
+    // The broadcast nodes connected here, in the main channel
+    vector<string> here;
+    if (!_bcNodes.empty())
+        for (unsigned i = 0; i < _calls.size(); i++) {
+            const BridgeCall& c = _calls[i];
+            if (c.isActive() && c.isNormal() && !c.isTrunk() && c.getChannel() == 0 &&
+                listHas(_bcNodes, c.getRemoteNodeNumber()))
+                addAll(here, { c.getRemoteNodeNumber() });
+        }
+
+    // Everything there is, here and on the other hubs
+    vector<string> on = here, allowed;
+    if (!here.empty())
+        allowed = _bcAllowed;
+    for (const auto& p : _bcPeers) {
+        addAll(on, p.second.on);
+        addAll(allowed, p.second.allowed);
+    }
+
+    // Who is heard in the main channel
+    for (unsigned i = 0; i < _calls.size(); i++) {
+        BridgeCall& c = _calls[i];
+        const string who = c.getRemoteNodeNumber();
+        const bool muted = !on.empty() && c.isActive() && c.isNormal() && !c.isTrunk() &&
+            c.getChannel() == 0 && !listHas(on, who) && !listHas(_bcNodes, who) &&
+            !listHas(_bcAllowed, who) && !listHas(allowed, who);
+        if (muted && c.isTransmitting() && !c._bcMutedTold) {
+            _log.info("Broadcast: %s is transmitting, it isn't heard", who.c_str());
+            c._bcMutedTold = true;
+        }
+        if (!muted || !c.isTransmitting())
+            c._bcMutedTold = false;
+        c._bcMuted = muted;
+    }
+
+    string desc;
+    for (const string& n : on)
+        desc += (desc.empty() ? "" : ",") + n;
+    if (desc != _bcLogged) {
+        if (desc.empty())
+            _log.info("Broadcast: over, everyone is heard again");
+        else {
+            string a;
+            for (const string& n : allowed)
+                a += (a.empty() ? "" : ",") + n;
+            for (const string& n : _bcAllowed)
+                if (!listHas(allowed, n))
+                    a += (a.empty() ? "" : ",") + n;
+            _log.info("Broadcast: %s%s, the main channel hears only it%s", desc.c_str(),
+                here.empty() ? " (on another hub)" : "",
+                a.empty() ? "" : (" and " + a).c_str());
+        }
+        _bcLogged = desc;
+    }
+
+    // Each trunk peer is told of the broadcasts here and on the other peers
+    for (unsigned i = 0; i < _calls.size(); i++) {
+        BridgeCall& peerCall = _calls[i];
+        if (!peerCall.isActive() || !peerCall.isTrunk() || peerCall.isTrunkChannel())
+            continue;
+        const string peer = peerCall.getRemoteNodeNumber();
+        vector<string> pOn = here, pAllowed;
+        if (!here.empty())
+            pAllowed = _bcAllowed;
+        for (const auto& p : _bcPeers) {
+            if (p.first == peer)
+                continue;
+            addAll(pOn, p.second.on);
+            addAll(pAllowed, p.second.allowed);
+        }
+        const string body = json({ { "on", pOn }, { "allow", pAllowed } }).dump(-1, ' ', false,
+            nlohmann::json::error_handler_t::replace);
+        auto sent = _bcSent.find(peer);
+        // (nothing to say to a peer that has never been told of one)
+        if (sent == _bcSent.end() && pOn.empty())
+            continue;
+        if (sent != _bcSent.end() && sent->second.first == body &&
+            (pOn.empty() || now - sent->second.second < BROADCAST_REFRESH_SEC))
+            continue;
+        _bcSent[peer] = { body, now };
+        const string text = "A " + _nodeNumber + " AMPBC " + body;
+        MessageWrapper msg(Message::Type::SIGNAL, Message::SignalType::CALL_TEXT,
+            text.size() + 1, (const uint8_t*)text.c_str(), 0, 0);
+        msg.setSource(_lineId, Message::UNKNOWN_CALL_ID);
+        msg.setDest(peerCall._lineId, peerCall._callId);
+        _bus.consume(msg);
     }
 }
 

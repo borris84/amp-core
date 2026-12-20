@@ -380,6 +380,7 @@ void Bridge::consume(const Message& msg) {
                 std::string text((const char*)msg.body(), msg.size());
                 text = text.c_str();
                 _trunkText(_calls[i], text);
+                _broadcastText(_calls[i], text);
                 break;
             }
         return;
@@ -923,6 +924,7 @@ void Bridge::_publishStatus() {
             l.trunk = c.isTrunk();
             l.trunkChannel = c.getTrunkChannel();
             l.timedOut = c.isRxMuted();
+            l.broadcastMuted = c.isBroadcastMuted();
             l.bridging = c._bridgeNodes;
             l.report = c.getLinkReportOthers();
             s.links.push_back(l);
@@ -988,7 +990,7 @@ void Bridge::_runTap() {
         s.keyed = c.isTransmitting();
         if (c.isNormal()) {
             // (a call muted for an RX timeout isn't streamed either)
-            s.a = c._stageInSet && !c._stageInSilent && !c._rxMuted ? c._stageIn : nullptr;
+            s.a = c._stageInSet && !c._stageInSilent && !c._rxMuted && !c._bcMuted ? c._stageIn : nullptr;
             s.b = nullptr;
         } else {
             // Parrot (and tone/program) sessions: what the caller hears 
@@ -1057,7 +1059,7 @@ void Bridge::oneSecTick() {
             // Predicate
             [channel](const BridgeCall& c) { 
                 return c.isActive() && c.isNormal() && c.getChannel() == channel && 
-                    c.isInputActiveRecently(); 
+                    c.isInputActiveRecently() && !c._bcMuted; 
             }
         );
 
@@ -1078,6 +1080,7 @@ void Bridge::oneSecTick() {
     }
 
     _channelsOneSecTick();
+    _broadcastTick();
     _rxTimeoutTick();
     _bridgeCheckTick();
     _loopCheckTick();
