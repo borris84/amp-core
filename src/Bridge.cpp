@@ -1033,14 +1033,7 @@ void Bridge::oneSecTick() {
     }
 
 
-    // Tick each call
-    _visitActiveCalls(
-        [](BridgeCall& call) { 
-            call.oneSecTick();
-            return true;
-        }
-    );
-
+    // (the talker is settled first: the calls' ticks send it on)
     // If there are any calls with recent talking activity then move that 
     // talker ID to all active calls in the same channel (a talker in one channel 
     // isn't shown in another).
@@ -1049,17 +1042,23 @@ void Bridge::oneSecTick() {
         bool foundTalker = false;
         string talkerId;
 
+        // (a call that is keyed now first, then one that was a moment ago)
+        for (unsigned pass = 0; pass < 2 && !foundTalker; pass++)
         _calls.visitIf(
             // Visitor
             [&foundTalker, &talkerId](const BridgeCall& call) { 
                 foundTalker = true;
                 talkerId = call.getInputTalkerId();
+                // (none given: the node, or an app user's call sign; a USRP
+                // partner shows it)
+                if (talkerId.empty())
+                    talkerId = call.getRemoteNodeNumber();
                 return false;
             },
             // Predicate
-            [channel](const BridgeCall& c) { 
+            [channel, pass](const BridgeCall& c) { 
                 return c.isActive() && c.isNormal() && c.getChannel() == channel && 
-                    c.isInputActiveRecently() && !c._bcMuted; 
+                    c.isInputActiveRecently() && !c._bcMuted && (pass == 1 || c.isTransmitting()); 
             }
         );
 
@@ -1078,6 +1077,14 @@ void Bridge::oneSecTick() {
             );
         }
     }
+
+    // Tick each call
+    _visitActiveCalls(
+        [](BridgeCall& call) { 
+            call.oneSecTick();
+            return true;
+        }
+    );
 
     _channelsOneSecTick();
     _broadcastTick();
