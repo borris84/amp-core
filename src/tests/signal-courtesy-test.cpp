@@ -417,6 +417,49 @@ static void squelchTrimTest(Log& log) {
     }
 }
 
+/** The start of a transmission is silenced, to the millisecond, with nothing delayed. */
+static void startTrimTest(Log& log) {
+    struct All : public MessageConsumer {
+        void consume(const Message& m) override {
+            if (m.getType() == Message::Type::AUDIO)
+                for (unsigned i = 0; i < m.size(); i += 2)
+                    pcm.push_back((int16_t)(m.body()[i] | (m.body()[i + 1] << 8)));
+        }
+        vector<int16_t> pcm;
+    };
+    // COS starts this long before the end of the block that is being captured
+    for (unsigned early : { 1, 7, 20 })
+        for (unsigned trim : { 0, 10, 35, 100 })
+            for (unsigned delay : { 0, 100 }) {
+                FakeClock clock;
+                All bus;
+                FakeRadio radio(log, clock, bus);
+                radio.setCaptureStartTrim(trim);
+                radio.setCaptureDelay(delay);
+                for (int i = 0; i < 10; i++) { clock.us += 20000; radio.hear(8000); }
+                // Twice: it does it for each transmission
+                for (int tx = 0; tx < 2; tx++) {
+                    bus.pcm.clear();
+                    clock.us += (20 - early) * 1000;
+                    radio.consume(MessageEmpty::signal(Message::SignalType::COS_ON));
+                    clock.us += early * 1000; radio.hear(8000);
+                    for (int i = 0; i < 19; i++) { clock.us += 20000; radio.hear(8000); }
+                    radio.consume(MessageEmpty::signal(Message::SignalType::COS_OFF));
+                    CHECK(bus.pcm.size() == 20 * 960);
+                    size_t quiet = 0;
+                    while (quiet < bus.pcm.size() && bus.pcm[quiet] == 0) quiet++;
+                    // The block has 20 - early ms from before COS
+                    const size_t want = trim ? (delay + 20 - early + trim) * 48 : tx && delay ? delay * 48 : 0;
+                    CHECK(quiet >= want && quiet <= want + 2);
+                    // It fades in, and then it is as it was
+                    for (size_t i = quiet + 1; trim && i < quiet + 96; i++) CHECK(bus.pcm[i] >= bus.pcm[i - 1]);
+                    bool same = true;
+                    for (size_t i = want + 97; i < bus.pcm.size(); i++) same = same && bus.pcm[i] == 8000;
+                    CHECK(same);
+                }
+            }
+}
+
 /** What is received goes through the filter, which starts over with each transmission. */
 static void captureFilterTest(Log& log) {
     struct Half : public amp::AudioFilter {
@@ -451,6 +494,7 @@ int main(int, const char**) {
     togetherTest(log);
     courtesyTest(log);
     squelchTrimTest(log);
+    startTrimTest(log);
     captureFilterTest(log);
     cout << (failures ? "FAILED" : "signal and courtesy tests passed") << endl;
     return failures ? 1 : 0;

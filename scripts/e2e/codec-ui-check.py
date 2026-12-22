@@ -178,6 +178,10 @@ async def main():
                 check(await p.js(tones) == " ".join(["(440,0,100,2048)"] * 3), "three tones, 440 Hz for 100 ms: " + await p.js(tones))
                 await p.js(f"{box}.click()")
                 await p.js("document.getElementById('config_courtesyToneRemote').value = '(660,0,100,2048)'")
+                st = "document.getElementById('config_rxStartTrim')"
+                check(await p.js(f"{st}.value === '0' && !{st}.disabled && {st}.labels.length === 1"),
+                      "start trim: a field with a label, 0")
+                await p.js(f"{st}.value = '15'")
                 nr = "document.getElementById('config_rxDenoise')"
                 check(await p.js(f"!{nr}.checked && !{nr}.disabled && {nr}.labels.length === 1"),
                       "noise reduction: a check box with a label, off")
@@ -188,7 +192,7 @@ async def main():
                       "the EchoLink fields can be used, and have labels")
                 check(await p.js("document.getElementById('config_echolinkNode').value") == "1999", "its internal node is 1999")
                 await p.js("document.getElementById('config_echolinkCall').value = 'N0CALL-L'")
-                mine = [x for x in await p.js(AUDIT) if "courtesy" in x.lower() or "rxd" in x.lower() or "echolink" in x.lower()]
+                mine = [x for x in await p.js(AUDIT) if "courtesy" in x.lower() or "rxd" in x.lower() or "rxs" in x.lower() or "echolink" in x.lower()]
                 check(not mine, "accessibility of those: " + ("no problems" if not mine else "; ".join(mine)))
 
                 # Save: the server gets the list
@@ -197,8 +201,8 @@ async def main():
                 saved = await p.js("fetch('/config-load').then(r => r.json()).then(j => j.codecPriority)")
                 check(saved == "opus,slin48,slin16,slin8,ulaw,g726", "saved: " + str(saved))
 
-                got = await p.js("fetch('/config-load').then(r => r.json()).then(j => [j.courtesyEnable, j.courtesyToneLocal, j.courtesyToneRemote, j.echolinkEnable, j.echolinkCall, j.rxDenoise].join(' '))")
-                check(got == "1 (440,0,100,2048) (660,0,100,2048) OFF N0CALL-L 1", "saved with it: " + got)
+                got = await p.js("fetch('/config-load').then(r => r.json()).then(j => [j.courtesyEnable, j.courtesyToneLocal, j.courtesyToneRemote, j.echolinkEnable, j.echolinkCall, j.rxDenoise, j.rxStartTrim].join(' '))")
+                check(got == "1 (440,0,100,2048) (660,0,100,2048) OFF N0CALL-L 1 15", "saved with it: " + got)
 
                 # Reloaded, the page shows the saved order
                 await p.call("Page.navigate", url=BASE + "/config")

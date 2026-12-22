@@ -445,7 +445,15 @@ void LineRadio::_processCapturedAudio(const int16_t* pcm48k_1, unsigned frameLen
         _captureDelayLine.push(PCM16Frame::makeSilence(BLOCK_SIZE_48K));
 
     // Put the new frame onto the delay line
-    _captureDelayLine.push(PCM16Frame(pcm48k_1, frameLen));
+    if (_startTrimPending || _startTrimActive) {
+        int16_t trimmed[BLOCK_SIZE_48K];
+        assert(frameLen == BLOCK_SIZE_48K);
+        memcpy(trimmed, pcm48k_1, sizeof(trimmed));
+        _trimStart(trimmed, frameLen);
+        _captureDelayLine.push(PCM16Frame(trimmed, frameLen));
+    }
+    else
+        _captureDelayLine.push(PCM16Frame(pcm48k_1, frameLen));
 
     // Pull off the delayed frame for processing
     const PCM16Frame activeFrame = _captureDelayLine.front();
@@ -486,6 +494,34 @@ void LineRadio::_processCapturedAudio(const int16_t* pcm48k_1, unsigned frameLen
         } 
         else 
             _distributeCapturedAudio(activeFrame.data(), BLOCK_SIZE_48K, nowMs, idealNowMs);
+    }
+}
+
+/**
+ * Silences the start of a transmission, and fades in after it so that this doesn't make
+ * a click of its own.
+ */
+void LineRadio::_trimStart(int16_t* pcm48k, unsigned frameLen) {
+
+    const int FADE = AUDIO_RATE / 500;
+
+    if (_startTrimPending) {
+        _startTrimPending = false;
+        _startTrimActive = true;
+        // This block was captured in the 20 ms until now, some of it before COS started
+        const int32_t sinceCosMs = (int32_t)(_clock.time() - _cosStartMs);
+        _startTrimSamples = ((int)_startTrimMs - sinceCosMs + (int)BLOCK_PERIOD_MS) * (int)(AUDIO_RATE / 1000);
+    }
+
+    for (unsigned i = 0; i < frameLen; i++, _startTrimSamples--) {
+        if (_startTrimSamples > 0)
+            pcm48k[i] = 0;
+        else if (_startTrimSamples > -FADE)
+            pcm48k[i] = (int16_t)((int)pcm48k[i] * -_startTrimSamples / FADE);
+        else {
+            _startTrimActive = false;
+            break;
+        }
     }
 }
 
@@ -655,6 +691,14 @@ void LineRadio::_setCosStatus(bool cosActive) {
 
         _log.info("COS active");
         _cosActive = true;    
+
+        _startTrimActive = false;
+        _startTrimPending = _startTrimMs > 0;
+        if (_startTrimPending) {
+            _cosStartMs = _clock.time();
+            // (with a squelch tail trim there is audio from before COS too)
+            _silenceDelayLine();
+        }
         
         if (_triggerTone) {
             _injectToneActive = true;
@@ -673,10 +717,7 @@ void LineRadio::_setCosStatus(bool cosActive) {
 
         // What the delay still holds is the squelch tail. It must not be heard at the 
         // start of the next transmission if that comes soon.
-        for (size_t n = _captureDelayLine.size(); n > 0; n--) {
-            _captureDelayLine.pop();
-            _captureDelayLine.push(PCM16Frame::makeSilence(BLOCK_SIZE_48K));
-        }
+        _silenceDelayLine();
 
         // Generate an UNKEY signal on the negative transition
         _sendSignal(Message::SignalType::RADIO_UNKEY, 0, 0);
@@ -684,6 +725,13 @@ void LineRadio::_setCosStatus(bool cosActive) {
         _cosEnded = true;
         _cosEndMs = _clock.time();
         _courtesyAfterCos();
+    }
+}
+
+void LineRadio::_silenceDelayLine() {
+    for (size_t n = _captureDelayLine.size(); n > 0; n--) {
+        _captureDelayLine.pop();
+        _captureDelayLine.push(PCM16Frame::makeSilence(BLOCK_SIZE_48K));
     }
 }
 

@@ -132,6 +132,12 @@ public:
      */
     void setCaptureDelay(unsigned ms);
 
+    /**
+     * The start trim: what is captured in the first ms after COS starts (and before it) 
+     * is silenced, ex: for the click of a push-to-talk switch. Nothing is delayed.
+     */
+    void setCaptureStartTrim(unsigned ms) { _startTrimMs = ms; }
+
     /** Something that all of the captured audio goes through (ex: noise reduction), or null. */
     void setCaptureFilter(std::unique_ptr<amp::AudioFilter> f) { _captureFilter = std::move(f); }
 
@@ -368,6 +374,17 @@ private:
     std::unique_ptr<amp::AudioFilter> _captureFilter;
     // This controls the minimum size of the capture delay line
     unsigned _captureDelayLineThreshold = 0;
+
+    void _trimStart(int16_t* pcm48k, unsigned frameLen);
+    void _silenceDelayLine();
+
+    unsigned _startTrimMs = 0;
+    uint32_t _cosStartMs = 0;
+    // COS has just started: how much there is to silence isn't known until the next block
+    bool _startTrimPending = false;
+    bool _startTrimActive = false;
+    // The samples until the end of the trim (less than 0: in the fade after it)
+    int _startTrimSamples = 0;
 
     unsigned _chickenDelayMs = 0;
     float _plToneOmega = 0;

@@ -216,6 +216,15 @@
                     <label for="config_rxDelay">Squelch Tail Trim (ms):</label>
                     <input type="number" id="config_rxDelay" name="rxDelay" min="0" aria-describedby="rxdelay-note"/>
 
+                    <div class="linux-only">
+                    <p class="section-note" id="rxstarttrim-note">Start trim silences this much at the
+                    start of each transmission, for a push-to-talk switch that can be heard when it is
+                    pressed. Nothing is delayed. 0 is off; try 10 to 50.</p>
+
+                    <label for="config_rxStartTrim">Start Trim (ms):</label>
+                    <input type="number" id="config_rxStartTrim" name="rxStartTrim" min="0" max="1000" aria-describedby="rxstarttrim-note"/>
+                    </div>
+
                     <p class="section-note" id="rxdenoise-note">Noise reduction takes background noise
                     out of what your receiver (or microphone) hears. It is made for voices: music and
                     data may not get through it. DTMF still works.</p>
