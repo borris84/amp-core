@@ -20,10 +20,10 @@ CM108 - HID offset 0, HID mask 0x02 used for COS.
 #include <fcntl.h>
 #include <errno.h>
 #include <unistd.h>
-#include <errno.h>
 #include <termios.h>
 #include <sys/ioctl.h>
 
+#include <cassert>
 #include <iostream>
 #include <cstring>
 
@@ -35,6 +35,8 @@ CM108 - HID offset 0, HID mask 0x02 used for COS.
 #include "SignalIn.h"
 
 #define DEST_CALL_ID (1)
+// How often to look for a device that is missing
+#define RETRY_SECS (2)
 
 using namespace std;
 
@@ -47,13 +49,23 @@ SignalIn::SignalIn(Log& log, Clock& clock, MessageConsumer& bus, unsigned radioL
     _sigTypeOff(sigTypeOff) {
 }
 
+int SignalIn::connect(std::function<int(bool retry)> opener) {
+    _opener = opener;
+    _retryCount = 0;
+    int rc = _opener(false);
+    // (what was open before isn't the signal any more)
+    if (rc < 0)
+        _closeDevice();
+    return rc;
+}
+
 int SignalIn::openHid(const char* deviceName, const char* signalName) {
 
     // Ignore inconsequential opens
-    if (_mode == Mode::MODE_SERIAL && _deviceName == deviceName && _signalName == signalName)
+    if (_mode == Mode::MODE_HID && _deviceName == deviceName && _signalName == signalName)
         return 0;
 
-    close();
+    _closeDevice();
 
     if (strcmp(signalName, "voldn") == 0) {
         _hidOffset = 0;
@@ -61,11 +73,16 @@ int SignalIn::openHid(const char* deviceName, const char* signalName) {
     } else if (strcmp(signalName, "volup") == 0) {
         _hidOffset = 0;
         _hidMask = 0x01;
-    } else
+    } else {
+        if (!_retrying)
+            _log.error("Unrecognized HID signal [%s]", signalName);
         return -1;
+    }
 
     int fd;
-    if ((fd = ::open(deviceName, O_RDWR | O_NONBLOCK)) < 0) {
+    if ((fd = ::open(deviceName, O_RDWR | O_NONBLOCK | O_CLOEXEC)) < 0) {
+        if (_retrying)
+            return -1;
         if (errno == EACCES)
             _log.error("Cannot open HID device, permission denied");
         else 
@@ -76,7 +93,6 @@ int SignalIn::openHid(const char* deviceName, const char* signalName) {
     _fd = fd;
     _hidAccPtr = 0;
     _hidPacketSize = 4;
-    _hidFailed = false;
     assert(_hidPacketSize <= MAX_HID_MESSAGE_SIZE);
 
     _mode = Mode::MODE_HID;
@@ -92,20 +108,22 @@ int SignalIn::openSerial(const char* deviceName, const char* signalName) {
     if (_mode == Mode::MODE_SERIAL && _deviceName == deviceName && _signalName == signalName)
         return 0;
 
-    close();
+    _closeDevice();
 
     if (strcmp(signalName, "cts") == 0)
         _ticomMask = TIOCM_CTS;
     else if (strcmp(signalName, "dcd") == 0)
         _ticomMask = TIOCM_CD;
     else {
-        _log.info("Unrecognized serial signal");
+        if (!_retrying)
+            _log.error("Unrecognized serial signal [%s]", signalName);
         return -1;
     }
 
     int fd;
-    if ((fd = ::open(deviceName, O_RDWR | O_NONBLOCK | O_NOCTTY)) < 0) {
-        _log.error("Cannot open serial device %d", errno);
+    if ((fd = ::open(deviceName, O_RDWR | O_NONBLOCK | O_NOCTTY | O_CLOEXEC)) < 0) {
+        if (!_retrying)
+            _log.error("Cannot open serial device %d", errno);
         return -1;
     }
 
@@ -118,16 +136,40 @@ int SignalIn::openSerial(const char* deviceName, const char* signalName) {
 }
 
 void SignalIn::close() {
+    _opener = nullptr;
+    _closeDevice();
+}
+
+void SignalIn::_closeDevice() {
     if (_fd != -1)
         ::close(_fd);
     _fd = -1;
     _mode = Mode::MODE_NONE;
-    _hidFailed = false;
+    _deviceName.clear();
+    _signalName.clear();
+    _rawKnown = false;
+    // Nobody is going to see this signal end now, so it ends here
+    _report(false);
+}
+
+void SignalIn::_deviceLost(int err) {
+    _log.error("Input signal device %s is gone (%d)%s", _deviceName.c_str(), err,
+        _opener ? ", waiting for it to come back" : "");
+    _retryCount = 0;
+    _closeDevice();
+}
+
+void SignalIn::setInvert(bool b) {
+    if (_invert == b)
+        return;
+    _invert = b;
+    if (_rawKnown)
+        _setRaw(_raw);
 }
 
 void SignalIn::_pollHidStatus() {
 
-    if (_fd == -1 || _hidFailed)
+    if (_fd == -1)
         return;
 
     // We're not assuming that the HID packet will arrive in once piece. This
@@ -143,29 +185,22 @@ void SignalIn::_pollHidStatus() {
             // accumulation.
             if (_hidAccPtr == _hidPacketSize) {
                 _processHidPacket(_hidAcc, _hidPacketSize);
-                // Keep a copy of the HID message so we can track changes
-                memcpy(_previousHidAcc, _hidAcc, MAX_HID_MESSAGE_SIZE);
                 _hidAccPtr = 0;
             }
         }
     }
-    else if (rc == -1 && errno == EWOULDBLOCK) {
+    else if (rc == -1 && (errno == EWOULDBLOCK || errno == EINTR)) {
         // Ignore this case, normal
     }
     else {
-        _hidFailed = true;
-        _log.info("Unexpected HID error %d/%d", rc, errno);
+        _deviceLost(rc == -1 ? errno : 0);
     }
 }
 
 void SignalIn::_processHidPacket(const uint8_t* packet, unsigned packetLen) {
-    // Note that HID messages may be generated for a number of reasons. We check
-    // to see if the current HID message differs in the way that is relevant
-    // to our signal by comparing to the last HID message.
-    bool state = (packet[_hidOffset] & _hidMask) != 0;
-    bool previousSate = (_previousHidAcc[_hidOffset] & _hidMask) != 0;
-    if (state != previousSate)
-        _generateEvent(state);
+    // Note that HID messages may be generated for a number of reasons (ex: the 
+    // other inputs). Only a change of our signal is reported.
+    _setRaw((packet[_hidOffset] & _hidMask) != 0);
 }
 
 void SignalIn::_pollSerialStatus() {
@@ -174,22 +209,24 @@ void SignalIn::_pollSerialStatus() {
         return;
 
     int status = 0;
-    int rc = ioctl(_fd, TIOCMGET, &status);
-    if (rc == 0) {
+    if (ioctl(_fd, TIOCMGET, &status) == 0)
         // Mask off the bit we care about
-        status &= _ticomMask;
-        // If something changed then generate an event
-        if (status != _ticomStatus) {
-            _generateEvent(status != 0);
-            _ticomStatus = status;
-        }
-    }
+        _setRaw((status & _ticomMask) != 0);
+    else
+        _deviceLost(errno);
 }
 
-void SignalIn::_generateEvent(bool status) {
-    if (_invert)
-        status = !status;
-    MessageEmpty msg = MessageEmpty::signal((status) ? _sigTypeOn : _sigTypeOff);
+void SignalIn::_setRaw(bool raw) {
+    _raw = raw;
+    _rawKnown = true;
+    _report(_invert ? !raw : raw);
+}
+
+void SignalIn::_report(bool active) {
+    if (active == _active)
+        return;
+    _active = active;
+    MessageEmpty msg = MessageEmpty::signal((active) ? _sigTypeOn : _sigTypeOff);
     msg.setDest(_radioLineId, DEST_CALL_ID);
     _bus.consume(msg);
 }
@@ -205,6 +242,21 @@ void SignalIn::audioRateTick(uint32_t) {
         _pollHidStatus();
     else if (_mode == Mode::MODE_SERIAL)
         _pollSerialStatus();
+}
+
+void SignalIn::oneSecTick() {
+    if (_fd != -1 || !_opener)
+        return;
+    if (++_retryCount < RETRY_SECS)
+        return;
+    _retryCount = 0;
+    _retrying = true;
+    int rc = _opener(true);
+    _retrying = false;
+    if (rc < 0)
+        _closeDevice();
+    else
+        _log.important("Input signal %s is connected to %s", _signalName.c_str(), _deviceName.c_str());
 }
 
     }

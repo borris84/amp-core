@@ -260,27 +260,39 @@
                     <label for="config_courtesyDelay">Courtesy Delay (ms):</label>
                     <input type="number" id="config_courtesyDelay" name="courtesyDelay"/>
 
-                    <label for="config_courtesyTone">Courtesy Tone (f1,f2,dur,amp):</label>
-                    <input type="text" id="config_courtesyTone" name="courtesyTone"/>
+                    <label for="config_courtesyEnable">Courtesy Tones:</label>
+                    <span><input type="checkbox" id="config_courtesyEnable" name="courtesyEnable" aria-describedby="courtesy-note"/></span>
+
+                    <p class="section-note" id="courtesy-note">A courtesy tone plays on this radio when
+                    a transmission ends. Each one is (frequency,0,milliseconds,level), and several in a
+                    row play one after another, ex: (440,0,100,2048)(660,0,100,2048). An empty
+                    one is silent.</p>
+
+                    <label for="config_courtesyToneLocal">Tone After You Key (Stations Linked):</label>
+                    <input type="text" id="config_courtesyToneLocal" name="courtesyToneLocal"/>
+
+                    <label for="config_courtesyToneRemote">Tone After A Linked Station Keys:</label>
+                    <input type="text" id="config_courtesyToneRemote" name="courtesyToneRemote"/>
+
+                    <label for="config_courtesyToneUnlinked">Tone After You Key (Nothing Linked):</label>
+                    <input type="text" id="config_courtesyToneUnlinked" name="courtesyToneUnlinked"/>
 
                 </div>
                 <!-- EchoLink -->
                 <div class="form2 linux-only-section" role="group" aria-labelledby="echolink-heading">
                     <h2 id="echolink-heading" class="section-heading">EchoLink</h2>
-                    <p class="section-note" id="echolink-note">EchoLink stations connect to a node
-                    of their own, which is always linked to this node. The call sign and password
-                    are the ones EchoLink validated for you. Your router needs UDP ports 5198 and
-                    5199 forwarded to this machine. Turning EchoLink on or off, or another node
-                    number, takes a restart; the rest takes effect when you save.</p>
+                    <p class="section-note" id="echolink-note">Lets EchoLink stations talk with your
+                    node. You need a call sign and password that EchoLink has validated; stations
+                    connect to that call sign (or its EchoLink number), not to an AllStarLink node
+                    number. Your router needs UDP ports 5198 and 5199 forwarded to this machine.
+                    Turning EchoLink on or off takes a restart; the rest takes effect when you
+                    save.</p>
 
                     <label for="config_echolinkEnable">EchoLink:</label>
                     <select id="config_echolinkEnable" name="echolinkEnable" aria-describedby="echolink-note">
                         <option value="OFF">Off</option>
                         <option value="ON">On</option>
                     </select>
-
-                    <label for="config_echolinkNode">EchoLink's Node Number (a private node, ex: 1999):</label>
-                    <input type="text" name="echolinkNode" maxlength="15" id="config_echolinkNode"/>
 
                     <label for="config_echolinkCall">EchoLink Call Sign (ex: N0CALL-L):</label>
                     <input type="text" name="echolinkCall" maxlength="15" id="config_echolinkCall"/>
@@ -302,6 +314,13 @@
 
                     <label for="config_echolinkServers">Directory Servers (blank: EchoLink's own):</label>
                     <input type="text" name="echolinkServers" id="config_echolinkServers"/>
+
+                    <label for="config_echolinkNode">Internal Node Number (normally 1999):</label>
+                    <input type="text" name="echolinkNode" maxlength="15" id="config_echolinkNode" aria-describedby="echolink-node-note"/>
+                    <p class="section-note" id="echolink-node-note">Inside this server, EchoLink
+                    stations are kept on a private node that is always linked to yours, so that they
+                    have allow and deny lists of their own. EchoLink never sees this number. Change it
+                    only if you use 1999 for something else (it takes a restart).</p>
                 </div>
                 <!-- SA818 Radio 1-->
                 <div class="form2 linux-only-section">
@@ -637,7 +656,7 @@ function visitFormElements(node, visitor) {
     // Only consider the elements that accept user input and have a name.
     if (node.nodeType == 1 && node.name && 
         (node.type == "text" || node.type == "textarea" || node.type == "select-one" || 
-         node.type == "number" || node.type == "password"))
+         node.type == "number" || node.type == "password" || node.type == "checkbox"))
         visitor(node)
     // Recurse ...
     const children = node.children;
@@ -650,7 +669,10 @@ function visitFormElements(node, visitor) {
 // is disabled.
 function setFormFromData(rootNode, data) {
     visitFormElements(rootNode, el => {
-        if (el.name in data) {
+        if (el.type == "checkbox") {
+            el.checked = data[el.name] == "1";
+            el.disabled = !(el.name in data);
+        } else if (el.name in data) {
             el.value = data[el.name];
         } else {
             el.value = null;
@@ -667,6 +689,11 @@ function getDataFromForm(rootNode, data) {
     const formObject = Object.fromEntries(formData.entries());
     for (name in formObject)
         data[name] = formObject[name].trim();
+    // (a form leaves out the check boxes that are off)
+    visitFormElements(rootNode, el => {
+        if (el.type == "checkbox" && !el.disabled)
+            data[el.name] = el.checked ? "1" : "0";
+    });
 }
 
 async function setupForm(rootNode) {

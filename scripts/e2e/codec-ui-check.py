@@ -170,17 +170,44 @@ async def main():
                       "the top button is marked unavailable (aria-disabled) but keeps focus")
                 await p.shot("codec-2-moved")
 
+                # The courtesy tones: off until they are turned on, and all the same
+                box = "document.getElementById('config_courtesyEnable')"
+                tones = "['Local', 'Remote', 'Unlinked'].map(t => document.getElementById('config_courtesyTone' + t).value).join(' ')"
+                check(await p.js(f"!{box}.checked && !{box}.disabled && {box}.labels.length === 1"),
+                      "courtesy tones: a check box with a label, off")
+                check(await p.js(tones) == " ".join(["(440,0,100,2048)"] * 3), "three tones, 440 Hz for 100 ms: " + await p.js(tones))
+                await p.js(f"{box}.click()")
+                await p.js("document.getElementById('config_courtesyToneRemote').value = '(660,0,100,2048)'")
+                # EchoLink can be filled in on a node that never had it
+                el = "[...document.querySelectorAll('[name^=echolink]')]"
+                check(await p.js(f"{el}.length === 9 && {el}.every(e => !e.disabled && e.labels.length === 1)"),
+                      "the EchoLink fields can be used, and have labels")
+                check(await p.js("document.getElementById('config_echolinkNode').value") == "1999", "its internal node is 1999")
+                await p.js("document.getElementById('config_echolinkCall').value = 'N0CALL-L'")
+                mine = [x for x in await p.js(AUDIT) if "courtesy" in x.lower() or "echolink" in x.lower()]
+                check(not mine, "accessibility of those: " + ("no problems" if not mine else "; ".join(mine)))
+
                 # Save: the server gets the list
                 await p.js("document.querySelector('input[type=submit][value=Save]').click()")
                 await asyncio.sleep(1.5)
                 saved = await p.js("fetch('/config-load').then(r => r.json()).then(j => j.codecPriority)")
                 check(saved == "opus,slin48,slin16,slin8,ulaw,g726", "saved: " + str(saved))
 
+                got = await p.js("fetch('/config-load').then(r => r.json()).then(j => [j.courtesyEnable, j.courtesyToneLocal, j.courtesyToneRemote, j.echolinkEnable, j.echolinkCall].join(' '))")
+                check(got == "1 (440,0,100,2048) (660,0,100,2048) OFF N0CALL-L", "saved with it: " + got)
+
                 # Reloaded, the page shows the saved order
                 await p.call("Page.navigate", url=BASE + "/config")
                 check(await p.wait_js("document.getElementById('config_codecPriority').value === 'opus,slin48,slin16,slin8,ulaw,g726'"),
                       "reloaded: the list is as saved")
                 check(await p.order() == "opus,slin48,slin16,slin8,ulaw,g726,g722", "and in that order: " + await p.order())
+
+                check(await p.js(box + ".checked"), "and the courtesy tones are on")
+                await p.js(f"{box}.click()")
+                await p.js("document.querySelector('input[type=submit][value=Save]').click()")
+                await asyncio.sleep(1.5)
+                check(await p.js("fetch('/config-load').then(r => r.json()).then(j => j.courtesyEnable)") == "0",
+                      "turned off again: saved as off")
 
                 check(not p.errors, "no JavaScript errors" + ("" if not p.errors else ": " + "; ".join(p.errors[:5])))
                 rd.cancel()

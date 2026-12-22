@@ -24,6 +24,9 @@
 #include "Message.h"
 #include "Runnable2.h"
 
+#include <functional>
+#include <string>
+
 namespace kc1fsz {
 
 class Log;
@@ -49,7 +52,16 @@ public:
 
     int openSerial(const char* deviceName, const char* signalName);
 
+    /** 
+     * Opens the signal and keeps it open, see SignalIn::connect(). A signal that is
+     * on when its device comes back is put on again.
+     */
+    int connect(std::function<int(bool retry)> opener);
+
+    /** Closes the signal (for good: no more retries). */
     void close();
+
+    bool isOpen() const { return _fd != -1; }
 
     void setInvert(bool b) { _invert = b; }
 
@@ -60,6 +72,7 @@ public:
     // ------ Runnable2 --------------------------------------------------------
 
     virtual void audioRateTick(uint32_t tickMs);
+    virtual void oneSecTick();
 
 private:
 
@@ -79,17 +92,24 @@ private:
     std::string _signalName;
     Mode _mode = Mode::MODE_NONE;
 
-    int _fd = 0;
+    // (-1 is closed: 0 is a real descriptor)
+    int _fd = -1;
     bool _invert = false;
     bool _rawValue = false;
     bool _officialValue = false;
     TimeDebouncer2 _debouncedState;
 
+    std::function<int(bool)> _opener;
+    bool _retrying = false;
+    unsigned _retryCount = 0;
+
+    void _closeDevice();
+    void _deviceLost(int err);
+    void _setInitialState();
     void _setOfficialValue(bool s);
 
     // ------ HID Related ----------------------------------------------------
 
-    bool _hidFailed = false;
     static const unsigned MAX_HID_SIZE = 16;
     uint8_t _hidAcc[MAX_HID_SIZE];
     unsigned _hidPacketSize = 4;
@@ -98,7 +118,7 @@ private:
 
     // ----- Serial Related --------------------------------------------------
 
-    int _ticomMask;
+    int _ticomMask = 0;
 };
 
     }

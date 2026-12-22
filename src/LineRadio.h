@@ -16,6 +16,7 @@
  */
 #pragma once
 
+#include <functional>
 #include <fstream>
 #include <string>
 #include <vector>
@@ -93,7 +94,31 @@ public:
 
     void setHangDelay(unsigned ms) { _hangDelayMs = ms; }
     void setCourtesyDelay(unsigned ms) { _courtesyDelayMs = ms; }
-    void setCourtesyTone(const char* ct) { _courtesyToneSteps = parseToneSeq(ct); }
+
+    /**
+     * The courtesy tones, each for the end of a different transmission:
+     */
+    enum CourtesyTone {
+        // This station keyed (COS), and there are stations linked to hear it
+        COURTESY_LOCAL,
+        // A linked station keyed
+        COURTESY_REMOTE,
+        // This station keyed (COS), and nothing is linked
+        COURTESY_UNLINKED,
+        COURTESY_COUNT
+    };
+
+    void setCourtesyEnabled(bool b) { _courtesyEnabled = b; }
+    void setCourtesyTone(CourtesyTone which, const char* ct) { _courtesyTones[which] = parseToneSeq(ct); }
+    /** Only the tone after played audio (the one tone that there was before). */
+    void setCourtesyTone(const char* ct) { setCourtesyTone(COURTESY_REMOTE, ct); }
+
+    /**
+     * Tells how many stations are linked, which decides between the courtesy tones.
+     * Without it there is always taken to be one.
+     */
+    void setLinkCounter(std::function<unsigned()> f) { _linkCounter = f; }
+
     void setCaptureDelay(unsigned ms);
 
     // ----- MessageConsumer -------------------------------------------------
@@ -285,6 +310,12 @@ private:
 
     void _runPlayStateMachine();
 
+    bool _isLinked() const { return !_linkCounter || _linkCounter() > 0; }
+    bool _isCourtesyPending() const;
+    void _courtesyAfterPlay();
+    void _courtesyAfterCos();
+    void _courtesyStart(CourtesyTone which);
+
     enum PlayState {
         STATE_IDLE,
         // In this state audio is actually being played
@@ -305,7 +336,13 @@ private:
 
     unsigned _hangDelayMs = 0;
     unsigned _courtesyDelayMs = 0;
-    std::vector<ToneStep> _courtesyToneSteps;
+    bool _courtesyEnabled = true;
+    std::vector<ToneStep> _courtesyTones[COURTESY_COUNT];
+    // The one that is waiting or playing
+    CourtesyTone _courtesyTone = COURTESY_REMOTE;
+    std::function<unsigned()> _linkCounter;
+    bool _cosEnded = false;
+    uint32_t _cosEndMs = 0;
     unsigned _courtesyToneStepPtr = 0;
 
     // All captured audio packets get passed through this delay. This enables features

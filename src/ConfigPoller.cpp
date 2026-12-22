@@ -109,7 +109,12 @@ void ConfigPoller::_populateDefaults(json& j) {
     setDefault(j, "authFile", "/etc/ampersand/auth.txt");
 #endif
     setDefault(j, "hangDelay", "500");
-    setDefault(j, "courtesyTone", "(1000,0,100,2048)");
+    // The courtesy tones are off until they are turned on. (There was one before, 
+    // "courtesyTone", always on: it isn't used any more.)
+    setDefault(j, "courtesyEnable", "0");
+    setDefault(j, "courtesyToneLocal", "(440,0,100,2048)");
+    setDefault(j, "courtesyToneRemote", "(440,0,100,2048)");
+    setDefault(j, "courtesyToneUnlinked", "(440,0,100,2048)");
     setDefault(j, "courtesyDelay", "500");
     setDefault(j, "rxDelay", "0");
     setDefault(j, "aslAudioDevice", "");
@@ -169,7 +174,7 @@ void ConfigPoller::_populateDefaults(json& j) {
     setDefault(j, "aslPttInvert", "0");
 
     if (!j.contains("favorites"))
-        j["favorites"] = "2002:ASL Parrot,61057:AMP Parrot,27339:East Coast Reflector";
+        j["favorites"] = "2002:ASL Parrot,55553:Parrot,27339:East Coast Reflector";
     setDefault(j, "kfnodes", "");
     // Accept calls from apps using ASL App Authentication (opt-in)
     setDefault(j, "appAuth", "0");
@@ -200,6 +205,17 @@ void ConfigPoller::_populateDefaults(json& j) {
         if (j["aslStatUrl"] == "http://stats.allstarlink.org/uhandler")
             j["aslStatUrl"] = "http://stats.allstarlink.org/uhandler.php";
     }
+
+    // EchoLink. (The configuration page turns off the fields that aren't here.)
+    setDefault(j, "echolinkEnable", "OFF");
+    setDefault(j, "echolinkNode", "1999");
+    setDefault(j, "echolinkCall", "");
+    setDefault(j, "echolinkPassword", "");
+    setDefault(j, "echolinkLocation", "");
+    setDefault(j, "echolinkInfo", "");
+    setDefault(j, "echolinkMax", "5");
+    setDefault(j, "echolinkPort", "5198");
+    setDefault(j, "echolinkServers", "");
 
     // SA818 defaults
 

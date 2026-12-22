@@ -16,6 +16,9 @@
  */
 #pragma once
 
+#include <functional>
+#include <string>
+
 #include <cstdint>
 
 #include "Message.h"
@@ -37,14 +40,31 @@ public:
 
     int openHid(const char* hidDeviceName, const char* signal);
     int openSerial(const char* serialDeviceName, const char* signal);
+    /**
+     * Opens the signal with a function that finds its device and calls openHid() or
+     * openSerial(), and keeps it open: if that fails, or the device goes away (a USB
+     * interface that was unplugged or lost its power for a moment), the function is 
+     * called again until it works. The device may come back with another name, so 
+     * the function should look for it each time. 
+     *
+     * @param opener Called with false the first time and true for each retry (when 
+     * it shouldn't log). Returns 0 when the signal is open.
+     * @returns What the opener returned.
+     */
+    int connect(std::function<int(bool retry)> opener);
+
+    /** Closes the signal (for good: no more retries). An active signal goes inactive. */
     void close();
 
-    void setInvert(bool b) { _invert = b; }
+    void setInvert(bool b);
+
+    bool isOpen() const { return _fd != -1; }
 
     // ----- Runnable ---------------------------------------------------------
 
     virtual int getPolls(pollfd* fds, unsigned fdsCapacity);
     virtual void audioRateTick(uint32_t tickMs);
+    virtual void oneSecTick();
 
 private:
 
@@ -65,20 +85,31 @@ private:
     std::string _signalName;
     Mode _mode = Mode::MODE_NONE;
 
-    int _fd = 0;
+    // (-1 is closed: 0 is a real descriptor)
+    int _fd = -1;
     bool _invert = false;
+    // The last level that was read (before any inversion), if there was one
+    bool _raw = false;
+    bool _rawKnown = false;
+    // What the rest of the system was told last
+    bool _active = false;
 
-    void _generateEvent(bool status);
+    std::function<int(bool)> _opener;
+    bool _retrying = false;
+    unsigned _retryCount = 0;
+
+    void _closeDevice();
+    void _deviceLost(int err);
+    void _setRaw(bool raw);
+    void _report(bool active);
 
     // ----- HID Related -----------------------------------------------------
 
     void _pollHidStatus();
     void _processHidPacket(const uint8_t* packet, unsigned packetLen);
     
-    bool _hidFailed = false;
     static const unsigned MAX_HID_MESSAGE_SIZE = 8;
     uint8_t _hidAcc[MAX_HID_MESSAGE_SIZE] = {};
-    uint8_t _previousHidAcc[MAX_HID_MESSAGE_SIZE] = {};
     unsigned _hidAccPtr = 0;
 
     // These can be configured according to the behavior of the HID device.
@@ -89,8 +120,7 @@ private:
 
     // ----- Serial Related ---------------------------------------------------
 
-    int _ticomStatus;
-    int _ticomMask;
+    int _ticomMask = 0;
 
     void _pollSerialStatus();
 };

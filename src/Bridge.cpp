@@ -75,6 +75,11 @@ unsigned Bridge::getCallCount() const {
     return _calls.countIf(ACTIVE_PRED);
 }
 
+unsigned Bridge::getCallCount(unsigned lineId) const {
+    return _calls.countIf([lineId](const BridgeCall& c) { 
+        return c.isActive() && c.getLineId() == lineId; });
+}
+
 void Bridge::setLocalNodeNumber(const char* nodeNumber) { 
     if (_nodeNumber == nodeNumber)
         return;

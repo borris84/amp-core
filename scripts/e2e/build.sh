@@ -71,6 +71,11 @@ cc_test resampler-test $C/tests/resampler-test.cpp $C/Resampler.cpp
 cc_test stats-counters-test $C/tests/stats-counters-test.cpp $C/StatsTask.cpp $TOOLS
 cc_test node-commands-test $C/tests/node-commands-test.cpp $C/SquelchTrim.cpp $C/PlaybackQueue.cpp $C/AudioFile.cpp itu-g711-codec/src/codec.cpp $C/NodeCommands.cpp $C/NodeLists.cpp $C/ControlServer.cpp $C/NodeControl.cpp $TOOLS
 c++ -std=c++23 -O2 -Wall -Wpedantic -o $W/bin/amp-rx $C/tools/amp-rx.cpp || { echo "amp-rx build failed"; exit 1; }
+# (the radio line needs headers of kc1fsz-sdrc, which only amp-server has)
+[ -d /server ] && { cd $W/server; cc_test signal-courtesy-test -Ikc1fsz-sdrc/sw/include -Ikc1fsz-sdrc/sw/src \
+    $C/tests/signal-courtesy-test.cpp $C/SignalIn.cpp $C/SignalOut.cpp $C/LineRadio.cpp \
+    $C/Message.cpp $C/Line.cpp $C/IAX2Util.cpp $C/Resampler.cpp $TRANS $TOOLS $K/StateMachine.cpp $K/DTMFDetector2.cpp \
+    itu-g711-codec/src/codec.cpp $CMSIS; cd $W/hub; }
 cc_test gsm-test $C/tests/gsm-test.cpp $C/Transcoder_GSM.cpp
 cc_test loudness-test $C/tests/loudness-test.cpp $C/Loudness.cpp
 cc_test echolink-station-test $C/tests/echolink-station-test.cpp $C/Transcoder_GSM.cpp $C/RtcpPackets.cpp

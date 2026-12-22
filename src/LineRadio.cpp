@@ -667,6 +667,10 @@ void LineRadio::_setCosStatus(bool cosActive) {
             _injectToneActive = true;
         }
 
+        // Keyed again before our own courtesy tone finished: leave it out
+        if (_isCourtesyPending() && _courtesyTone != COURTESY_REMOTE)
+            _playState.setState(PlayState::STATE_HANG_END);
+
     } else if (!cosActive && _cosActive) {
 
         _log.info("COS inactive");
@@ -676,7 +680,59 @@ void LineRadio::_setCosStatus(bool cosActive) {
 
         // Generate an UNKEY signal on the negative transition
         _sendSignal(Message::SignalType::RADIO_UNKEY, 0, 0);
+
+        _cosEnded = true;
+        _cosEndMs = _clock.time();
+        _courtesyAfterCos();
     }
+}
+
+bool LineRadio::_isCourtesyPending() const {
+    return _playState == PlayState::STATE_COURTESY_WAIT || 
+        _playState == PlayState::STATE_COURTESY_START ||
+        _playState == PlayState::STATE_COURTESY_SEQ || 
+        _playState == PlayState::STATE_COURTESY_PLAYING;
+}
+
+void LineRadio::_courtesyStart(CourtesyTone which) {
+    _courtesyTone = which;
+    _playState.setState(PlayState::STATE_COURTESY_WAIT, _courtesyDelayMs, 
+        PlayState::STATE_COURTESY_START);
+}
+
+/**
+ * Something that was played has ended.
+ */
+void LineRadio::_courtesyAfterPlay() {
+    CourtesyTone which = COURTESY_REMOTE;
+    // Did it end with our own transmission? Then it was that transmission (duplex: the
+    // audio that is received is played too), or something that went on under it.
+    const uint32_t tailMs = 300;
+    if (_cosEnded && !_cosActive && (int32_t)(_lastPlayedFrameMs - _cosEndMs) <= (int32_t)tailMs)
+        which = _isLinked() ? COURTESY_LOCAL : COURTESY_UNLINKED;
+    _cosEnded = false;
+    // (With nothing linked it wasn't a station: an announcement, for example)
+    if (!_courtesyEnabled || _courtesyTones[which].empty() || 
+        (which == COURTESY_REMOTE && !_isLinked()))
+        _playState.setState(PlayState::STATE_HANG_START);
+    else 
+        _courtesyStart(which);
+}
+
+/**
+ * Our own transmission has ended.
+ */
+void LineRadio::_courtesyAfterCos() {
+    // Something is being played: the tone comes after it
+    if (_playState == PlayState::STATE_PLAYING || _playState == PlayState::STATE_TONE_PLAYING)
+        return;
+    _cosEnded = false;
+    const CourtesyTone which = _isLinked() ? COURTESY_LOCAL : COURTESY_UNLINKED;
+    if (!_courtesyEnabled || _courtesyTones[which].empty())
+        return;
+    if (_playState == PlayState::STATE_IDLE)
+        _playSpurtStart();
+    _courtesyStart(which);
 }
 
 void LineRadio::setToneEnabled(bool b) {
@@ -728,8 +784,7 @@ void LineRadio::_runPlayStateMachine() {
     if (_playState == PlayState::STATE_PLAYING) {
         // Detect transitions from audio to silence
         if (_clock.isPast(_lastPlayedFrameMs + _playSilenceIntervalMs))
-            _playState.setState(PlayState::STATE_COURTESY_WAIT, _courtesyDelayMs, 
-                PlayState::STATE_COURTESY_START);
+            _courtesyAfterPlay();
     }
     else if (_playState == PlayState::STATE_COURTESY_START) {
         _courtesyToneStepPtr = 0;
@@ -737,15 +792,15 @@ void LineRadio::_runPlayStateMachine() {
     }
     else if (_playState == PlayState::STATE_COURTESY_SEQ) {
         // Finished with the tone sequence?
-        if (_courtesyToneStepPtr == _courtesyToneSteps.size())
+        const vector<ToneStep>& steps = _courtesyTones[_courtesyTone];
+        if (_courtesyToneStepPtr >= steps.size())
             _playState.setState(PlayState::STATE_HANG_START);
         else {
             // Move to the next step in the sequence
-            setToneFreq(_courtesyToneSteps[_courtesyToneStepPtr].f0);
-            _toneAmpTarget = (float)_courtesyToneSteps[_courtesyToneStepPtr].amp /
-                32767.0f;
+            setToneFreq(steps[_courtesyToneStepPtr].f0);
+            _toneAmpTarget = (float)steps[_courtesyToneStepPtr].amp / 32767.0f;
             _playState.setState(PlayState::STATE_COURTESY_PLAYING, 
-                _courtesyToneSteps[_courtesyToneStepPtr].durMs, 
+                steps[_courtesyToneStepPtr].durMs, 
                 PlayState::STATE_COURTESY_SEQ);
             _courtesyToneStepPtr++;
         }
