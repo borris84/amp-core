@@ -57,6 +57,8 @@ void BridgeOut::consume(const Message& frame) {
                 _limiter->reset();
             _transcoder1e.reset();
             _transcoder1f.reset();
+            // (Opus holds back the last 6.5 ms)
+            _transcoder1g.reset();
             _transcoder1h.reset();
         }
         _lastActivityMs = now;

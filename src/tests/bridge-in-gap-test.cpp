@@ -33,6 +33,7 @@
 
 #include "TestClock.h"
 #include "BridgeIn.h"
+#include "BridgeOut.h"
 #include "Message.h"
 #include "IAX2Util.h"
 #include "Transcoder_G711_ULAW.h"
@@ -264,6 +265,46 @@ static void filter() {
     cout << "a filter comes and goes between transmissions" << endl;
 }
 
+// Opus from a BridgeOut to a BridgeIn: sound that stops, a pause, and then silence
+static int opusBothWays() {
+    MTLog log;
+    TestClock clock;
+    BridgeOut out;
+    out.init(&log, &clock);
+    out.setCodec(CODECType::IAX2_CODEC_OPUS);
+    BridgeIn in;
+    in.init(&log, &log, &clock);
+    in.setCodec(CODECType::IAX2_CODEC_OPUS);
+    in.setJitterBufferInitialMargin(40);
+    in.setStartTime(0);
+    in.setDropSilentFrames(false);
+    int first = 0, second = 0;
+    out.setSink([&](const Message& m) { in.consume(m); });
+    in.setSink([&](const Message& m) {
+        const int16_t* s = (const int16_t*)m.body();
+        int& peak = clock.time() < 11500 ? first : second;
+        for (unsigned i = 0; i < m.size() / 2; i++)
+            peak = max(peak, abs((int)s[i]));
+    });
+    // (a clock that starts at 0 looks like nothing was ever sent)
+    for (uint32_t t = 10000; t < 13000; t += 20) {
+        clock.setTime(t);
+        if (t < 11000 || t >= 12000) {
+            int16_t pcm[960] = { 0 };
+            if (t < 11000)
+                for (unsigned i = 0; i < 960; i++)
+                    pcm[i] = (int16_t)(16384 * sin(2 * M_PI * 1010.0 * (t * 48 + i) / 48000));
+            MessageWrapper m(Message::Type::AUDIO, CODECType::IAX2_CODEC_PCM_48K, sizeof(pcm), 
+                (const uint8_t*)pcm, t, t);
+            out.consume(m);
+        }
+        in.audioRateTick(t);
+    }
+    cout << "opus, sent and received: peak " << first << ", and of the silent transmission after it " << second << endl;
+    CHECK(first > 14000 && first < 18000);
+    return second;
+}
+
 int main(int, const char**) {
     pauses();
     filter();
@@ -279,6 +320,8 @@ int main(int, const char**) {
             if (run(c, unkey, name) > allowed)
                 bad++;
         }
+    // (a few least significant bits, as G.722)
+    CHECK(opusBothWays() <= 8);
     CHECK(bad == 0);
     cout << "ok" << endl;
     return 0;

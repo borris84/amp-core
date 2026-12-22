@@ -206,7 +206,7 @@ void BridgeIn::_trimTick() {
  * The start of a transmission (audio after a pause). The loss concealment holds back
  * the last 3.75 ms it was given (and after a loss it carries on the sound it was
  * making), the resampler's filter has the last ms of what came in, and some decoders
- * (G.722, G.726, GSM) adapt to the sound: left alone, the end of the last 
+ * (G.722, G.726, GSM, Opus) adapt to the sound: left alone, the end of the last 
  * transmission would come out at the start of this one, a click. The pause is never
  * shorter than 40 ms (in a transmission a block comes out every 20 ms, a concealed
  * one if it is missing).
@@ -217,6 +217,7 @@ void BridgeIn::_newTransmission() {
     _resampler.reset();
     _transcoder0e.reset();
     _transcoder0f.reset();
+    _transcoder0g.reset();
     _transcoder0h.reset();
     if (_limiter)
         _limiter->reset();
