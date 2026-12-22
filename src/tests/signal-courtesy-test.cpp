@@ -247,11 +247,32 @@ public:
             lastUp = up;
         }
         samples += n;
+        pcmOut.insert(pcmOut.end(), pcm, pcm + n);
         return PlayStatus::STATUS_OK;
     }
     int hz() const { return samples ? (int)std::lround(crossings / 2.0 / (samples / 48000.0)) : 0; }
     int ms() const { return samples / 48; }
-    void clear() { crossings = samples = 0; }
+    /** As the sound device does it: 20 ms of received audio, all of one value. */
+    void hear(int16_t value) { 
+        vector<int16_t> block(960, value); 
+        _processCapturedAudio(block.data(), 960); 
+    }
+    void clear() { crossings = samples = 0; pcmOut.clear(); }
+    /** The level of one frequency (its peak), in part of what was played. */
+    double level(double f, unsigned fromMs, unsigned toMs) const {
+        double re = 0, im = 0;
+        const size_t a = fromMs * 48, b = std::min<size_t>(toMs * 48, pcmOut.size());
+        for (size_t i = a; i < b; i++) {
+            re += pcmOut[i] * std::cos(2 * M_PI * f * i / 48000); im += pcmOut[i] * std::sin(2 * M_PI * f * i / 48000);
+        }
+        return b > a ? 2 * std::hypot(re, im) / (b - a) : 0;
+    }
+    int peak(unsigned fromMs, unsigned toMs) const {
+        int p = 0;
+        for (size_t i = fromMs * 48; i < std::min<size_t>(toMs * 48, pcmOut.size()); i++) p = std::max(p, abs((int)pcmOut[i]));
+        return p;
+    }
+    vector<int16_t> pcmOut;
     unsigned crossings = 0, samples = 0;
     bool lastUp = false;
 };
@@ -333,6 +354,67 @@ static void courtesyTest(Log& log) {
     CHECK(radio.ms() == 0); CHECK(bus.take() == "");
     play(500); run(1500);
     CHECK(near(1000));
+
+    // Up to four frequencies together, each at the level asked for
+    auto tone = [&](const char* seq) {
+        radio.setCourtesyTone(LineRadio::COURTESY_LOCAL, seq);
+        fresh(); cos(true); run(300); cos(false); run(2500);
+    };
+    auto at = [&](double f, double want, unsigned a = 0, unsigned b = 200) { 
+        return std::fabs(radio.level(f, a, b) - want) < 60; };
+    tone("(500,400,200,2048)");
+    CHECK(at(500, 2048)); CHECK(at(400, 2048)); CHECK(at(700, 0));
+    tone("(500,400,50,2048)");
+    CHECK(radio.ms() >= 40 && radio.ms() <= 80);
+    tone("(300,500,700,1100,200,2048)");
+    CHECK(at(300, 2048)); CHECK(at(500, 2048)); CHECK(at(700, 2048)); CHECK(at(1100, 2048)); CHECK(at(900, 0));
+    tone("(500,200,2048)"); CHECK(near(500)); CHECK(at(500, 2048));
+    // At full scale they are turned down together, not clipped
+    tone("(300,500,700,1100,200,32767)");
+    CHECK(at(300, 8192)); CHECK(at(1100, 8192)); CHECK(at(900, 0));
+    // One after another, with silence in the pause, and starting without a click
+    tone("(500,400,200,2048)(0,200,2048)(1000,0,200,2048)");
+    CHECK(at(500, 2048)); CHECK(at(400, 2048)); CHECK(radio.peak(220, 380) == 0);
+    // (it plays in blocks of 20 ms, and each step takes one more)
+    CHECK(at(1000, 2048, 460, 640)); CHECK(at(500, 0, 460, 640));
+    CHECK(abs((int)radio.pcmOut.at(0)) < 10);
+    // What isn't right is left out
+    CHECK(LineRadio::parseToneSeq("(500,200)(1,2,3,4,5,200,2048)()(500").empty());
+}
+
+/** What the radio hears goes to the bridge without the squelch tail. */
+class Heard : public MessageConsumer {
+public:
+    void consume(const Message& m) override {
+        if (m.getType() == Message::Type::AUDIO)
+            values.push_back((int16_t)(m.body()[0] | (m.body()[1] << 8)));
+    }
+    unsigned count(int v) const { return std::count(values.begin(), values.end(), v); }
+    vector<int> values;
+};
+
+static void squelchTrimTest(Log& log) {
+    const int VOICE = 1000, TAIL = 9000;
+    for (unsigned trim : { 0, 100, 200 }) {
+        FakeClock clock;
+        Heard heard;
+        FakeRadio radio(log, clock, heard);
+        radio.setCaptureDelay(trim);
+        auto hear = [&](int v, unsigned blocks) {
+            for (unsigned i = 0; i < blocks; i++) { 
+                clock.us += 20000; radio.hear(v); radio.audioRateTick(clock.time()); } };
+        auto cos = [&](bool on) {
+            radio.consume(MessageEmpty::signal(on ? Message::SignalType::COS_ON : Message::SignalType::COS_OFF)); };
+        // A second of voice, then a tail of 100 ms before COS ends. Twice, the second time 
+        // 20 ms after the first.
+        hear(0, 20);
+        for (int i = 0; i < 2; i++) {
+            heard.values.clear();
+            cos(true); hear(VOICE, 50); hear(TAIL, 5); cos(false); hear(0, 1);
+            CHECK(heard.count(TAIL) == (trim ? 0u : 5u));
+            CHECK(heard.count(VOICE) == (trim == 200 ? 45u : 50u));
+        }
+    }
 }
 
 int main(int, const char**) {
@@ -341,6 +423,7 @@ int main(int, const char**) {
     signalOutTest(log);
     togetherTest(log);
     courtesyTest(log);
+    squelchTrimTest(log);
     cout << (failures ? "FAILED" : "signal and courtesy tests passed") << endl;
     return failures ? 1 : 0;
 }

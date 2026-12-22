@@ -16,7 +16,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 #include <cstring>
+#include <algorithm>
 #include <iostream>
+#include <sstream>
 #include <cmath>
 #include <cassert>
 
@@ -90,62 +92,29 @@ static void simpleDFT(cf32* in, cf32* out, uint16_t n) {
 // https://naturalstatenetwork.com/atb.html
 
 vector<LineRadio::ToneStep> LineRadio::parseToneSeq(const char* toneSeq) {
-    
+
     vector<ToneStep> result;
-    int state = 0;
-    string acc;
-    ToneStep step;
+    const string seq(toneSeq);
+    size_t start = 0;
 
-    for (unsigned i = 0; i < strlen(toneSeq); i++) {
-
-        char c = toneSeq[i];
-
-        if (state == 0) {
-            if (c == '(') {
-                state = 1;
-            }
-        }
-        else if (state == 1) {
-            if (c == ',') {
-                step.f0 = atoi(acc.c_str());
-                acc.clear();
-                state = 2;
-            }
-            else {
-                acc += c;
-            }
-        }
-        else if (state == 2) {
-            if (c == ',') {
-                step.f1 = atoi(acc.c_str());
-                acc.clear();
-                state = 3;
-            }
-            else {
-                acc += c;
-            }
-        }
-        else if (state == 3) {
-            if (c == ',') {
-                step.durMs = atoi(acc.c_str());
-                acc.clear();
-                state = 4;
-            }
-            else {
-                acc += c;
-            }
-        }
-        else if (state == 4) {
-            if (c == ')') {
-                step.amp = atoi(acc.c_str());
-                result.push_back(step);
-                acc.clear();
-                state = 0;
-            }
-            else {
-                acc += c;
-            }
-        }
+    while ((start = seq.find('(', start)) != string::npos) {
+        const size_t end = seq.find(')', start);
+        if (end == string::npos)
+            break;
+        vector<unsigned> v;
+        stringstream values(seq.substr(start + 1, end - start - 1));
+        string value;
+        while (getline(values, value, ','))
+            v.push_back(std::max(0, atoi(value.c_str())));
+        start = end + 1;
+        // The last two are the duration and the level
+        if (v.size() < 3 || v.size() > MAX_TONES + 2)
+            continue;
+        ToneStep step;
+        std::copy(v.begin(), v.end() - 2, step.freq);
+        step.durMs = v[v.size() - 2];
+        step.amp = std::min(v.back(), 32767u);
+        result.push_back(step);
     }
 
     return result;
@@ -166,7 +135,6 @@ LineRadio::LineRadio(Log& log, Clock& clock, MessageConsumer& captureConsumer,
     _networkDestLineId(networkDestLineId),
     _startTimeMs(_clock.time()),
     _dtmfDetector(clock, BLOCK_SIZE_8K / 2),
-    _tonePhi(0),
     _injectTonePhi(0),
     _playState(&_clock, PlayState::STATE_IDLE) {
 
@@ -270,7 +238,7 @@ void LineRadio::consume(const Message& msg) {
         memcpy(&payload, msg.body(), msg.size());
 
         // Enable some tone generation
-        _toneOmega = 2.0f * 3.1415926f * payload.freq / 48000.0f;
+        setToneFreq(payload.freq);
 
         // This takes priority over whatever the state machine was doing
         if (_playState == PlayState::STATE_IDLE)
@@ -311,15 +279,29 @@ void LineRadio::_generateToneFrame() {
 
     int16_t pcm48k_2[BLOCK_SIZE_48K];
 
+    // Each tone is at the level asked for, unless all of them together would clip
+    unsigned count = 0;
+    for (unsigned t = 0; t < MAX_TONES; t++)
+        if (_toneOmega[t] != 0)
+            count++;
+    const float amp = count ? std::min(_toneAmpTarget, 1.0f / (float)count) : 0;
+
     for (unsigned i = 0; i < BLOCK_SIZE_48K; i++) {
-        pcm48k_2[i] = 32767.0f * _toneAmpTarget * std::cos(_tonePhi);
-        // IMPORTANT: Phase continuity at all times
-        _tonePhi += _toneOmega;
+        float sum = 0;
+        for (unsigned t = 0; t < MAX_TONES; t++) {
+            if (_toneOmega[t] == 0)
+                continue;
+            sum += std::cos(_tonePhi[t]);
+            // IMPORTANT: Phase continuity at all times
+            _tonePhi[t] += _toneOmega[t];
+        }
+        pcm48k_2[i] = std::clamp(32767.0f * amp * sum, -32767.0f, 32767.0f);
     }
 
     // Avoids strange artifacts when phi becomes very large and precision problems
     // creep in.
-    _tonePhi = std::fmod(_tonePhi, 2.0f * 3.1415926f);
+    for (unsigned t = 0; t < MAX_TONES; t++)
+        _tonePhi[t] = std::fmod(_tonePhi[t], 2.0f * 3.1415926f);
 
     // Here is where statistical analysis and/or local recording can take 
     // place for diagnostic purposes.
@@ -679,6 +661,13 @@ void LineRadio::_setCosStatus(bool cosActive) {
         
         _injectToneActive = false;
 
+        // What the delay still holds is the squelch tail. It must not be heard at the 
+        // start of the next transmission if that comes soon.
+        for (size_t n = _captureDelayLine.size(); n > 0; n--) {
+            _captureDelayLine.pop();
+            _captureDelayLine.push(PCM16Frame::makeSilence(BLOCK_SIZE_48K));
+        }
+
         // Generate an UNKEY signal on the negative transition
         _sendSignal(Message::SignalType::RADIO_UNKEY, 0, 0);
 
@@ -747,7 +736,18 @@ void LineRadio::setToneEnabled(bool b) {
 }
 
 void LineRadio::setToneFreq(float hz) {
-    _toneOmega = 2.0f * 3.1415926f * hz / (float)AUDIO_RATE;
+    const unsigned f = std::max(0.0f, std::round(hz));
+    _setToneFreqs(&f, 1);
+}
+
+void LineRadio::_setToneFreqs(const unsigned* hz, unsigned count) {
+    for (unsigned t = 0; t < MAX_TONES; t++) {
+        const float omega = t < count ? 2.0f * 3.1415926f * (float)hz[t] / (float)AUDIO_RATE : 0;
+        // A tone that starts does so from zero, to avoid a click
+        if (_toneOmega[t] == 0)
+            _tonePhi[t] = -3.1415926f / 2.0f;
+        _toneOmega[t] = omega;
+    }
 }
 
 /**
@@ -789,6 +789,7 @@ void LineRadio::_runPlayStateMachine() {
     }
     else if (_playState == PlayState::STATE_COURTESY_START) {
         _courtesyToneStepPtr = 0;
+        _setToneFreqs(0, 0);
         _playState.setState(PlayState::STATE_COURTESY_SEQ);
     }
     else if (_playState == PlayState::STATE_COURTESY_SEQ) {
@@ -798,7 +799,7 @@ void LineRadio::_runPlayStateMachine() {
             _playState.setState(PlayState::STATE_HANG_START);
         else {
             // Move to the next step in the sequence
-            setToneFreq(steps[_courtesyToneStepPtr].f0);
+            _setToneFreqs(steps[_courtesyToneStepPtr].freq, MAX_TONES);
             _toneAmpTarget = (float)steps[_courtesyToneStepPtr].amp / 32767.0f;
             _playState.setState(PlayState::STATE_COURTESY_PLAYING, 
                 steps[_courtesyToneStepPtr].durMs, 

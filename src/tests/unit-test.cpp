@@ -428,8 +428,8 @@ static void parseTest1() {
 static void courtesyToneTest() {
     vector<LineRadio::ToneStep> steps = LineRadio::parseToneSeq("(0,0,250,2048)t(800,0,200,2048)(400,0,200,2048)");
     assert(steps.size() == 3);
-    assert(steps.at(1).f0 == 800);
-    assert(steps.at(1).f1 == 0);
+    assert(steps.at(1).freq[0] == 800);
+    assert(steps.at(1).freq[1] == 0);
     assert(steps.at(1).durMs == 200);
     assert(steps.at(1).amp == 2048);
 }

@@ -209,8 +209,12 @@
                     </select>
                     </div>
 
-                    <label for="config_rxDelay">Receive Audio Delay (ms):</label>
-                    <input type="number" id="config_rxDelay" name="rxDelay"/>
+                    <p class="section-note" id="rxdelay-note">Squelch tail trim cuts this much off the
+                    end of what your receiver hears, for a radio with a noise burst when a signal goes
+                    away. Everything it hears is sent that much later. 0 is off; try 100 to 300.</p>
+
+                    <label for="config_rxDelay">Squelch Tail Trim (ms):</label>
+                    <input type="number" id="config_rxDelay" name="rxDelay" min="0" aria-describedby="rxdelay-note"/>
 
                 </div>
                 <div class="form2">
@@ -264,9 +268,10 @@
                     <span><input type="checkbox" id="config_courtesyEnable" name="courtesyEnable" aria-describedby="courtesy-note"/></span>
 
                     <p class="section-note" id="courtesy-note">A courtesy tone plays on this radio when
-                    a transmission ends. Each one is (frequency,0,milliseconds,level), and several in a
-                    row play one after another, ex: (440,0,100,2048)(660,0,100,2048). An empty
-                    one is silent.</p>
+                    a transmission ends. Each one is (frequency,milliseconds,level), with up to four
+                    frequencies that play together, ex: (350,440,100,2048). Several in a row play one
+                    after another, ex: (440,100,2048)(660,100,2048). A frequency of 0 is a pause. An
+                    empty one is silent.</p>
 
                     <label for="config_courtesyToneLocal">Tone After You Key (Stations Linked):</label>
                     <input type="text" id="config_courtesyToneLocal" name="courtesyToneLocal"/>

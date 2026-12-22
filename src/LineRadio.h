@@ -66,16 +66,20 @@ public:
     /**
      * Represents one step in a tone sequence.
      */
+    static const unsigned MAX_TONES = 4;
+
     struct ToneStep {
-        unsigned f0;
-        unsigned f1;
-        unsigned durMs;
-        unsigned amp;
+        // Played together. The ones that are 0 aren't used; all 0 is a pause.
+        unsigned freq[MAX_TONES] = { 0 };
+        unsigned durMs = 0;
+        // Of each frequency (32767 is full scale)
+        unsigned amp = 0;
     };
 
     /**
-     * A utility function that takes a sequence of tone steps in (f0,f1,dur,amp) format
-     * and returns a vector of steps;
+     * A utility function that takes a sequence of tone steps and returns a vector of 
+     * them. A step is one to four frequencies, the duration and the level, ex: 
+     * (440,100,2048) or (350,440,100,2048). Anything else is left out.
      */
     static std::vector<ToneStep> parseToneSeq(const char* toneSeq);
 
@@ -120,6 +124,10 @@ public:
      */
     void setLinkCounter(std::function<unsigned()> f) { _linkCounter = f; }
 
+    /**
+     * The squelch tail trim: captured audio is delayed by this much (in steps of 20 ms), 
+     * and what is still held when COS ends is never sent. 
+     */
     void setCaptureDelay(unsigned ms);
 
     // ----- MessageConsumer -------------------------------------------------
@@ -265,8 +273,11 @@ protected:
     unsigned _captureRecordCounter = 0;
 
     float _toneAmpTarget = dbvToPeak(-10);
-    float _toneOmega = 0;
-    float _tonePhi = 0;
+    // The tones that are playing together (0: not used)
+    float _toneOmega[MAX_TONES] = { 0 };
+    float _tonePhi[MAX_TONES] = { 0 };
+
+    void _setToneFreqs(const unsigned* hz, unsigned count);
 
     // Statistical analysis
     uint32_t _captureClipCount = 0;
