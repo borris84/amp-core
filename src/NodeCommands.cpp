@@ -80,6 +80,9 @@ string NodeCommands::_execute(const vector<string>& w, const string& line) const
             h += "squelch trim [<node> [<ms>|off]]  Show, or set, how much of the end of a node's\n"
                  "                                transmissions is cut off\n"
                  "squelch trim reload             Read the file of trims again\n";
+        if (_denoise)
+            h += "denoise [<node> [on|off]]       Show, or set, the nodes that have noise reduction\n"
+                 "denoise reload                  Read the file of them again\n";
         if (_playback)
             h += "rpt playback <node> [-h] <file> ...  Play sound files to the conference. The\n"
                  "                                files after -h wait until nobody is transmitting.\n"
@@ -112,6 +115,9 @@ string NodeCommands::_execute(const vector<string>& w, const string& line) const
 
     if (w.size() >= 2 && w[0] == "squelch" && w[1] == "trim")
         return _squelchTrim(w);
+
+    if (w[0] == "denoise")
+        return _denoiseCommand(w);
 
     if (w[0] == "playback")
         return _playbackCommand(vector<string>(w.begin() + 1, w.end()));
@@ -626,6 +632,47 @@ string NodeCommands::_squelchTrim(const vector<string>& w) const {
         return err + ".\n";
     string r = "Node " + node + ": " + (ms ? to_string(ms) + " ms" : string("no trim")) + 
         " (from their next transmission)\n";
+    if (!err.empty())
+        r += "Warning: " + err + ".\n";
+    return r;
+}
+
+string NodeCommands::_denoiseCommand(const vector<string>& w) const {
+    if (!_denoise)
+        return "Noise reduction isn't available.\n";
+    const auto count = [this]() { 
+        const size_t n = _denoise->all().size();
+        return to_string(n) + " node" + (n == 1 ? "" : "s"); 
+    };
+    if (w.size() == 1) {
+        const auto all = _denoise->all();
+        if (all.empty())
+            return "No node has noise reduction.\n";
+        string r = "Noise reduction:\n";
+        for (const auto& t : all)
+            r += "   " + t.first + "\n";
+        return r + "    -- " + count() + "\n";
+    }
+    if (w.size() == 2 && w[1] == "reload") {
+        string err;
+        if (!_denoise->reload(err))
+            return "Not loaded: " + err + ". The nodes that have it stay.\n";
+        return "Read again from " + _denoise->getPath() + ": " + count() + ".\n";
+    }
+    const string& node = w[1];
+    if (!SquelchTrim::validNode(node))
+        return "\"" + node + "\" isn't a node number or call sign.\n";
+    if (w.size() == 2)
+        return "Node " + node + ": noise reduction " + (_denoise->get(node) ? "on" : "off") + "\n";
+    if (w.size() > 3 || (w[2] != "on" && w[2] != "off"))
+        return "Usage: denoise [<node> [on|off]]\n";
+    if (!_changesAllowed(_allowDenoiseChanges))
+        return "Noise reduction can't be changed through a socket that anyone can write to "
+            "(see AMP_CONTROL_SOCKET_MODE).\n";
+    string err;
+    if (!_denoise->set(node, w[2] == "on" ? 1 : 0, err))
+        return err + ".\n";
+    string r = "Node " + node + ": noise reduction " + w[2] + " (from their next transmission)\n";
     if (!err.empty())
         r += "Warning: " + err + ".\n";
     return r;

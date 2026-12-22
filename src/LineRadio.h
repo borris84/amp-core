@@ -18,6 +18,7 @@
 #pragma once
 
 #include <functional>
+#include <memory>
 #include <fstream>
 #include <string>
 #include <vector>
@@ -26,6 +27,7 @@
 #include "kc1fsz-tools/DTMFDetector2.h"
 #include "kc1fsz-tools/StateMachine.h"
 
+#include "AudioFilter.h"
 #include "PCM16Frame.h"
 #include "amp/Ampersand.h"
 #include "amp/Resampler.h"
@@ -129,6 +131,9 @@ public:
      * and what is still held when COS ends is never sent. 
      */
     void setCaptureDelay(unsigned ms);
+
+    /** Something that all of the captured audio goes through (ex: noise reduction), or null. */
+    void setCaptureFilter(std::unique_ptr<amp::AudioFilter> f) { _captureFilter = std::move(f); }
 
     // ----- MessageConsumer -------------------------------------------------
     
@@ -360,6 +365,7 @@ private:
     // All captured audio packets get passed through this delay. This enables features
     // like DTMF mute and squelch tail elimination.
     std::queue<PCM16Frame> _captureDelayLine;
+    std::unique_ptr<amp::AudioFilter> _captureFilter;
     // This controls the minimum size of the capture delay line
     unsigned _captureDelayLineThreshold = 0;
 

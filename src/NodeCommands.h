@@ -47,6 +47,9 @@ namespace kc1fsz {
  *   squelch trim <node>         The trim of a node
  *   squelch trim <node> <ms>    Sets the trim of a node (off, or 0, takes it away)
  *   squelch trim reload         Reads the file of trims again
+ *   denoise                     The nodes that have noise reduction
+ *   denoise <node> [on|off]     Shows it for a node, or turns it on or off
+ *   denoise reload              Reads the file of them again
  *   rpt playback <node> [-h] <file> [[-h] <file> ...]
  *                               Plays sound files to the conference (the
  *                               files after -h wait until nobody is 
@@ -101,6 +104,12 @@ public:
     void setSquelchTrim(SquelchTrim* trims, bool allowChanges) { 
         _trims = trims; 
         _allowTrimChanges = allowChanges; 
+    }
+
+    /** Turns on the noise reduction commands, in the same way. */
+    void setDenoise(DenoiseNodes* nodes, bool allowChanges) { 
+        _denoise = nodes; 
+        _allowDenoiseChanges = allowChanges; 
     }
 
     /**
@@ -174,6 +183,7 @@ private:
 
     std::string _node() const;
     std::string _squelchTrim(const std::vector<std::string>& w) const;
+    std::string _denoiseCommand(const std::vector<std::string>& w) const;
 
     std::string _playbackCommand(const std::vector<std::string>& args) const;
     std::string _execute(const std::vector<std::string>& w, const std::string& line) const;
@@ -195,6 +205,8 @@ private:
     mutable std::mutex _executeMutex;
 
     SquelchTrim* _trims = nullptr;
+    DenoiseNodes* _denoise = nullptr;
+    bool _allowDenoiseChanges = false;
     PlaybackQueue* _playback = nullptr;
     bool _allowPlayback = false;
     bool _allowTrimChanges = false;

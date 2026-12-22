@@ -220,6 +220,17 @@ void BridgeIn::_newTransmission() {
     _transcoder0h.reset();
     if (_limiter)
         _limiter->reset();
+    _pickFilter();
+}
+
+/** The filter starts over, or comes or goes if that has changed. */
+void BridgeIn::_pickFilter() {
+    if (!_filterWanted)
+        _filter.reset();
+    else if (!_filter)
+        _filter = (*_filterWanted)();
+    else
+        _filter->reset();
 }
 
 /**
@@ -249,6 +260,7 @@ void BridgeIn::_handleJitBufOut(const Message& frame) {
                 _unkeyPending = false;
                 _heardSound = false;
                 _settleUntilMs = now + SETTLE_MS;
+                _pickFilter();
             }
         }
     
@@ -398,6 +410,9 @@ void BridgeIn::_handleJitBufOut(const Message& frame) {
         } else if (!_keepSilence(interpolated, now))
             return;
        
+        if (_filter)
+            _filter->process(pcm48k, BLOCK_SIZE_48K);
+
         // Transcode to SLIN_48K
         uint8_t slin48k[BLOCK_SIZE_48K * 2];
         _transcoder1.encode(pcm48k, BLOCK_SIZE_48K, slin48k, BLOCK_SIZE_48K * 2);

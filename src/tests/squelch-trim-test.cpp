@@ -230,6 +230,38 @@ int main(int, const char**) {
         CHECK(t.get("1999") == 300);
     }
 
+    // The nodes with noise reduction are kept in the same way, as true or false
+    {
+        const string dpath = dir + "/denoise.json";
+        StatsCounters st;
+        NodeCommands cmds("1000", st, time(nullptr));
+        CHECK(cmds.execute("denoise").find("isn't available") != string::npos);
+        CHECK(cmds.execute("help").find("denoise") == string::npos);
+        DenoiseNodes d;
+        string err;
+        CHECK(d.load(dpath, err));
+        cmds.setDenoise(&d, true);
+        CHECK(cmds.execute("denoise") == "No node has noise reduction.\n");
+        CHECK(cmds.execute("denoise 1999 on") == "Node 1999: noise reduction on (from their next transmission)\n");
+        CHECK(cmds.execute("denoise W1AW on").find("on") != string::npos);
+        CHECK(cmds.execute("denoise") == "Noise reduction:\n   1999\n   W1AW\n    -- 2 nodes\n");
+        CHECK(slurp(dpath).find("\"1999\": true") != string::npos);
+        CHECK(cmds.execute("denoise 1999 off").find("reduction off") != string::npos);
+        CHECK(cmds.execute("denoise 1999") == "Node 1999: noise reduction off\n");
+        CHECK(cmds.execute("denoise W1AW") == "Node W1AW: noise reduction on\n");
+        CHECK(cmds.execute("denoise W1AW maybe").find("Usage: denoise") == 0);
+        CHECK(cmds.execute("denoise a/b on").find("isn't a node number") != string::npos);
+        { ofstream f(dpath); f << R"({"denoise": {"1": true, "2": false, "3": true}})"; }
+        CHECK(cmds.execute("denoise reload") == "Read again from " + dpath + ": 2 nodes.\n");
+        CHECK(d.get("1") && !d.get("2") && d.get("3"));
+        { ofstream f(dpath); f << R"({"denoise": {"1": 300}})"; }
+        CHECK(cmds.execute("denoise reload").find("Not loaded: ") == 0);
+        CHECK(d.get("3"));
+        cmds.setDenoise(&d, false);
+        CHECK(cmds.execute("denoise 3 off").find("can't be changed through a socket") != string::npos);
+        CHECK(d.get("3"));
+    }
+
     if (system(("rm -rf " + dir).c_str()) != 0) { }
     cout << "All squelch trim tests passed" << endl;
     return 0;

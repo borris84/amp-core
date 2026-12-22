@@ -76,6 +76,8 @@ c++ -std=c++23 -O2 -Wall -Wpedantic -o $W/bin/amp-rx $C/tools/amp-rx.cpp || { ec
     $C/tests/signal-courtesy-test.cpp $C/SignalIn.cpp $C/SignalOut.cpp $C/LineRadio.cpp \
     $C/Message.cpp $C/Line.cpp $C/IAX2Util.cpp $C/Resampler.cpp $TRANS $TOOLS $K/StateMachine.cpp $K/DTMFDetector2.cpp \
     itu-g711-codec/src/codec.cpp $CMSIS; cd $W/hub; }
+gcc -O2 -w -c -o $W/rnnoise.o $C/rnnoise/rnnoise-all.c || { echo "rnnoise build failed"; exit 1; }
+cc_test noise-reducer-test $C/tests/noise-reducer-test.cpp $C/NoiseReducer.cpp $W/rnnoise.o
 cc_test gsm-test $C/tests/gsm-test.cpp $C/Transcoder_GSM.cpp
 cc_test loudness-test $C/tests/loudness-test.cpp $C/Loudness.cpp
 cc_test echolink-station-test $C/tests/echolink-station-test.cpp $C/Transcoder_GSM.cpp $C/RtcpPackets.cpp

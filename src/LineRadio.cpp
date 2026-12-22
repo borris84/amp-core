@@ -468,6 +468,8 @@ void LineRadio::_processCapturedAudio(const int16_t* pcm48k_1, unsigned frameLen
             _captureCount = 0;
             idealNowMs = nowMs;
             _captureStart();
+            if (_captureFilter)
+                _captureFilter->reset();
         }
         _lastCapturedFrameMs = _clock.time();
 
@@ -475,7 +477,15 @@ void LineRadio::_processCapturedAudio(const int16_t* pcm48k_1, unsigned frameLen
         _analyzeCapturedAudio(activeFrame.data(), BLOCK_SIZE_48K);
 
         // Here is where distribution of the new block through the rest of the system happens
-        _distributeCapturedAudio(activeFrame.data(), BLOCK_SIZE_48K, nowMs, idealNowMs);
+        // (the levels above, and DTMF, are of the audio as it was received)
+        if (_captureFilter) {
+            int16_t filtered[BLOCK_SIZE_48K];
+            memcpy(filtered, activeFrame.data(), sizeof(filtered));
+            _captureFilter->process(filtered, BLOCK_SIZE_48K);
+            _distributeCapturedAudio(filtered, BLOCK_SIZE_48K, nowMs, idealNowMs);
+        } 
+        else 
+            _distributeCapturedAudio(activeFrame.data(), BLOCK_SIZE_48K, nowMs, idealNowMs);
     }
 }
 

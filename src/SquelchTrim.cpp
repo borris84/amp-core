@@ -60,6 +60,8 @@ bool SquelchTrim::set(const string& node, unsigned ms, string& err) {
         err = "\"" + node + "\" isn't a node number or call sign";
         return false;
     }
+    if (_flags && ms > 1)
+        ms = 1;
     if (ms > MAX_MS) {
         err = "the trim can be up to " + to_string(MAX_MS) + " ms";
         return false;
@@ -136,11 +138,20 @@ bool SquelchTrim::_loadLocked(string& err) {
     map<string, unsigned> trims;
     try {
         json doc = json::parse(f);
-        if (!doc.is_object() || !doc.contains("trims") || !doc["trims"].is_object()) {
-            err = _path + " should be {\"trims\": {\"node\": ms}}";
+        if (!doc.is_object() || !doc.contains(_key) || !doc[_key].is_object()) {
+            err = _path + " should be {\"" + _key + "\": {\"node\": " + (_flags ? "true" : "ms") + "}}";
             return false;
         }
-        for (auto it = doc["trims"].begin(); it != doc["trims"].end(); ++it) {
+        for (auto it = doc[_key].begin(); it != doc[_key].end(); ++it) {
+            if (_flags) {
+                if (!validNode(it.key()) || !it.value().is_boolean()) {
+                    err = _path + ": \"" + it.key() + "\" isn't right (true or false)";
+                    return false;
+                }
+                if (it.value().get<bool>())
+                    trims[it.key()] = 1;
+                continue;
+            }
             if (!validNode(it.key()) || !it.value().is_number_integer() || it.value().get<int>() < 0 || 
                 it.value().get<int>() > (int)MAX_MS) {
                 err = _path + ": the trim of \"" + it.key() + "\" isn't right (0 to " + to_string(MAX_MS) + " ms)";
@@ -163,9 +174,13 @@ bool SquelchTrim::_save(string& err) {
     if (_path.empty())
         return true;
     json doc;
-    doc["trims"] = json::object();
-    for (const auto& t : _trims)
-        doc["trims"][t.first] = t.second;
+    doc[_key] = json::object();
+    for (const auto& t : _trims) {
+        if (_flags)
+            doc[_key][t.first] = true;
+        else
+            doc[_key][t.first] = t.second;
+    }
     const string tmp = _path + ".tmp";
     {
         ofstream f(tmp);

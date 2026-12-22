@@ -137,7 +137,8 @@ static int run(CODECType codec, bool unkey, const char* name) {
 // Sends slin48 by the frame: plan(t) is 's' (sound), 'z' (zeros), '-' (nothing), 
 // 'u' (an unkey, nothing else) or 'U' (an unkey and then a frame of zeros). Returns 
 // when blocks came out.
-static vector<Out> runPlan(uint32_t endMs, function<char(uint32_t)> plan) {
+static vector<Out> runPlan(uint32_t endMs, function<char(uint32_t)> plan, 
+    function<void(BridgeIn&, uint32_t)> also = nullptr) {
     MTLog log;
     TestClock clock;
     BridgeIn in;
@@ -156,6 +157,8 @@ static vector<Out> runPlan(uint32_t endMs, function<char(uint32_t)> plan) {
     Transcoder_SLIN_48K s48;
     for (uint32_t t = 1000; t < endMs; t += 20) {
         clock.setTime(t);
+        if (also)
+            also(in, t);
         const char c = plan(t);
         if (c == 'u' || c == 'U') {
             MessageEmpty m = MessageEmpty::signal(Message::SignalType::RADIO_UNKEY);
@@ -230,8 +233,40 @@ static void pauses() {
     CHECK(lastOut(o) >= 2980 && lastOut(o) <= 3160);
 }
 
+// A filter (ex: noise reduction) comes and goes between transmissions, not in one, and 
+// starts over with each
+static void filter() {
+    struct Half : public kc1fsz::amp::AudioFilter {
+        Half(int& r) : resets(r) { }
+        void reset() override { resets++; }
+        void process(int16_t* p, unsigned n) override { for (unsigned i = 0; i < n; i++) p[i] /= 2; }
+        int& resets;
+    };
+    int made = 0, resets = 0;
+    const BridgeIn::FilterFactory make = [&]() { made++; return make_unique<Half>(resets); };
+    // On at 1.5 s and off at 7.5 s, each in the middle of a transmission
+    auto o = runPlan(11000, [](uint32_t t) { return (t / 1000) % 2 ? 's' : t % 1000 == 0 ? 'u' : '-'; }, 
+        [&](BridgeIn& in, uint32_t t) { 
+            if (t == 1500) in.setFilter(&make);
+            if (t == 7500) in.setFilter(nullptr); });
+    auto peak = [&](uint32_t from) {
+        int p = 0;
+        for (const Out& x : o) if (x.ms >= from && x.ms < from + 800) p = max(p, x.peak);
+        return p;
+    };
+    CHECK(abs(peak(1100) - 8000) < 100);
+    CHECK(abs(peak(3100) - 4000) < 100);
+    CHECK(abs(peak(5100) - 4000) < 100);
+    CHECK(abs(peak(7100) - 4000) < 100);
+    CHECK(abs(peak(9100) - 8000) < 100);
+    CHECK(made == 1);
+    CHECK(resets >= 2);
+    cout << "a filter comes and goes between transmissions" << endl;
+}
+
 int main(int, const char**) {
     pauses();
+    filter();
     int bad = 0;
     for (CODECType c : { CODECType::IAX2_CODEC_G711_ULAW, CODECType::IAX2_CODEC_SLIN_8K,
                          CODECType::IAX2_CODEC_SLIN_16K, CODECType::IAX2_CODEC_G722 })

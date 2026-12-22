@@ -216,6 +216,13 @@
                     <label for="config_rxDelay">Squelch Tail Trim (ms):</label>
                     <input type="number" id="config_rxDelay" name="rxDelay" min="0" aria-describedby="rxdelay-note"/>
 
+                    <p class="section-note" id="rxdenoise-note">Noise reduction takes background noise
+                    out of what your receiver (or microphone) hears. It is made for voices: music and
+                    data may not get through it. DTMF still works.</p>
+
+                    <label for="config_rxDenoise">Receive Noise Reduction (RNNoise):</label>
+                    <span><input type="checkbox" id="config_rxDenoise" name="rxDenoise" aria-describedby="rxdenoise-note"/></span>
+
                 </div>
                 <div class="form2">
                     <div>Advanced Settings:</div><div></div>

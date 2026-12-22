@@ -1030,6 +1030,14 @@ void Bridge::oneSecTick() {
         else if (!err.empty())
             _log.error("Squelch trim file not used, the trims stay as they were: %s", err.c_str());
     }
+    if (_denoise) {
+        std::string err;
+        if (_denoise->reloadIfChanged(err))
+            _log.info("Noise reduction read again from its file (%u node(s))", 
+                (unsigned)_denoise->all().size());
+        else if (!err.empty())
+            _log.error("Noise reduction file not used, the nodes stay as they were: %s", err.c_str());
+    }
 
     if (_stats) {
         time_t now = time(nullptr);

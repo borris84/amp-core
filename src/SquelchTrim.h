@@ -39,6 +39,9 @@ namespace kc1fsz {
 class SquelchTrim {
 public:
 
+    SquelchTrim() { }
+    virtual ~SquelchTrim() { }
+
     // More than this isn't a trim, it's a delay
     static constexpr unsigned MAX_MS = 2000;
 
@@ -86,7 +89,18 @@ public:
     /** Node numbers and call signs: letters, digits, - and _ up to 15 characters. */
     static bool validNode(const std::string& node);
 
+protected:
+
+    /** 
+     * For another table of nodes that is kept in the same way.
+     * @param flags The nodes are in it or not: true or false in the file (1 or 0 here).
+     */
+    SquelchTrim(const char* key, bool flags) : _key(key), _flags(flags) { }
+
 private:
+
+    const std::string _key = "trims";
+    const bool _flags = false;
 
     bool _save(std::string& err);
     bool _loadLocked(std::string& err);
@@ -97,6 +111,14 @@ private:
     std::map<std::string, unsigned> _trims;
     std::string _path;
     std::string _loadedStamp;
+};
+
+/**
+ * The nodes that have noise reduction: {"denoise": {"1999": true}}. 
+ */
+class DenoiseNodes : public SquelchTrim {
+public:
+    DenoiseNodes() : SquelchTrim("denoise", true) { }
 };
 
     }

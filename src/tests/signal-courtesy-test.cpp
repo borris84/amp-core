@@ -417,6 +417,33 @@ static void squelchTrimTest(Log& log) {
     }
 }
 
+/** What is received goes through the filter, which starts over with each transmission. */
+static void captureFilterTest(Log& log) {
+    struct Half : public amp::AudioFilter {
+        Half(int& r) : resets(r) { }
+        void reset() override { resets++; }
+        void process(int16_t* p, unsigned n) override { for (unsigned i = 0; i < n; i++) p[i] /= 2; }
+        int& resets;
+    };
+    int resets = 0;
+    FakeClock clock;
+    Heard heard;
+    FakeRadio radio(log, clock, heard);
+    auto send = [&]() {
+        heard.values.clear();
+        radio.consume(MessageEmpty::signal(Message::SignalType::COS_ON));
+        for (int i = 0; i < 10; i++) { clock.us += 20000; radio.hear(1000); radio.audioRateTick(clock.time()); }
+        radio.consume(MessageEmpty::signal(Message::SignalType::COS_OFF));
+        for (int i = 0; i < 50; i++) { clock.us += 20000; radio.hear(0); radio.audioRateTick(clock.time()); }
+    };
+    send(); CHECK(heard.count(1000) == 10);
+    radio.setCaptureFilter(make_unique<Half>(resets));
+    send(); CHECK(heard.count(500) == 10); CHECK(heard.count(1000) == 0); CHECK(resets == 1);
+    send(); CHECK(heard.count(500) == 10); CHECK(resets == 2);
+    radio.setCaptureFilter(nullptr);
+    send(); CHECK(heard.count(1000) == 10);
+}
+
 int main(int, const char**) {
     Log log([](const char*, const char*, const char*) { });
     signalInTest(log);
@@ -424,6 +451,7 @@ int main(int, const char**) {
     togetherTest(log);
     courtesyTest(log);
     squelchTrimTest(log);
+    captureFilterTest(log);
     cout << (failures ? "FAILED" : "signal and courtesy tests passed") << endl;
     return failures ? 1 : 0;
 }

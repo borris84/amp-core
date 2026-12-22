@@ -316,6 +316,15 @@ public:
     void setSquelchTrim(SquelchTrim* trims) { _squelchTrim = trims; }
 
     /**
+     * The callers whose audio goes through noise reduction, looked at in the same way.
+     * @param make Makes what does it (see NoiseReducer).
+     */
+    void setDenoise(DenoiseNodes* nodes, BridgeIn::FilterFactory make) { 
+        _denoise = nodes; 
+        _denoiseFactory = make; 
+    }
+
+    /**
      * Sound files played to the calls in the main channel (see PlaybackQueue).
      * Held files wait until no call in the main channel is transmitting. The 
      * queue must stay valid while the Bridge is running. Null (the default) 
@@ -546,6 +555,8 @@ private:
     unsigned _parrotSpeakDelayMs = 500;
     std::string _parrotStatsApiUrl;
     SquelchTrim* _squelchTrim = nullptr;
+    DenoiseNodes* _denoise = nullptr;
+    BridgeIn::FilterFactory _denoiseFactory;
     PlaybackQueue* _playback = nullptr;
     // This tick's playback audio
     int16_t _playbackFrame[BLOCK_SIZE_48K];

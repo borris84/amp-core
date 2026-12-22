@@ -25,6 +25,7 @@
 
 #include "amp/Ampersand.h"
 #include "amp/Resampler.h"
+#include "AudioFilter.h"
 #include "amp/SequencingBufferStd.h"
 
 #include "IAX2Util.h"
@@ -80,6 +81,15 @@ public:
      */
     void setTrimMs(unsigned ms) { _trimFramesWanted = (ms + BLOCK_PERIOD_MS / 2) / BLOCK_PERIOD_MS; }
     unsigned getTrimMs() const { return _trimFramesWanted * BLOCK_PERIOD_MS; }
+
+    using FilterFactory = std::function<std::unique_ptr<amp::AudioFilter>()>;
+
+    /**
+     * Something that the audio of this caller goes through (ex: noise reduction), from 
+     * the start of the next transmission. The archive has the audio without it.
+     * @param make Makes one, or null for none. 
+     */
+    void setFilter(const FilterFactory* make) { _filterWanted = make; }
 
     /**
      * Called with every block of audio that this call sends us, as the CODEC delivers it: 
@@ -300,6 +310,10 @@ private:
     Transcoder_SLIN_48K _transcoder1;
 
     KerchunkFilter _kerchunkFilter;
+
+    void _pickFilter();
+    const FilterFactory* _filterWanted = nullptr;
+    std::unique_ptr<amp::AudioFilter> _filter;
 
     // The squelch trim: a delay line that is emptied (not played) when the 
     // transmission ends
