@@ -243,17 +243,23 @@ string Bridge::ilink(unsigned function, const string& arg) {
     const unsigned f = permanent ? function - 10 : function;
     if (f == 6 && !permanent) {
         unsigned n = 0;
+        string kept;
         for (unsigned i = 0; i < _calls.size(); i++) {
             BridgeCall& c = _calls[i];
             if (!c.isActive() || c.isPermanent() || _isPermanentLink(c.getRemoteNodeNumber()))
                 continue;
+            // (only ilink 1 drops these)
+            if (inNodeList(_disconnectAllKeep, c.getRemoteNodeNumber())) {
+                kept += (kept.empty() ? "" : ", ") + c.getRemoteNodeNumber();
+                continue;
+            }
             _dropCallOf(c);
             n++;
         }
         _pending.clear();
-        _log.info("Link: disconnect all (%u)", n);
+        _log.info("Link: disconnect all (%u)%s%s", n, kept.empty() ? "" : ", kept: ", kept.c_str());
         return "Disconnecting " + to_string(n) + " connection" + (n == 1 ? "" : "s") +
-            " (permanent links stay).\n";
+            " (permanent links stay" + (kept.empty() ? "" : ", and " + kept) + ").\n";
     }
     if (f != 1 && f != 2 && f != 3 && f != 8)
         return "ilink " + to_string(function) + " isn't supported (1, 2, 3, 6, 8, 11, 12, 13, 18).\n";

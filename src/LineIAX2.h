@@ -586,8 +586,11 @@ public:
         // Here is where outbound frames are stored in case
         // they are needed for retransmission later.
         // #### TODO: CENTRALIZE THIS SO IT CAN BE SHARED ACROSS LINES
-        // Room for a full SLIN_48K voice frame plus control traffic
-        uint8_t reTxSpace[4096];
+        // Room for everything that can be waiting for an ACK before the call is
+        // given up (RETRANSMIT_COUNT_LIMIT frames): 48K linear voice frames are ~1.9 KB
+        // and a big link list ~2.5 KB. A frame that doesn't fit can never be sent 
+        // again, and a peer that lost it asks for it (VNAK) until the call ends.
+        uint8_t reTxSpace[40 * 1024];
         TaggedBuffer reTx;
 
         // Used to track which DNS response ID we are waiting for
@@ -610,6 +613,20 @@ public:
         bool vnakSent = false;
         uint8_t vnakSeqNo = 0;
         uint32_t vnakMs = 0;
+        // VNAKs from the peer: the last one answered (another for the same frame
+        // within VNAK_INTERVAL_MS isn't), and what the log says about them, every
+        // VNAK_LOG_MS at most
+        bool vnakRxSeen = false;
+        uint8_t vnakRxSeqNo = 0;
+        uint32_t vnakRxMs = 0;
+        uint32_t vnakRxLogMs = 0;
+        unsigned vnakRxAnswered = 0;
+        unsigned vnakRxIgnored = 0;
+        unsigned vnakRxResent = 0;
+        bool vnakRxMissingLogged = false;
+        // The retransmit buffer was full: logged every VNAK_LOG_MS at most
+        uint32_t reTxFullLogMs = 0;
+        unsigned reTxFullCount = 0;
         
         void reset();
 
@@ -731,6 +748,9 @@ private:
     int _iaxSockFd = -1;
     // The size of the transmit buffer as reported by the kernel
     unsigned _txSocketBufferSize = 0;
+    // The socket's transmit buffer was >75% full: logged once a second at most
+    uint32_t _txBufferLogMs = 0;
+    unsigned _txBufferFullCount = 0;
     // What setSocketBuffers() asked for (0 = the default)
     unsigned _rxSocketBufferAsk = 0;
     unsigned _txSocketBufferAsk = 0;

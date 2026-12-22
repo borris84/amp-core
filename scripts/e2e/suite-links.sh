@@ -146,6 +146,28 @@ sleep 2
 connected "$RA" 999998 && echo "  ok   a caller not in the list can't" || { echo "  FAIL"; fail; }
 grep -q "not in AMP_DTMF_LINK_NODES" $LOG/node.log && echo "  ok   logged" || { echo "  FAIL"; fail; }
 
+echo "==== 8b. AMP_DISCONNECT_ALL_KEEP: ilink 6 and *71 leave those nodes, ilink 1 doesn't"
+stop_node
+start_node $HUB AMP_IAX_PORT=4570 AMP_CONTROL_SOCKET=$SA AMP_LINKS_FILE=$LINKS "AMP_DISCONNECT_ALL_KEEP=999998, w1aw"
+grep -q "disconnect all (ilink 6) leaves 999998, w1aw" $LOG/node.log && echo "  ok   logged" || { echo "  FAIL"; fail; }
+$RA "rpt cmd 999999 ilink 3 $B_TARGET" > /dev/null
+wait_for 10 connected "$RA" 999998 || { echo "  FAIL no link"; fail; }
+STREAM_CALLERS_PORT_BASE=4840 STREAM_CALLERS_ALLOW_END=1 STREAM_CALLERS_SCRIPT="0:1:talk=off" \
+    $CALLERS 127.0.0.1:4570/999999 12 500 0.2 > $LOG/keep.log 2>&1 &
+KP=$!
+for i in $(seq 1 50); do grep -q "All calls up" $LOG/keep.log && break; sleep 0.1; done
+$RA "rpt cmd 999999 ilink 6 0" | tee $LOG/out.log
+grep -q "Disconnecting 1 connection (permanent links stay, and 999998)" $LOG/out.log && \
+    echo "  ok   the caller is dropped, 999998 is kept" || { echo "  FAIL"; fail; }
+sleep 2
+connected "$RA" 999998 && echo "  ok   still linked" || { echo "  FAIL"; fail; }
+$RA "rpt fun 999999 *71" | tee $LOG/out.log
+sleep 2
+connected "$RA" 999998 && echo "  ok   *71 keeps it too" || { echo "  FAIL"; fail; }
+$RA "rpt cmd 999999 ilink 1 999998"
+wait_for 5 bash -c "! $RA calls | grep -q '^999998 '" && echo "  ok   ilink 1 drops it" || { echo "  FAIL"; fail; }
+wait $KP
+
 echo "==== 9. Bad input"
 $RA "rpt cmd 999999 ilink 3"
 $RA "rpt cmd 999999 ilink 4 999998"

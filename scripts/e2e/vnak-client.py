@@ -12,6 +12,13 @@ call goes on in order: no more VNAKs, and a PING is answered (a node answers
 only what comes in sequence).
 
 Prints one line: burst=N repeat=N after=N pong=yes|no (or timeout).
+
+  vnak-client.py PORT NODE storm
+
+The other way round: the node's frames aren't acknowledged, so they wait to be
+sent again, and 100 VNAKs that ask for the same frame come at once (app_rpt sends
+one for every frame past a gap). The node should answer the first, not each one.
+Prints: storm waiting=N resent=N (N frames resent within 80 ms of the VNAKs).
 """
 import os, random, socket, struct, sys, time
 
@@ -48,8 +55,9 @@ def main():
     def ack(f):
         raw(st["oseq"], IAX, ACK, t=f["ts"])
 
-    def frames(seconds):
-        """Frames from the node for a while, answered as a client would."""
+    def frames(seconds, quiet=False):
+        """Frames from the node for a while, answered as a client would (quiet: not
+        answered at all)."""
         end = time.time() + seconds
         got = []
         while True:
@@ -68,6 +76,8 @@ def main():
             if typ == IAX and sub == CALLTOKEN:
                 continue
             st["them"] = f["scall"]
+            if quiet:
+                continue
             if typ == IAX and sub in (ACK, VNAK):
                 continue
             if oseq == st["iseq"]:
@@ -97,6 +107,15 @@ def main():
                 accepted = True
     if not accepted:
         print("timeout")
+        return
+    if len(sys.argv) > 3 and sys.argv[3] == "storm":
+        base = st["iseq"]
+        waiting = {f["oseq"] for f in frames(1.5, quiet=True)}
+        for _ in range(100):
+            raw(st["oseq"], IAX, VNAK)
+        resent = len(frames(0.08, quiet=True))
+        send(IAX, HANGUP, ie(IE_CAUSE, "done"))
+        print("storm waiting=%d resent=%d" % (len(waiting), resent))
         return
     frames(1.5)  # let the call settle (answer, link list, greeting)
 

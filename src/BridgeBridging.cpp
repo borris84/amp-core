@@ -165,6 +165,22 @@ void Bridge::_bridgeCheckTick() {
 
 // ----- Loops ----------------------------------------------------------------
 
+namespace {
+// How many nodes a link list has
+unsigned reachCount(const string& report) {
+    unsigned n = 0;
+    visitLinkList(report, [&n](char, const string&) { n++; });
+    return n;
+}
+}
+
+bool Bridge::inNodeList(const vector<string>& list, const string& node) {
+    return std::any_of(list.begin(), list.end(), [&node](const string& e) {
+        return e.size() == node.size() && std::equal(e.begin(), e.end(), node.begin(),
+            [](char x, char y) { return toupper((unsigned char)x) == toupper((unsigned char)y); });
+    });
+}
+
 void Bridge::setLoopCheck(bool on, unsigned graceSec) {
     _loopCheck = on;
     _loopGraceSec = graceSec;
@@ -212,7 +228,7 @@ void Bridge::_loopCheckTick() {
             unsigned a = ch.second[l.a], b = ch.second[l.b];
             auto keep = [this](const BridgeCall& c) {
                 const string n = c.getRemoteNodeNumber();
-                return c.isTrunk() || _isPermanentLink(n) ||
+                return c.isTrunk() || _isPermanentLink(n) || inNodeList(_loopKeep, n) ||
                     std::find(_localNodes.begin(), _localNodes.end(), n) != _localNodes.end() ||
                     std::find(_ownNodes.begin(), _ownNodes.end(), n) != _ownNodes.end();
             };
@@ -221,8 +237,15 @@ void Bridge::_loopCheckTick() {
                 stuck += (stuck.empty() ? "" : ", ") + links[l.a].node + " and " + links[l.b].node;
                 continue;
             }
-            // b is the one to drop: the newer one
-            if (kb || (!ka && _calls[a]._callStartMs > _calls[b]._callStartMs))
+            // b is the one to drop: the one that reaches fewer nodes (a single node
+            // that is also linked elsewhere, rather than another hub's network), and 
+            // of two that reach as many, the newer one
+            if (!ka && !kb) {
+                const unsigned ra = reachCount(links[l.a].report), rb = reachCount(links[l.b].report);
+                if (ra < rb || (ra == rb && _calls[a]._callStartMs > _calls[b]._callStartMs))
+                    std::swap(a, b);
+            }
+            else if (kb)
                 std::swap(a, b);
             drop.insert({ b, { _calls[a].getRemoteNodeNumber(), l.via } });
         }

@@ -347,6 +347,12 @@ public:
     void setDtmfLinkNodes(const std::vector<std::string>& nodes) { _dtmfLinkNodes = nodes; }
 
     /**
+     * Nodes (or call signs) that "disconnect all" (ilink 6, *71) leaves connected,
+     * though they aren't permanent links: only ilink 1 (or 11) drops them.
+     */
+    void setDisconnectAllKeep(const std::vector<std::string>& nodes) { _disconnectAllKeep = nodes; }
+
+    /**
      * DTMF *77 and *78 turn this node's archive on and off: f(true) turns it on,
      * f(false) off, and returns what to say. Only for the nodes in the DTMF link
      * list (setDtmfLinkNodes): with no list, or no f, they do nothing.
@@ -389,12 +395,18 @@ public:
     /**
      * Loop check: two links that lead to each other (each one's link list has the
      * other, or both have a node that neither of them is) are a loop, and what is said 
-     * goes round it. The newer link is told and dropped if it is still there after
-     * graceSec. Trunks, permanent links and this program's own nodes aren't dropped if 
-     * the other one can be. Nothing else is exempt (not the bridgeignore list). Links 
+     * goes round it. The link that reaches fewer nodes (of two that reach as many,
+     * the newer) is told and dropped if it is still there after graceSec. Trunks, 
+     * permanent links, this program's own nodes and setLoopKeep's nodes aren't 
+     * dropped if the other one can be. Nothing else is exempt (not the bridgeignore list). Links 
      * that would make a loop aren't dialed either.
      */
     void setLoopCheck(bool on, unsigned graceSec);
+    /**
+     * Loop check: links to these nodes (or call signs) are kept, like permanent 
+     * links, if the other link in the loop can be dropped instead.
+     */
+    void setLoopKeep(const std::vector<std::string>& nodes) { _loopKeep = nodes; }
     /**
      * Broadcast nodes: while one is connected in the main channel, only it and the
      * allowed nodes (numbers or call signs) are heard there. Trunk peers are told,
@@ -601,6 +613,8 @@ private:
     void _loopCheckTick();
     // The link that a node is already in the network behind (empty: it isn't)
     std::string _networkBehind(const std::string& node) const;
+    // A node or call sign in a list (call signs in any case)
+    static bool inNodeList(const std::vector<std::string>& list, const std::string& node);
     bool _loopCheck = false;
     unsigned _loopGraceSec = 20;
     // Loops that nothing can be done about, and links that aren't dialed: logged once
@@ -669,6 +683,8 @@ private:
     NodeLists* _lists = nullptr;
     HubActions* _actions = nullptr;
     std::vector<std::string> _dtmfLinkNodes;
+    std::vector<std::string> _disconnectAllKeep;
+    std::vector<std::string> _loopKeep;
     std::function<std::string(bool)> _dtmfArchive;
     std::vector<PendingLink> _pending;
     std::map<std::string, Redial> _redial;

@@ -1,6 +1,6 @@
 #!/bin/bash
-# Loops (hub): two links that lead to each other. The newer one is told and dropped
-# (the bridgeignore list doesn't matter), one that goes away in time stays, and a
+# Loops (hub): two links that lead to each other. The one that reaches fewer nodes (or
+# the newer) is told and dropped (the bridgeignore list doesn't matter; AMP_LOOP_KEEP does), one that goes away in time stays, and a
 # node that is in the network already isn't dialed. And link lists go out as soon
 # as they change.
 . /e2e/common.sh
@@ -24,7 +24,7 @@ callers() {  # script seconds
 at() { local d=$(echo "$1 - ($(date +%s.%N) - $T0)" | bc); [ "${d:0:1}" != "-" ] && sleep $d; }
 told() { grep "^LINKS $1 " $LOG/rx.log | tail -1 | grep -q "$2"; }
 hub() { rm -f $SOCK /tmp/e2e/loops-links.json; start_node $HUB AMP_CONTROL_SOCKET=$SOCK AMP_LOOP_GRACE_SEC=4 \
-    AMP_LISTS_FILE=/tmp/e2e/loops-lists.json AMP_LINKS_FILE=/tmp/e2e/loops-links.json; }
+    AMP_LISTS_FILE=/tmp/e2e/loops-lists.json AMP_LINKS_FILE=/tmp/e2e/loops-links.json "$@"; }
 
 echo "==== 2001 and 2002 lead to each other; 2003 and 7001 behind it are only in their lists"
 hub
@@ -71,4 +71,24 @@ ok "gone, it stays" logged "Loop: the one with 2002 is gone, it stays"
 ok "2002 is still here" here 2002
 wait $CP
 grep -hoE "Loop: .*" $LOG/node.log | sed 's/^/  log: /'
+
+echo "==== The one that reaches fewer nodes is dropped, though it is the older one"
+# (2001 is a node that is also linked to 7005; 2002 is a hub that has 7005 and more)
+hub
+callers "2:1:links=T7005,3:2:links=T7005/T7006/T7007/T7008" 36
+at 34
+ok "found, 2001 reaches fewer" logged "Loop: 2001 and 2002 lead to each other \(both reach 7005\)"
+ok "2001 is dropped" no here 2001
+ok "2002 (the hub) stays" here 2002
+wait $CP
+
+echo "==== AMP_LOOP_KEEP: 2001 is kept, so 2002 is dropped"
+hub AMP_LOOP_KEEP=2001
+callers "2:1:links=T7005,3:2:links=T7005/T7006/T7007/T7008" 36
+at 34
+ok "logged" logged "loop check keeps 1 node"
+ok "found, 2002 is the one" logged "Loop: 2002 and 2001 lead to each other"
+ok "2002 is dropped" no here 2002
+ok "2001 stays" here 2001
+wait $CP
 finish

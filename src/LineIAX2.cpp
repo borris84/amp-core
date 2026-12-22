@@ -102,6 +102,8 @@ static const char* DNS_IP_ADDR = "208.67.222.222";
 #define RETRANSMIT_INTERVAL_MS (1000)
 // The least time between two VNAKs for the same gap
 #define VNAK_INTERVAL_MS (100)
+// How often the log may say that VNAKs came in or a retransmit buffer is full
+#define VNAK_LOG_MS (10 * 1000)
 // Controls the maximum number of messages that are allowed in the 
 // retransmit buffer
 #define RETRANSMIT_COUNT_LIMIT (16)
@@ -1750,27 +1752,60 @@ void LineIAX2::_processFullFrameInCall(const IAX2FrameFull& frame, Call& call,
         // "On receipt of a VNAK, a peer MUST retransmit all frames with a higher sequence 
         // number than the VNAK message's iseqno."
 
-        _log.info("VNAK received, retransmitting from %d", (int)frame.getISeqNo());
+        // A peer (app_rpt) sends a VNAK for every frame that comes after the one it 
+        // is missing, and each used to resend everything from there: with a big 
+        // frame missing that was tens of thousands of packets (and log lines) a 
+        // second, and the hub stalled. The same VNAK is answered once per 
+        // VNAK_INTERVAL_MS; that is enough, since what is resent then is in flight.
+        const uint8_t want = frame.getISeqNo();
+        const uint32_t nowMs = _clock.time();
+        if (call.vnakRxSeen && call.vnakRxSeqNo == want && nowMs - call.vnakRxMs < VNAK_INTERVAL_MS) {
+            call.vnakRxIgnored++;
+            return;
+        }
+        call.vnakRxSeen = true;
+        call.vnakRxSeqNo = want;
+        call.vnakRxMs = nowMs;
+        call.vnakRxAnswered++;
 
+        bool have = false;
+        unsigned resent = 0;
         call.reTx.visitAll(
-            [this, targetOSeq=frame.getISeqNo(), &call]
+            [this, targetOSeq=want, &call, &have, &resent]
             (uint32_t, unsigned, const uint8_t* packet, unsigned packetLen) {
                 IAX2FrameFull reTxFrame(packet, packetLen);
-                const bool shouldTx = 
-                    // Transmit anything sequentially >= the target sequence
-                    GE_MOD8(reTxFrame.getOSeqNo(), targetOSeq);
-                if (shouldTx) {
-                    _log.info("Retransmitting %u", (unsigned)reTxFrame.getOSeqNo());
+                have |= reTxFrame.getOSeqNo() == targetOSeq;
+                // Transmit anything sequentially >= the target sequence
+                if (GE_MOD8(reTxFrame.getOSeqNo(), targetOSeq)) {
                     // Make a copy of the frame with the retransmission flag on and 
                     // the expected sequence number adjusted to match reality
                     IAX2FrameFull rf = reTxFrame;
                     rf.setRetransmit();
                     rf.setISeqNo(call.expectedInSeqNo);
                     _sendFrameToPeer(rf, (const sockaddr&)call.peerAddr);
+                    resent++;
                 }
             }
         );
+        call.vnakRxResent += resent;
 
+        // The frame asked for isn't kept (it didn't fit): it can't be sent again,
+        // and the call ends when too much is waiting for an ACK
+        if (!have && want != call.outSeqNo && !call.vnakRxMissingLogged) {
+            call.vnakRxMissingLogged = true;
+            _log.info("Call %u/%u: frame %d was asked for again (VNAK) and isn't kept",
+                call.localCallId, call.remoteCallId, (int)want);
+        }
+        // (the first, then what came since, every VNAK_LOG_MS at most)
+        if (call.vnakRxLogMs == 0 || nowMs - call.vnakRxLogMs >= VNAK_LOG_MS) {
+            _log.info("Call %u/%u: VNAK from %d; %u answered, %u ignored, %u frame(s) sent again", 
+                call.localCallId, call.remoteCallId, (int)want, call.vnakRxAnswered, 
+                call.vnakRxIgnored, call.vnakRxResent);
+            call.vnakRxLogMs = nowMs ? nowMs : 1;
+            call.vnakRxAnswered = 0;
+            call.vnakRxIgnored = 0;
+            call.vnakRxResent = 0;
+        }
         return;
     }
 
@@ -3382,8 +3417,14 @@ void LineIAX2::_sendFrameToPeer(const IAX2FrameFull& frame, Call& call) {
     // Save the frame into the retransmission buffer, just in case. This buffer 
     // gets popped by incoming messages with higher expected sequence numbers.
     if (!call.reTx.push(_clock.time(), 0, (const uint8_t*)frame.buf(), frame.size())) {
-        _log.error("Call %u/%u retx buffer full %u", call.localCallId, call.remoteCallId,
-            call.reTx.getUsed());
+        call.reTxFullCount++;
+        const uint32_t nowMs = _clock.time();
+        if (call.reTxFullCount == 1 || nowMs - call.reTxFullLogMs >= VNAK_LOG_MS) {
+            _log.error("Call %u/%u retx buffer full %u (%u frame(s) not kept)", call.localCallId, 
+                call.remoteCallId, call.reTx.getUsed(), call.reTxFullCount);
+            call.reTxFullLogMs = nowMs;
+            call.reTxFullCount = 0;
+        }
     }
 
     // Do the actual transmission on the socket
@@ -3463,8 +3504,16 @@ void LineIAX2::_sendFrameToPeer(const uint8_t* b, unsigned len,
     int bytes_in_buffer = 0;
     if (ioctl(_iaxSockFd, SIOCOUTQ, &bytes_in_buffer) == -1) {
     } else {
-        if ((unsigned)bytes_in_buffer > ((_txSocketBufferSize * 3) / 4))
-            _log.info("Socket transmit buffer >75 percent at %d", bytes_in_buffer);
+        if ((unsigned)bytes_in_buffer > ((_txSocketBufferSize * 3) / 4)) {
+            _txBufferFullCount++;
+            const uint32_t nowMs = _clock.time();
+            if (nowMs - _txBufferLogMs >= 1000) {
+                _log.info("Socket transmit buffer >75 percent at %d (%u time(s))", bytes_in_buffer,
+                    _txBufferFullCount);
+                _txBufferLogMs = nowMs;
+                _txBufferFullCount = 0;
+            }
+        }
     }
 #endif
 }
@@ -3815,6 +3864,16 @@ void LineIAX2::Call::reset() {
     vnakSent = false;
     vnakSeqNo = 0;
     vnakMs = 0;
+    vnakRxSeen = false;
+    vnakRxSeqNo = 0;
+    vnakRxMs = 0;
+    vnakRxLogMs = 0;
+    vnakRxAnswered = 0;
+    vnakRxIgnored = 0;
+    vnakRxResent = 0;
+    vnakRxMissingLogged = false;
+    reTxFullLogMs = 0;
+    reTxFullCount = 0;
     lastVoiceFrameElapsedMs = 0;
     localNumber.clear();
     remoteNumber.clear();
