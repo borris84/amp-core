@@ -88,6 +88,12 @@ void ConfigPoller::_populateDefaults(json& j) {
     setDefault(j, "password", "");
     setDefault(j, "privateKey", "");
     setDefault(j, "callsign", "");
+    // How this program is known: "node" (a node number and its password, 
+    // registered) or "app" (an AllStarLink account's call sign and password, 
+    // calling nodes as an app does, ASL002)
+    setDefault(j, "loginMode", "node");
+    setDefault(j, "appCallsign", "");
+    setDefault(j, "appPassword", "");
     setDefault(j, "iaxPort", "4569");
     setDefault(j, "setupMode", "0");
     setDefault(j, "aslTxMixASet", "0");

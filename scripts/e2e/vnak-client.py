@@ -110,7 +110,12 @@ def main():
         return
     if len(sys.argv) > 3 and sys.argv[3] == "storm":
         base = st["iseq"]
-        waiting = {f["oseq"] for f in frames(1.5, quiet=True)}
+        # (until the node has sent something that waits for an ACK, up to 5 s: on
+        # a busy machine its first frames after the answer can take a while)
+        waiting = set()
+        end = time.time() + 5
+        while time.time() < end and (not waiting or time.time() < end - 3.5):
+            waiting |= {f["oseq"] for f in frames(0.5, quiet=True)}
         for _ in range(100):
             raw(st["oseq"], IAX, VNAK)
         resent = len(frames(0.08, quiet=True))

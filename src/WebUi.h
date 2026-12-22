@@ -28,6 +28,7 @@
 
 #include "Runnable2.h"
 #include "MessageConsumer.h"
+#include "HubActions.h"
 
 using json = nlohmann::json;
 
@@ -55,6 +56,18 @@ public:
     void setBridgeStatus(const json& j) { _status.set(j); }
     void setBridgeLevels(const json& j) { _levels.set(j); }
     void setUiPWd(const std::string& uipwd) { _uiPwd = uipwd; }
+    /**
+     * The node's link functions (ilink), for the permanent links on the main page
+     * and its Disconnect All (which leaves the permanent links, as ilink 6 does).
+     * Without them the page has no permanent links.
+     */
+    void setActions(NodeActions* actions) { _actions = actions; }
+
+    /**
+     * The number this program calls from: the node number, or in app login mode
+     * (loginMode "app") the AllStarLink call sign. Empty: none yet.
+     */
+    static std::string localIdentity(const json& cfg);
 
     /**
      * A utility that takes a comma-separated list and makes a vector,
@@ -96,6 +109,7 @@ private:
     TraceLog& _traceLog;
 
     std::string _uiPwd;
+    NodeActions* _actions = nullptr;
     
     std::atomic<bool> _ptt;
 

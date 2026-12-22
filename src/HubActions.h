@@ -22,6 +22,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <vector>
 
 namespace kc1fsz {
     namespace amp {
@@ -63,6 +64,18 @@ private:
  * the DTMF functions). The text commands (NodeCommands) use this; the hub
  * implements it. All of it is thread-safe.
  */
+/** A permanent link and how it is doing (NodeActions::permanentLinks()). */
+struct PermanentLinkStatus {
+    std::string node;
+    // T transceive, R monitor
+    char mode = 'T';
+    bool trunk = false;
+    // An explicit target (iax:user@host:port/node,secret), if it has one
+    std::string target;
+    // connected, connecting, down, or "down, dialing again in N s"
+    std::string state;
+};
+
 class NodeActions {
 public:
     virtual ~NodeActions() { }
@@ -85,6 +98,11 @@ public:
 
     /** The permanent links (the links file) and how they are doing. */
     virtual std::string listLinks() = 0;
+    /** 
+     * The permanent links, for a page (listLinks() is the same as text).
+     * @returns false if there are none to have (no links file).
+     */
+    virtual bool permanentLinks(std::vector<PermanentLinkStatus>& links) { return false; }
 };
 
     }

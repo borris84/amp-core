@@ -416,33 +416,47 @@ string Bridge::moveNode(const string& node, unsigned channel) {
         "channel " + to_string(channel)) + ".\n";
 }
 
-string Bridge::listLinks() {
+bool Bridge::permanentLinks(vector<PermanentLinkStatus>& result) {
+    result.clear();
     if (!_links)
-        return "Permanent links aren't available (no links file).\n";
-    const auto all = _links->all();
-    if (all.empty())
-        return "No permanent links.\n";
-    string r = "Permanent links:\n";
+        return false;
     const time_t now = time(nullptr);
-    for (const auto& l : all) {
-        string state;
+    for (const auto& l : _links->all()) {
+        PermanentLinkStatus st;
+        st.node = l.node;
+        st.mode = l.mode;
+        st.trunk = l.trunk;
+        st.target = l.target;
         if (_connectedTo(l.node))
-            state = "connected";
+            st.state = "connected";
         else {
             bool pending = false;
             for (const auto& p : _pending)
                 pending |= (p.node == l.node);
             auto it = _redial.find(l.node);
             if (pending)
-                state = "connecting";
+                st.state = "connecting";
             else if (it != _redial.end() && it->second.next > now)
-                state = "down, dialing again in " + to_string(it->second.next - now) + " s";
+                st.state = "down, dialing again in " + to_string(it->second.next - now) + " s";
             else
-                state = "down";
+                st.state = "down";
         }
+        result.push_back(st);
+    }
+    return true;
+}
+
+string Bridge::listLinks() {
+    vector<PermanentLinkStatus> all;
+    if (!permanentLinks(all))
+        return "Permanent links aren't available (no links file).\n";
+    if (all.empty())
+        return "No permanent links.\n";
+    string r = "Permanent links:\n";
+    for (const auto& l : all) {
         char b[160];
         snprintf(b, sizeof(b), "   %-12s %-11s %-6s %s", l.node.c_str(),
-            l.mode == 'T' ? "transceive" : "monitor", l.trunk ? "trunk" : "", state.c_str());
+            l.mode == 'T' ? "transceive" : "monitor", l.trunk ? "trunk" : "", l.state.c_str());
         r += b;
         if (!l.target.empty())
             r += "  (" + l.target + ")";

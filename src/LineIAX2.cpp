@@ -15,6 +15,7 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 #include <unistd.h>
+#include <cctype>
 #include <fcntl.h>
 #include <stdint.h>
 
@@ -84,6 +85,8 @@ static const uint32_t APPAUTH_TIMEOUT_MS = 6 * 1000;
 // The IAX user and MD5 secret used by apps (ASL3 [allstar-public] in iax.conf)
 static const char* APPAUTH_USER = "allstar-public";
 static const char* APPAUTH_SECRET = "allstar";
+// How long we wait for the ASL API to give us an app token (app login)
+static const uint32_t APPTOKEN_TIMEOUT_MS = 10 * 1000;
 // How long we wait for a callee to respond to our NEW
 #define CALL_INITIATION_TIMEOUS_MS (2000)
 // How long we wait for a DNS response
@@ -357,6 +360,15 @@ void LineIAX2::close() {
     _addrFamily = 0;
 } 
 
+void LineIAX2::setAppLogin(AppTokenSource* source, const char* callsign) {
+    _appTokenSource = source;
+    _appLoginCall.clear();
+    // (ASL002: the call sign in upper case)
+    for (const char* p = callsign ? callsign : ""; *p; p++)
+        if (!isspace((unsigned char)*p))
+            _appLoginCall += (char)toupper((unsigned char)*p);
+}
+
 // TEST URI: iax:radio@52.8.197.124:4569/61057,NONE
 
 int LineIAX2::call(const char* localNumber, const char* targetNode,
@@ -407,6 +419,12 @@ int LineIAX2::call(const char* localNumber, const char* targetNode,
     // At the very least, a target number needs to have been specified
     if (targetParams.number[0] == 0)
         return -9;
+
+    // App login: a node by number (or an explicit allstar-public target) is called
+    // as an app. Private nodes, this program's other nodes and other IAX users 
+    // (ex: radio@ in a URI) are called as before.
+    const bool appLogin = isAppLogin() && privateNode.empty() &&
+        (targetParams.username[0] == 0 || strcmp(targetParams.username, APPAUTH_USER) == 0);
 
     // Handle defaults
     if (targetParams.username[0] == 0)
@@ -465,6 +483,13 @@ int LineIAX2::call(const char* localNumber, const char* targetNode,
     call.trunkChannel = trunkChannel;
     call.trunk = !_trunkUser.empty() && call.callUser == _trunkUser.c_str();
     call.callingName = _callSign;
+    if (appLogin) {
+        call.appLogin = true;
+        call.callUser = APPAUTH_USER;
+        call.password = APPAUTH_SECRET;
+        // (the CALLING_NAME is TOKEN/CALLSIGN, once there is a token)
+        call.callingName = "";
+    }
     // The CODEC asked for: the first of the priority list, if the program set
     // one (see setCodecPriority()), otherwise slin16
     if (desiredCodec == CODECType::IAX2_CODEC_UNKNOWN) {
@@ -2783,6 +2808,58 @@ void LineIAX2::_progressCaller(Call& call) {
             "DNS lookup error");
         _terminateCall(call);
     }
+    else if (call.state == Call::State::STATE_INITIATION_REQUESTED && call.appLogin && 
+        call.appLoginName.empty()) {
+        // App login: a token for this call first (ASL002: one for each call; a NEW
+        // sent again for a CALLTOKEN challenge keeps the one it has)
+        call.appTokenRequestId = _appTokenRequestIdCounter++;
+        if (!_appTokenSource || !_appTokenSource->requestToken(call.appTokenRequestId)) {
+            call.appTokenRequestId = 0;
+            call.setState(Call::State::STATE_APPTOKEN_FAILED);
+            return;
+        }
+        _log.info("Call to %s: asking AllStarLink for an app token for %s", 
+            call.remoteNumber.c_str(), _appLoginCall.c_str());
+        call.setState(Call::State::STATE_APPTOKEN_WAIT, APPTOKEN_TIMEOUT_MS,
+            Call::State::STATE_APPTOKEN_FAILED);
+    }
+    else if (call.state == Call::State::STATE_APPTOKEN_WAIT) {
+        std::string tokenOrWhy;
+        const AppTokenSource::Status st = _appTokenSource ? 
+            _appTokenSource->getToken(call.appTokenRequestId, tokenOrWhy) :
+            AppTokenSource::Status::FAILED;
+        if (st == AppTokenSource::Status::OK) {
+            call.appTokenRequestId = 0;
+            call.appLoginName = tokenOrWhy + "/" + _appLoginCall;
+            _log.info("Call to %s: calling as an app (%s)", call.remoteNumber.c_str(), 
+                _appLoginCall.c_str());
+            call.setState(Call::State::STATE_INITIATION_REQUESTED);
+        }
+        else if (st == AppTokenSource::Status::FAILED) {
+            call.appTokenRequestId = 0;
+            _log.error("Call to %s: no app token: %s", call.remoteNumber.c_str(), 
+                tokenOrWhy.c_str());
+            _publishCallFailed(call.localNumber.c_str(), call.remoteNumber.c_str(),
+                ("AllStarLink login failed: " + tokenOrWhy).c_str());
+            _terminateCall(call);
+        }
+    }
+    else if (call.state == Call::State::STATE_APPTOKEN_FAILED) {
+        if (call.appTokenRequestId != 0 && _appTokenSource) {
+            _appTokenSource->cancel(call.appTokenRequestId);
+            call.appTokenRequestId = 0;
+            _log.error("Call to %s: no app token: AllStarLink didn't answer", 
+                call.remoteNumber.c_str());
+            _publishCallFailed(call.localNumber.c_str(), call.remoteNumber.c_str(),
+                "AllStarLink login failed: no answer");
+        }
+        else {
+            _log.error("Call to %s: no app token (no AllStarLink login)", call.remoteNumber.c_str());
+            _publishCallFailed(call.localNumber.c_str(), call.remoteNumber.c_str(),
+                "AllStarLink login failed");
+        }
+        _terminateCall(call);
+    }
     else if (call.state == Call::State::STATE_INITIATION_REQUESTED) { 
         
         char addr[64];
@@ -2830,7 +2907,9 @@ void LineIAX2::_progressCaller(Call& call) {
         char codecPrefs[16];
         makeCodecPrefString(codecPrefs, sizeof(codecPrefs));
         frame.addIE_str(IEType::IAX2_IE_CODEC_PREFS, codecPrefs, strlen(codecPrefs));
-        frame.addIE_str(IEType::IAX2_IE_CALLING_NUMBER, call.localNumber);
+        // An app gives the node it calls as its number (NODENUM=${CALLERID(num)} in
+        // ASL3's [allstar-public] dialplan)
+        frame.addIE_str(IEType::IAX2_IE_CALLING_NUMBER, call.appLogin ? calledNumber : call.localNumber);
         // Not sure what these are for?
         frame.addIE_uint8(38, 0x00);
         frame.addIE_uint8(39, 0x00);
@@ -2840,7 +2919,9 @@ void LineIAX2::_progressCaller(Call& call) {
         frame.addIE_uint32(57, 0x00000000);
         // Name of caller, not sent by Asterisk but used by Ampersand for advanced 
         // authentication
-        if (!call.callingName.empty())
+        if (call.appLogin)
+            frame.addIE_str(IEType::IAX2_IE_CALLING_NAME, call.appLoginName.c_str());
+        else if (!call.callingName.empty())
             frame.addIE_str(IEType::IAX2_IE_CALLING_NAME, call.callingName);
         frame.addIE_str(IEType::IAX2_IE_LANGUAGE, "en", 2);
         frame.addIE_str(IEType::IAX2_IE_USERNAME, call.callUser);
@@ -3917,6 +3998,9 @@ void LineIAX2::Call::reset() {
     appAuthToken[0] = 0;
     appAuthCallsign[0] = 0;
     appAuthRequestId = 0;
+    appLogin = false;
+    appTokenRequestId = 0;
+    appLoginName.clear();
 }
 
 void LineIAX2::Call::setState(State s) {

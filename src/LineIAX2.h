@@ -154,6 +154,41 @@ public:
 };
 
 /**
+ * Gets AllStarLink App Authentication (ASL002) tokens for outbound calls, so that
+ * a program that has no node number of its own (an AllStarLink account's call sign
+ * and password instead) can call nodes the way an app does: as the IAX user 
+ * allstar-public, with TOKEN/CALLSIGN in the CALLING_NAME IE. A token is good for
+ * one call.
+ *
+ * Implementations MUST NOT block. LineIAX2 polls getToken() from its event loop.
+ */
+class AppTokenSource {
+public:
+
+    enum class Status { PENDING, OK, FAILED };
+
+    virtual ~AppTokenSource() = default;
+
+    /**
+     * Starts asking for a token.
+     * @returns false if the request could not be started.
+     */
+    virtual bool requestToken(unsigned requestId) = 0;
+
+    /**
+     * @param tokenOrWhy The token (OK), or why there isn't one (FAILED).
+     * @returns PENDING until the request is done. Once OK/FAILED has been 
+     *   returned the request is forgotten.
+     */
+    virtual Status getToken(unsigned requestId, std::string& tokenOrWhy) = 0;
+
+    /**
+     * Indicates that we are no longer interested in the result.
+     */
+    virtual void cancel(unsigned requestId) = 0;
+};
+
+/**
  * An implementation of the Line interface that communicates with
  * IAX2 stations via UDP. 
  */
@@ -343,6 +378,16 @@ public:
     void setAppAuthValidator(AppAuthValidator* v) { _appAuthValidator = v; }
 
     /**
+     * App login (ASL002, outbound): calls to nodes by number (and to explicit 
+     * allstar-public@ targets) go as an app, with a token from the source for 
+     * this AllStarLink call sign. Private nodes, local users and other explicit
+     * IAX users are called as before. A null source (or no call sign) turns it
+     * off: node mode.
+     */
+    void setAppLogin(AppTokenSource* source, const char* callsign);
+    bool isAppLogin() const { return _appTokenSource != nullptr && !_appLoginCall.empty(); }
+
+    /**
      * Opens the network connection for in/out traffic for this line.
      *  
      * NOTE: At the moment listening happens on all local interfaces.
@@ -459,6 +504,10 @@ public:
             STATE_WAITING,
             // (CALLER) Never got a response to the NEW
             STATE_WAITING_TIMEOUT,
+            // (CALLER) App login: waiting for the AllStarLink token for the NEW
+            STATE_APPTOKEN_WAIT,
+            // (CALLER) App login: no token (wrong password, no answer...)
+            STATE_APPTOKEN_FAILED,
             // (CALLED) Need to to send out the DNS request to get the caller's public key
             STATE_AUTH_REQUESTED_0a,
             // (CALLED) Sent out the DNS request to get the caller's public key
@@ -572,6 +621,11 @@ public:
         char appAuthToken[65] = { 0 };
         char appAuthCallsign[65] = { 0 };
         unsigned appAuthRequestId = 0;
+        // App login (outbound, see setAppLogin()): the call goes as an app; the
+        // token request, and TOKEN/CALLSIGN for the NEW once there is a token
+        bool appLogin = false;
+        unsigned appTokenRequestId = 0;
+        std::string appLoginName;
 
         uint32_t lastFrameRxMs = 0;
         
@@ -723,6 +777,10 @@ private:
     // Used to validate ASL App Authentication tokens (optional)
     AppAuthValidator* _appAuthValidator = 0;
     unsigned _appAuthRequestIdCounter = 1;
+    // App login (outbound): see setAppLogin()
+    AppTokenSource* _appTokenSource = nullptr;
+    std::string _appLoginCall;
+    unsigned _appTokenRequestIdCounter = 1;
     // The line that all messages are directed to
     const unsigned _destLineId;
     const fixedstring _publicUser;

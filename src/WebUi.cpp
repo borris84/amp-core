@@ -125,6 +125,22 @@ WebUi::WebUi(Log& log, Clock& clock, unsigned listenPort,
     _traceLog(traceLog) {
 }
 
+std::string WebUi::localIdentity(const json& cfg) {
+    auto str = [&cfg](const char* k) {
+        return cfg.contains(k) && cfg[k].is_string() ? cfg[k].get<std::string>() : std::string();
+    };
+    if (str("loginMode") == "app") {
+        std::string c;
+        for (char ch : str("appCallsign"))
+            if (!isspace((unsigned char)ch))
+                c += (char)toupper((unsigned char)ch);
+        return c;
+    }
+    std::string n = str("node");
+    trim(n);
+    return n;
+}
+
 void WebUi::consume(const Message& msg) {   
     if (msg.isSignal(Message::SignalType::CALL_LEVELS)) {
         assert(msg.size() == sizeof(PayloadCallLevels));
@@ -254,10 +270,8 @@ void WebUi::uiThread(WebUi* ui, MessageConsumer* bus, CircularBuffer2Locked* log
                 bus->consume(msg);
             } 
             else if (data["action"] == "call") {
-                json cfgDoc = ui->_config.getCopy();
-                string localNode;
-                if (cfgDoc.contains("node"))
-                    localNode = cfgDoc["node"];
+                // (the node number, or the AllStarLink call sign in app login mode)
+                const string localNode = localIdentity(ui->_config.getCopy());
                 string targetNode = data["node"];
                 // ### TODO: CLEAN UP
                 trim(targetNode);
@@ -307,9 +321,14 @@ void WebUi::uiThread(WebUi* ui, MessageConsumer* bus, CircularBuffer2Locked* log
                 bus->consume(msg);
             }
             else if (data["action"] == "dropall") {
-                MessageEmpty msg = MessageEmpty::signal(Message::SignalType::DROP_ALL_CALLS);
-                msg.setDest(ui->_networkDestLineId, Message::UNKNOWN_CALL_ID);
-                bus->consume(msg);
+                // As ilink 6: the permanent links stay
+                if (ui->_actions)
+                    ui->_log.info("Web page: %s", ui->_actions->ilink(6, "").c_str());
+                else {
+                    MessageEmpty msg = MessageEmpty::signal(Message::SignalType::DROP_ALL_CALLS);
+                    msg.setDest(ui->_networkDestLineId, Message::UNKNOWN_CALL_ID);
+                    bus->consume(msg);
+                }
             }
             else if (data["action"] == "capture") {
                 ofstream trace("./capture.txt");
@@ -318,6 +337,62 @@ void WebUi::uiThread(WebUi* ui, MessageConsumer* bus, CircularBuffer2Locked* log
                 });
             }
         }
+    });
+
+    // ------ Permanent links (ilink 13/12/11) ----------------------------------
+
+    // { "available": true, "links": [ { "node", "mode" (T|R), "trunk", "target", "state" } ] }
+    svr.Get("/links", [ui](const httplib::Request &, httplib::Response &res) {
+        json o;
+        vector<PermanentLinkStatus> links;
+        o["available"] = ui->_actions != nullptr && ui->_actions->permanentLinks(links);
+        auto a = json::array();
+        for (const auto& l : links) {
+            json e;
+            e["node"] = l.node;
+            e["mode"] = string(1, l.mode);
+            e["trunk"] = l.trunk;
+            e["target"] = l.target;
+            e["state"] = l.state;
+            a.push_back(e);
+        }
+        o["links"] = a;
+        res.set_content(o.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace), "application/json");
+    });
+
+    // { "action": "add", "node": "2000" (or a full target), "mode": "T"|"R" } or
+    // { "action": "remove", "node": "2000" } -> { "ok": bool, "message": "..." }
+    svr.Post("/links-change", [ui](const httplib::Request& req, httplib::Response &res) {
+        json o;
+        o["ok"] = false;
+        try {
+            const json data = json::parse(req.body);
+            const string action = data.value("action", "");
+            string node = data.value("node", "");
+            trim(node);
+            if (!ui->_actions)
+                o["message"] = "Permanent links aren't available here.";
+            else if (node.empty())
+                o["message"] = "Give a node number.";
+            else if (action == "add") {
+                const string mode = data.value("mode", "T");
+                const string r = ui->_actions->ilink(mode == "R" ? 12 : 13, node);
+                ui->_log.info("Web page: %s", r.c_str());
+                o["ok"] = r.find("is a permanent") != string::npos;
+                o["message"] = r;
+            }
+            else if (action == "remove") {
+                const string r = ui->_actions->ilink(11, node);
+                ui->_log.info("Web page: %s", r.c_str());
+                o["ok"] = r.find("isn't a permanent link any more") != string::npos;
+                o["message"] = r;
+            }
+            else
+                o["message"] = "Unknown action.";
+        } catch (const std::exception&) {
+            o["message"] = "That request isn't understood.";
+        }
+        res.set_content(o.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace), "application/json");
     });
 
     // ------ Config Page-------------------------------------------------------
@@ -337,8 +412,15 @@ void WebUi::uiThread(WebUi* ui, MessageConsumer* bus, CircularBuffer2Locked* log
 #endif
     });
     svr.Get("/config-load", [ui](const httplib::Request &, httplib::Response &res) {
-        // The config document gets posted in whenever it changes
-        res.set_content(ui->_config.getCopy().dump(-1, ' ', false, nlohmann::json::error_handler_t::replace), "application/json");
+        // The config document gets posted in whenever it changes. The AllStarLink
+        // account's password isn't sent back to the page (only whether there is
+        // one); a save with it empty keeps it.
+        json c = ui->_config.getCopy();
+        if (c.is_object() && c.contains("appPassword")) {
+            c["appPasswordSet"] = c["appPassword"].is_string() && !c["appPassword"].get<std::string>().empty();
+            c["appPassword"] = "";
+        }
+        res.set_content(c.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace), "application/json");
     });
     svr.Post("/config-save", [ui](const httplib::Request &, httplib::Response &res, 
         const httplib::ContentReader &content_reader) {
@@ -361,8 +443,16 @@ void WebUi::uiThread(WebUi* ui, MessageConsumer* bus, CircularBuffer2Locked* log
             if (!merged.is_object())
                 merged = json::object();
         }
-        for (auto it = jBody.begin(); it != jBody.end(); ++it)
+        for (auto it = jBody.begin(); it != jBody.end(); ++it) {
+            // (an empty password from the page is the one that is there, which
+            // the page isn't given; nor is whether there is one kept)
+            if (it.key() == "appPasswordSet")
+                continue;
+            if (it.key() == "appPassword" && it.value().is_string() && 
+                it.value().get<std::string>().empty() && merged.contains("appPassword"))
+                continue;
             merged[it.key()] = it.value();
+        }
         merged["lastUpdateMs"] = ui->_clock.timeUs() / 1000;
         merged["version"] = ui->_version;
         ofstream cf(ui->_configFileName);

@@ -137,6 +137,51 @@ Copyright (C) 2026, Bruce MacKinnon KC1FSZ
     background-color: green;
     visibility: hidden;
 }
+
+/* ----- Permanent Links ------ */
+
+#links-section h2 {
+    font-size: 16px;
+    margin: 1em 0 0.3em 0;
+}
+#links-section p {
+    margin: 0.3em 0;
+}
+#links-form {
+    margin: 0.5em 0;
+}
+#links-form label {
+    margin-left: 0.5em;
+}
+/* (as the input buttons) */
+#links-section button {
+    border: 1px solid white;
+    font-weight: bold;
+    color: white;
+    padding: 3px;
+}
+/* (a darker green than the others: white on it is 5.5:1) */
+#links-section .green-button {
+    background-color: #187a18;
+}
+.links-table th:nth-child(1), .links-table td:nth-child(1) {
+  width: 90px;
+}
+.links-table th:nth-child(2), .links-table td:nth-child(2) {
+  width: 90px;
+}
+.links-table th:nth-child(4), .links-table td:nth-child(4) {
+  width: 80px;
+  text-align: center;
+}
+.visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+}
         </style>
     </head>
     <body>
@@ -288,6 +333,37 @@ Copyright (C) 2026, Bruce MacKinnon KC1FSZ
                 <input class="green-button" id="tone-button" value="Tone" type="submit" data-user-info='{ "action": "tone" }'/></td>
                 -->
             </form>
+            <!-- Permanent links (shown when the program has a links file) -->
+            <section id="links-section" aria-labelledby="links-heading" hidden>
+                <h2 id="links-heading">Permanent Links</h2>
+                <p>These nodes are connected now, again whenever they drop, and after a 
+                restart. Disconnect All leaves them.</p>
+                <table class="connection-table links-table" id="links-table" hidden>
+                    <caption class="visually-hidden">Permanent links</caption>
+                    <thead>
+                        <tr>
+                            <th scope="col">Node</th>
+                            <th scope="col">Mode</th>
+                            <th scope="col">State</th>
+                            <th scope="col"><span class="visually-hidden">Remove</span></th>
+                        </tr>
+                    </thead>
+                    <tbody id="links-table-body">
+                    </tbody>
+                </table>
+                <p id="links-empty">No permanent links.</p>
+                <form id="links-form">
+                    <label for="link-node">Node:</label>
+                    <input id="link-node" name="node" type="text" autocomplete="off" spellcheck="false"/>
+                    <label for="link-mode">Mode:</label>
+                    <select id="link-mode" name="mode">
+                        <option value="T">Transceive</option>
+                        <option value="R">Monitor</option>
+                    </select>
+                    <button class="green-button" id="link-add-button" type="submit">Add Permanent Link</button>
+                </form>
+                <div id="links-status" role="status" aria-live="polite"></div>
+            </section>
             <!-- Message Area -->
             <div id="error-message-div">
                 <span id="message"></span> 
@@ -529,6 +605,80 @@ function makeCallRow(conn) {
     return tr;
 }
 
+// ----- Permanent links --------------------------------------------------------
+
+var lastLinks = null;
+
+async function links_update() {
+    try {
+        const response = await fetch('links');
+        if (!response.ok)
+            return;
+        const data = await response.json();
+        // (redrawn only when something changed, so that a screen reader in the 
+        // table isn't disturbed)
+        const text = JSON.stringify(data);
+        if (text == lastLinks)
+            return;
+        lastLinks = text;
+        linksRender(data);
+    } catch (error) {
+    }
+}
+
+function linksRender(data) {
+    document.getElementById("links-section").hidden = !data["available"];
+    const links = data["links"] || [];
+    const tbody = document.getElementById("links-table-body");
+    tbody.replaceChildren();
+    for (const l of links) {
+        const tr = document.createElement("tr");
+        const tdNode = document.createElement("td");
+        tdNode.textContent = l["node"];
+        if (l["target"])
+            tdNode.title = l["target"];
+        const tdMode = document.createElement("td");
+        tdMode.textContent = l["mode"] == "R" ? "Monitor" : "Transceive";
+        const tdState = document.createElement("td");
+        tdState.textContent = l["state"] + (l["trunk"] ? " (trunk)" : "");
+        const tdRemove = document.createElement("td");
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "red-button";
+        b.textContent = "Remove";
+        b.setAttribute("aria-label", "Remove permanent link " + l["node"]);
+        b.addEventListener("click", () => linksChange({ "action": "remove", "node": l["node"] }));
+        tdRemove.appendChild(b);
+        tr.append(tdNode, tdMode, tdState, tdRemove);
+        tbody.appendChild(tr);
+    }
+    document.getElementById("links-table").hidden = links.length == 0;
+    document.getElementById("links-empty").hidden = links.length != 0;
+}
+
+async function linksChange(request) {
+    const status = document.getElementById("links-status");
+    try {
+        const response = await fetch('links-change', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(request)
+        });
+        const data = await response.json();
+        // (cleared first, so that the same words are announced again)
+        status.textContent = "";
+        setTimeout(() => { status.textContent = data["message"].trim(); }, 50);
+        if (data["ok"] && request["action"] == "add")
+            document.getElementById("link-node").value = "";
+    } catch (error) {
+        status.textContent = "The change wasn't made: " + error.message;
+    }
+    lastLinks = null;
+    links_update();
+    // (a removed link is dropped: the connections say so)
+    status_update();
+}
+
 // The same handler is put on all of the submit buttons on the screen.
 // Everything is driven by the name of the button that was pressed.
 function status_pressed(button) {
@@ -582,9 +732,25 @@ document.addEventListener('DOMContentLoaded', async () => {
         status_update();
     });   
 
+    document.getElementById('links-form').addEventListener('submit', function (event) {
+        event.preventDefault();
+        const node = document.getElementById('link-node').value.trim();
+        if (node == "") {
+            document.getElementById('links-status').textContent = "Give a node number.";
+            document.getElementById('link-node').focus();
+            return;
+        }
+        linksChange({ "action": "add", "node": node, 
+            "mode": document.getElementById('link-mode').value });
+    });
+    setInterval(async () => {
+        links_update();
+    }, 3000);
+
     status_update();
     favorites_update();
     controls_update();
+    links_update();
 });
     </script>
 </html>

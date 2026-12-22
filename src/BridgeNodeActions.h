@@ -19,6 +19,9 @@
 #include "Bridge.h"
 #include "HubActions.h"
 
+#include <memory>
+#include <vector>
+
 namespace kc1fsz {
     namespace amp {
 
@@ -46,6 +49,17 @@ public:
     }
     std::string listLinks() override {
         return _actions.run([this]() { return _bridge.listLinks(); });
+    }
+    bool permanentLinks(std::vector<PermanentLinkStatus>& links) override {
+        // (shared: if the loop thread is late, the task can still run after this returns)
+        auto result = std::make_shared<std::vector<PermanentLinkStatus>>();
+        const std::string r = _actions.run([this, result]() { 
+            return _bridge.permanentLinks(*result) ? std::string("ok") : std::string(); 
+        });
+        if (r != "ok")
+            return false;
+        links = *result;
+        return true;
     }
 
 private:

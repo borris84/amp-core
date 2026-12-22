@@ -433,6 +433,8 @@ public:
     std::string dropNode(const std::string& node);
     std::string moveNode(const std::string& node, unsigned channel);
     std::string listLinks();
+    /** The permanent links and how they are doing. @returns false if there is no links file. */
+    bool permanentLinks(std::vector<PermanentLinkStatus>& links);
 
     /**
      * Gives the tap a copy of the audio of every call, every tick (see 

@@ -65,6 +65,19 @@
     white-space: nowrap;
 }
 
+/* The node's own settings, or the AllStarLink account's (loginMode) */
+.login-group {
+    display: contents;
+}
+.login-group[hidden] {
+    display: none;
+}
+.field-help {
+    grid-column: 2;
+    margin: -0.3em 0 0.3em 0;
+    font-size: 0.9em;
+}
+
 /* Left out where they don't apply (see the /platform request below) */
 .linux-only {
     display: contents;
@@ -94,11 +107,34 @@
             <form id="config-form">
                 <div class="form2">
 
+                    <label for="config_loginMode">Connect As:</label>
+                    <select name="loginMode" id="config_loginMode" aria-describedby="login-mode-help">
+                        <option value="node">A node (node number and password)</option>
+                        <option value="app">An app (AllStarLink call sign and password)</option>
+                    </select>
+                    <p id="login-mode-help" class="field-help">A node is registered with 
+                    AllStarLink and can be called. As an app, this connects to other nodes 
+                    the way the AllStarLink apps do, with your allstarlink.org account: it 
+                    needs no node number, but nobody can call it.</p>
+
+                    <div class="login-group" id="login-node">
                     <label for="config_node">Node Number:</label>
                     <input type="text" name="node" id="config_node"/>
 
                     <label for="config_password">Password:</label>
                     <input type="text" name="password" id="config_password"/>
+                    </div>
+
+                    <div class="login-group" id="login-app" hidden>
+                    <label for="config_appCallsign">AllStarLink Call Sign:</label>
+                    <input type="text" name="appCallsign" maxlength="64" id="config_appCallsign"
+                        autocomplete="username" autocapitalize="characters" spellcheck="false"/>
+
+                    <label for="config_appPassword">AllStarLink Password:</label>
+                    <input type="password" name="appPassword" maxlength="64" id="config_appPassword"
+                        autocomplete="current-password" aria-describedby="app-password-help"/>
+                    <p id="app-password-help" class="field-help">Your allstarlink.org password.</p>
+                    </div>
 
                     <label for="config_callsign">Callsign:</label>
                     <input type="text" name="callsign" maxlength="32" id="config_callsign"/>
@@ -601,7 +637,7 @@ function visitFormElements(node, visitor) {
     // Only consider the elements that accept user input and have a name.
     if (node.nodeType == 1 && node.name && 
         (node.type == "text" || node.type == "textarea" || node.type == "select-one" || 
-         node.type == "number"))
+         node.type == "number" || node.type == "password"))
         visitor(node)
     // Recurse ...
     const children = node.children;
@@ -836,10 +872,21 @@ async function configLoad() {
         // Here is where the JSON data gets moved into the form DOM
         setFormFromData(document.getElementById('config-form'), data);
         codecPriorityShow(data["codecPriority"]);
+        // (the password isn't sent to the page: an empty field keeps it)
+        document.getElementById('app-password-help').textContent = data["appPasswordSet"] ?
+            "Saved. Leave it empty to keep it, or type a new one." : "Your allstarlink.org password.";
+        loginModeShow();
 
     } catch (error) {
         console.error('Error fetching configuration data:', error.message);
     }
+}
+
+// Node or app login: only the settings that go with it are shown
+function loginModeShow() {
+    const app = document.getElementById('config_loginMode').value == "app";
+    document.getElementById('login-node').hidden = app;
+    document.getElementById('login-app').hidden = !app;
 }
 
 function configStore() {
@@ -936,6 +983,8 @@ document.addEventListener('DOMContentLoaded', async() => {
     } catch (error) {
         console.error('Error fetching the platform:', error.message);
     }
+
+    document.getElementById('config_loginMode').addEventListener('change', loginModeShow);
 
     const form = document.getElementById('config-form');
     // Important that these steps are serialized since the setup call 

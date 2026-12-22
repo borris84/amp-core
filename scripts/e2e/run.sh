@@ -42,7 +42,7 @@ done
 SUITES=("$@")
 if [ ${#SUITES[@]} -eq 0 ]; then
     SUITES=(unit nettest parrot-tail languages translations codecs auth app-greeting caltone echo hub-archive listen opus-fec stream stats control tones summary archive channels trim silence messages playback links linklist loops trunks multinode hubcodec utf8 lists rxtimeout bridging broadcast private privatehost speech load iaxusers echolink echolink-levels usrp vnak)
-    [ -n "$SERVER_DIR" ] && SUITES+=(server server-echolink server-ami)
+    [ -n "$SERVER_DIR" ] && SUITES+=(server server-echolink server-ami server-links)
     [ -n "$CENTRAL_DIR" ] && SUITES+=(central)
 fi
 
