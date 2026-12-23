@@ -27,6 +27,7 @@
 #include "kc1fsz-tools/Clock.h"
 
 #include "Bridge.h"
+#include "NodeDatabase.h"
 #include "IAX2Util.h"
 #include "LinkList.h"
 
@@ -305,6 +306,78 @@ string Bridge::addSpaces(const char* text) {
     return result;
 }
 
+string Bridge::sayNode(const string& node, const char* kind) const {
+    const string number = kind + addSpaces(node.c_str());
+    NodeDatabase::Info info;
+    if (!_radioSpeech.on || _radioSpeech.names == RadioSpeech::Names::NODE || !_dialList ||
+        !_dialList->find(node, info) || info.call.empty())
+        return number;
+    // A call sign is spelled. (Some of the list isn't one, ex: a name)
+    bool letters = false, digits = false, other = false;
+    for (unsigned char c : info.call) {
+        letters |= isalpha(c) != 0;
+        digits |= isdigit(c) != 0;
+        other |= !isalnum(c);
+    }
+    string call = info.call.substr(0, 40);
+    if (letters && digits && !other && call.size() <= 8) {
+        for (char& c : call)
+            c = toupper((unsigned char)c);
+        call = addSpaces(call.c_str());
+    }
+    return _radioSpeech.names == RadioSpeech::Names::CALL ? call : call + ", " + number + ",";
+}
+
+// Nobody has transmitted for this long: speech that waits for that can start. (Longer
+// than a courtesy tone takes to come.)
+#define SPEECH_CLEAR_MS (1000)
+
+bool Bridge::_speechMustWait() const {
+    return _radioSpeech.hold && _clock.timeMs() < _talkMs + SPEECH_CLEAR_MS;
+}
+
+// The longest text message that is read, in bytes
+#define MESSAGE_MAX_LEN (300)
+
+/** @param text "<from> <to> <text>", from anyone who is connected */
+void Bridge::_textMessage(const string& text) {
+    const size_t a = text.find(' ');
+    const size_t b = a == string::npos ? a : text.find(' ', a + 1);
+    if (b == string::npos)
+        return;
+    string from = text.substr(0, min(a, (size_t)16)), say;
+    const string to = text.substr(a + 1, b - a - 1);
+    for (unsigned char c : from)
+        if (!isalnum(c) && c != '-' && c != '*')
+            return;
+    for (unsigned char c : text.substr(b + 1))
+        say += c < ' ' || c == 0x7f ? ' ' : (char)c;
+    if (say.find_first_not_of(' ') == string::npos || (to != "0" && to != _nodeNumber))
+        return;
+    if (say.size() > MESSAGE_MAX_LEN) {
+        size_t n = MESSAGE_MAX_LEN;
+        // (not inside a character)
+        while (n > 0 && ((unsigned char)say[n] & 0xC0) == 0x80)
+            n--;
+        say.resize(n);
+    }
+    _log.info("Text message from %s: %s", from.c_str(), say.c_str());
+    if (!_radioSpeech.on || !_radioSpeech.messages)
+        return;
+    const bool number = from.find_first_not_of("0123456789") == string::npos;
+    if (!number) {
+        // An EchoLink call sign (ex: N2DYI-L) or conference (*NAME*)
+        from = from.substr(0, from.find('-'));
+        erase(from, '*');
+    }
+    const bool call = !number && from.find_first_of("0123456789") != string::npos;
+    say = "Message from " + (number ? sayNode(from, "node ") : call ? addSpaces(from.c_str()) : from) + 
+        ": " + say;
+    _calls.visitIf(
+        [&say](BridgeCall& c) { c.sayMessage(say); return true; },
+        [](const BridgeCall& c) { return c.isActive() && c.isNormal() && c._isRadio(); });
+}
+
 uint64_t Bridge::getStatusDocStampMs() const {
 
     // The idea here is to find the maximum change stamp of any of
@@ -377,6 +450,11 @@ json Bridge::getLevelsDoc() const {
 
 void Bridge::consume(const Message& msg) {
 
+    if (msg.isSignal(Message::SignalType::CALL_MESSAGE)) {
+        _textMessage(string((const char*)msg.body(), strnlen((const char*)msg.body(), msg.size())));
+        return;
+    }
+
     // This signal is generated when a call that was originated from this 
     // node fails to establish.
     // Text from another hub on a trunk call
@@ -401,15 +479,20 @@ void Bridge::consume(const Message& msg) {
 
         // Announce the failure connection to all of the *other* active calls
         // who may have commanded this connection.
-        string prompt = "Unable to connect to node ";
+        string prompt = "Unable to connect to ";
         // Make sure the target isn't too long since we're speaking this
         string target = payload.targetNumber;
         if (target.length() > 10)
             target = target.substr(0, 10);
-        prompt += addSpaces(target.c_str());
+        prompt += sayNode(target, "node ");
         prompt += ". ";
         prompt += payload.message;
         prompt += ". ";
+        
+        // (not a permanent link that isn't there: it is tried again and again)
+        LinksFile::Link link;
+        const bool forRadio = _radioSpeech.on && _radioSpeech.all && 
+            !(_links && _links->find(LinksFile::nodeOf(payload.targetNumber), link));
         
         _calls.visitIf(
             // Visitor
@@ -418,13 +501,13 @@ void Bridge::consume(const Message& msg) {
                 return true;
             },
             // Predicate
-            [&msg](const BridgeCall& c) { 
+            [&msg, forRadio](const BridgeCall& c) { 
                 return c.isActive() && 
                     // Make sure this is a normal conference node (not a parrot)
                     c.isNormal() && !c.isBackdoor() &&
                     // Make sure this is a call that has been involved in
                     // recent command activity.
-                    c.isRecentCommander();
+                    (c.isRecentCommander() || (forRadio && c._isRadio()));
             }
         );
 
@@ -545,8 +628,9 @@ void Bridge::consume(const Message& msg) {
 
             // Announce the new connection to all of the *other* active calls
             // who may have commanded this connection (if announcements are on)
-            string prompt = payload.appClient ? "User " : "Node ";
-            prompt += addSpaces(payload.remoteNumber);
+            const bool forRadio = _radioSpeech.on && _radioSpeech.all && msg.getSourceBusId() == _networkDestLineId &&
+                !payload.backdoor && !payload.trunk;
+            string prompt = sayNode(payload.remoteNumber, payload.appClient ? "User " : "Node ");
             prompt += " connected.";
             
             if (_linkAnnouncements) _calls.visitIf(
@@ -556,13 +640,13 @@ void Bridge::consume(const Message& msg) {
                     return true;
                  },
                 // Predicate
-                [&msg](const BridgeCall& c) { 
+                [&msg, forRadio](const BridgeCall& c) { 
                     return c.isActive() && 
                         // Make sure this is a normal conference node (not a parrot)
                         c.isNormal() && !c.isBackdoor() &&
                         // Make sure this is a call that has been involved in
                         // recent command activity.
-                        c.isRecentCommander() &&
+                        (c.isRecentCommander() || (forRadio && c._isRadio())) &&
                         // Make sure this is NOT the call we just setup above
                         !(c._lineId == msg.getSourceBusId() && c._callId == msg.getSourceCallId());
                 }
@@ -587,6 +671,13 @@ void Bridge::consume(const Message& msg) {
         _log.info("Call ended %u:%u (%s)", msg.getSourceBusId(), msg.getSourceCallId(),
             payload.remoteNumber);
 
+        // (a back door call or a trunk isn't told to the radio, nor one that never was up)
+        bool forRadio = false;
+        if (_radioSpeech.on && _radioSpeech.all && msg.getSourceBusId() == _networkDestLineId)
+            for (unsigned i = 0; i < _calls.size(); i++)
+                if (_calls[i].isActive() && _calls[i].belongsTo(msg))
+                    forRadio = !_calls[i].isBackdoor() && !_calls[i].isTrunk();
+
         _calls.visitIf(
             // Visitor
             RESET_VISITOR,
@@ -596,8 +687,7 @@ void Bridge::consume(const Message& msg) {
 
         // Announce the dropped connection to all of the *other* active calls
         // (if announcements are on)
-        string prompt = "Node ";
-        prompt += addSpaces(payload.remoteNumber);
+        string prompt = sayNode(payload.remoteNumber, "Node ");
         prompt += " disconnected.";
         
         if (_linkAnnouncements) _calls.visitIf(
@@ -607,13 +697,13 @@ void Bridge::consume(const Message& msg) {
                 return true;
             },
             // Predicate
-            [&msg](const BridgeCall& c) { 
+            [&msg, forRadio](const BridgeCall& c) { 
                 return c.isActive() && 
                     // Make sure this is a normal conference node (not parrot)
                     c.isNormal() && !c.isBackdoor() &&
                     // Make sure this is a call that has been involved in
                     // recent command activity.
-                    c.isRecentCommander() &&
+                    (c.isRecentCommander() || (forRadio && c._isRadio())) &&
                     // Make sure this is NOT the call we just dropped above
                     !(c._lineId == msg.getSourceBusId() && c._callId == msg.getSourceCallId());
             }
@@ -666,6 +756,12 @@ void Bridge::audioRateTick(uint32_t tickMs) {
             return true;
         }
     );
+
+    if (_radioSpeech.on)
+        for (unsigned i = 0; i < _calls.size(); i++)
+            if (_calls[i].isActive() && _calls[i].isNormal() && _calls[i].hasInputAudio() && 
+                _calls[i].getChannel() == 0)
+                _talkMs = _clock.timeMs();
 
     if (_stats) {
         _visitActiveCalls([this](BridgeCall& call) { call.statsTick(*_stats); return true; });

@@ -468,6 +468,26 @@ void WebUi::uiThread(WebUi* ui, MessageConsumer* bus, CircularBuffer2Locked* log
         res.set_content("{\"os\":\"linux\"}", "application/json");
 #endif
     });
+    // The speech engines, and hearing one in the browser: { settings of the page, "text" }
+    // -> a WAV file, or 400 and what is wrong
+    svr.Get("/speech-engines", [ui](const httplib::Request &, httplib::Response &res) {
+        res.set_content(ui->_speechEngines ? ui->_speechEngines().dump() : "[]", "application/json");
+    });
+    svr.Post("/speech-preview", [ui](const httplib::Request& req, httplib::Response &res) {
+        string err = "there is no speech here", wav;
+        try {
+            const json data = json::parse(req.body);
+            if (ui->_speechPreview)
+                wav = ui->_speechPreview(data, data.value("text", ""), err);
+        } catch (const std::exception&) {
+            err = "the request isn't right";
+        }
+        if (wav.empty()) {
+            res.status = httplib::StatusCode::BadRequest_400;
+            res.set_content(err, "text/plain");
+        } else
+            res.set_content(wav, "audio/wav");
+    });
     svr.Get("/config-load", [ui](const httplib::Request &, httplib::Response &res) {
         // The config document gets posted in whenever it changes. The AllStarLink
         // account's password isn't sent back to the page (only whether there is

@@ -10,6 +10,7 @@ export AMP_PIPER_DIR=$W/hub-build/libpiper-etc
 export AMP_NODE0_NUMBER=999999 AMP_NODE0_PASSWORD=xxx AMP_IAX_PROTO=IPV4 AMP_IAX_AUTHMODE=OPEN
 # The parrot requires these. Nothing listens on port 9 (the tests are offline).
 export AMP_ASL_REG_URL=http://127.0.0.1:9/ AMP_ASL_STAT_URL=http://127.0.0.1:9/
+export AMP_TGSB=$W/server-build/amp-server-tgsb AMP_TGSB_PACKS=$W/server/TGSpeechBox/packs
 LOG=/tmp/e2e
 mkdir -p $LOG
 FAILS=0

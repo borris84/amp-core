@@ -14,7 +14,7 @@ CALLERS=$W/bin/stream-callers-test
 
 start_node $HUB AMP_LOOP_CHECK=OFF AMP_IAX_PORT=4570 AMP_CONTROL_SOCKET=$SOCK
 
-SCRIPT="0:1:talk=off,0:2:talk=off,0:3:talk=off,1:1:links=T5001/T5002,1:2:links=T5001/R6001/T999999"
+SCRIPT="0:1:talk=off,0:2:talk=off,0:3:talk=off,1:1:links=T5001/T5002,1:2:links=T5001/R6001/T999999,3:1:text=M_5001_0_hello_from_5001"
 STREAM_CALLERS_PRINT_LINKS=1 STREAM_CALLERS_ALLOW_END=1 STREAM_CALLERS_SCRIPT="$SCRIPT" \
     $CALLERS 127.0.0.1:4570/999999 26 500,700,900 0.2 > $LOG/rx.log 2>&1 &
 CP=$!
@@ -36,4 +36,5 @@ want() {
 want 1 "R6001,T1002,T1003,T5001"
 want 2 "T1001,T1003,T5001,T5002"
 want 3 "R6001,T1001,T1002,T5001,T5002"
+grep -q "Text message from 5001: hello from 5001" $LOG/node.log && echo "  ok   a text message is taken" || { echo "  FAIL"; fail; }
 finish

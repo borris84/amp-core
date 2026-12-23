@@ -71,6 +71,7 @@
  *                               hold a frame each however the frames arrive. Also freq=<hz>
  *                               changes the tone that a call sends, and links=<a>/<b>/... sends
  *                               "L a,b,..." (what an ASL node says it is linked to), and
+ *                               text=<a>_<b> sends any text ("a b"), and
  *                               hangup ends the call. mute=on sends nothing but zeros
  *                               (still keyed) until mute=off, and talk=stop stops sending
  *                               without an unkey, as some apps do.
@@ -256,6 +257,12 @@ public:
                     string list = e.action.substr(6);
                     for (auto& c : list) if (c == '/') c = ',';
                     _s[e.call].line->sendText(_s[e.call].callId, ("L " + list).c_str());
+                }
+                // Any text, with _ for spaces
+                else if (e.action.rfind("text=", 0) == 0 && _s[e.call].up) {
+                    string text = e.action.substr(5);
+                    for (auto& c : text) if (c == '_') c = ' ';
+                    _s[e.call].line->sendText(_s[e.call].callId, text.c_str());
                 }
                 else if (e.action.rfind("dtmf=", 0) == 0)
                     for (char c : e.action.substr(5))

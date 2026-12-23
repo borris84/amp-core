@@ -2387,6 +2387,14 @@ void LineIAX2::_processFullFrameInCall(const IAX2FrameFull& frame, Call& call,
             msg.setDest(_destLineFor(call), Message::UNKNOWN_CALL_ID);
             _bus.consume(msg);
         }
+        // M <FROM> <TO> <TEXT>: a text message (app_rpt's "rpt sendtext" and "rpt sendall")
+        else if (textMessage[0] == 'M' && textMessage[1] == ' ') {
+            MessageWrapper msg(Message::Type::SIGNAL, Message::SignalType::CALL_MESSAGE, 
+                strlen(textMessage + 2) + 1, (const uint8_t*)textMessage + 2, 0, _clock.time());
+            msg.setSource(_busId, call.localCallId);
+            msg.setDest(_destLineFor(call), Message::UNKNOWN_CALL_ID);
+            _bus.consume(msg);
+        }
         // The "L" message contains the list of linked nodes.
         // L <MODE><NODE_NB>,<MODE><NODE_NB>,...
         // 

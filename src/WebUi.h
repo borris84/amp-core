@@ -18,6 +18,7 @@
 #pragma once
 
 #include <atomic>
+#include <functional>
 #include <string>
 #include <vector>
 #include <utility>
@@ -63,6 +64,16 @@ public:
      * Without them the page has no permanent links.
      */
     void setActions(NodeActions* actions) { _actions = actions; }
+
+    /**
+     * Speech settings, where there is speech (before the page is started).
+     * @param engines What can be chosen (see SpeechService::engines())
+     * @param preview Speaks a text with settings that aren't saved: a WAV file, or
+     * empty and what is wrong
+     */
+    void setSpeech(std::function<json()> engines,
+        std::function<std::string(const json& settings, const std::string& text, std::string& err)> preview) {
+        _speechEngines = engines; _speechPreview = preview; }
 
     /**
      * The number this program calls from: the node number, or in app login mode
@@ -111,6 +122,8 @@ private:
 
     std::string _uiPwd;
     NodeActions* _actions = nullptr;
+    std::function<json()> _speechEngines;
+    std::function<std::string(const json&, const std::string&, std::string&)> _speechPreview;
     
     std::atomic<bool> _ptt;
 

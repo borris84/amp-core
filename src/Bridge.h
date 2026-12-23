@@ -102,6 +102,27 @@ public:
      */
     void setLinkAnnouncements(bool on) { _linkAnnouncements = on; }
     /**
+     * This node's own radio speaks (amp-server): command mode is said instead of its 
+     * tones, and what the radio hears about nodes that connect and disconnect. The
+     * conference goes on under it.
+     */
+    struct RadioSpeech {
+        bool on = false;
+        // Every node that comes and goes, not only after a command from the radio
+        bool all = true;
+        // Wait until nobody transmits
+        bool hold = false;
+        // Read text messages
+        bool messages = false;
+        // How much quieter it is while someone talks
+        float duckDb = 9;
+        // What a node is called: its number, its call sign (if the node list has it), or both
+        enum class Names { NODE, CALL, BOTH } names = Names::NODE;
+    };
+    void setRadioSpeech(const RadioSpeech& s) { _radioSpeech = s; }
+    /** What a node is called in speech. @param kind What goes in front of a number, ex: "Node " */
+    std::string sayNode(const std::string& node, const char* kind) const;
+    /**
      * Where calls to EchoLink stations go (node numbers 3 and 6 digits): the
      * EchoLink line of this node. 0: there's none (they go to the network).
      */
@@ -549,6 +570,11 @@ private:
     bool _echoLinkLimiter = false;
     float _echoLinkLimiterDb = -5.0f;
     bool _linkAnnouncements = true;
+    RadioSpeech _radioSpeech;
+    // When someone was transmitting last (the main channel, with the radio's own receiver)
+    uint64_t _talkMs = 0;
+    bool _speechMustWait() const;
+    void _textMessage(const std::string& text);
     unsigned _statsLineId;
     unsigned _simpleTtsLineId;
 

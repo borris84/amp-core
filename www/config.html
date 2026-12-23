@@ -305,6 +305,70 @@
                     <input type="text" id="config_courtesyToneUnlinked" name="courtesyToneUnlinked"/>
 
                 </div>
+                <!-- Speech -->
+                <div class="form2 linux-only-section" role="group" aria-labelledby="speech-heading">
+                    <h2 id="speech-heading" class="section-heading">Speech</h2>
+                    <p class="section-note" id="speech-note">Your radio says which nodes connect and
+                    disconnect, when a connection fails, and when command mode starts and ends. It isn't
+                    sent to the nodes you are connected to.</p>
+
+                    <label for="config_speechEnable">Speech On The Radio:</label>
+                    <span><input type="checkbox" id="config_speechEnable" name="speechEnable" aria-describedby="speech-note"/></span>
+
+                    <label for="config_speechAnnounce">Announce Connections:</label>
+                    <select id="config_speechAnnounce" name="speechAnnounce">
+                        <option value="all">All of them</option>
+                        <option value="commands">Only after a DTMF command</option>
+                    </select>
+
+                    <label for="config_speechNames">Say Nodes By:</label>
+                    <select id="config_speechNames" name="speechNames" aria-describedby="speech-names-note">
+                        <option value="node">Node number</option>
+                        <option value="call">Call sign</option>
+                        <option value="both">Call sign and node number</option>
+                    </select>
+                    <p class="section-note" id="speech-names-note">A node whose call sign isn't in the 
+                    AllStarLink node list is said by its number.</p>
+
+                    <label for="config_speechMessages">Read Text Messages:</label>
+                    <span><input type="checkbox" id="config_speechMessages" name="speechMessages" aria-describedby="speech-messages-note"/></span>
+                    <p class="section-note" id="speech-messages-note">From connected nodes, and EchoLink chat. 
+                    Your radio transmits whatever they send.</p>
+
+                    <label for="config_speechDuck">Lower Speech While Someone Talks (dB, 0 to 40):</label>
+                    <input type="number" id="config_speechDuck" name="speechDuck" min="0" max="40"/>
+
+                    <label for="config_speechHold">Wait Until Nobody Is Transmitting:</label>
+                    <span><input type="checkbox" id="config_speechHold" name="speechHold"/></span>
+
+                    <label for="config_speechEngine">Speech Engine:</label>
+                    <select id="config_speechEngine" name="speechEngine"></select>
+
+                    <label for="config_speechAccent">Accent:</label>
+                    <select id="config_speechAccent" name="speechAccent"></select>
+
+                    <label for="config_speechVoice">Voice:</label>
+                    <select id="config_speechVoice" name="speechVoice"></select>
+
+                    <label for="config_speechRate">Speed (words a minute, 80 to 500):</label>
+                    <input type="number" id="config_speechRate" name="speechRate" min="80" max="500" step="10"/>
+
+                    <label for="config_speechPitch">Pitch (0 to 100, 50 is the voice's own):</label>
+                    <input type="number" id="config_speechPitch" name="speechPitch" min="0" max="100"/>
+
+                    <label for="config_speechLevel">Volume (dB, -20 to 12, 0 is normal):</label>
+                    <input type="number" id="config_speechLevel" name="speechLevel" min="-20" max="12"/>
+
+                    <p class="section-note" id="speech-try-note">Listen plays this text in your browser, 
+                    with the settings above. Nothing is transmitted, and nothing is saved.</p>
+
+                    <label for="speech-text">Text To Try:</label>
+                    <input type="text" id="speech-text" maxlength="500" value="Node 5 5 5 5 3 connected."/>
+
+                    <div></div>
+                    <div><button type="button" id="speech-listen" aria-describedby="speech-try-note">Listen</button>
+                    <span id="speech-status" role="status"></span></div>
+                </div>
                 <!-- EchoLink -->
                 <div class="form2 linux-only-section" role="group" aria-labelledby="echolink-heading">
                     <h2 id="echolink-heading" class="section-heading">EchoLink</h2>
@@ -913,6 +977,75 @@ function codecPriorityAnnounce(text) {
     setTimeout(() => { status.textContent = text; }, 50);
 }
 
+// ====== SPEECH ================================================================
+// What the engines have to choose from (from the server)
+let speechEngines = [];
+let speechEngineBefore = null;
+
+function speechFill(select, choices) {
+    select.replaceChildren(...choices.map(([value, name]) => new Option(name, value)));
+    // What was chosen last (or saved), if this engine has it. It is kept for the next engine.
+    const wanted = select.dataset.wanted;
+    select.value = choices.some(c => c[0] == wanted) ? wanted : choices[0][0];
+}
+
+function speechEngineShow() {
+    const e = speechEngines.find(e => e.id == document.getElementById('config_speechEngine').value);
+    if (e) {
+        // Speed and pitch that weren't changed go to where this engine starts
+        for (const n of ['rate', 'pitch']) {
+            const input = document.getElementById(n == 'rate' ? 'config_speechRate' : 'config_speechPitch');
+            if (speechEngineBefore && input.value == speechEngineBefore[n])
+                input.value = e[n];
+        }
+        speechEngineBefore = e;
+        speechFill(document.getElementById('config_speechAccent'), e.accents);
+        speechFill(document.getElementById('config_speechVoice'), e.voices);
+    }
+}
+
+async function speechSetup() {
+    try {
+        speechEngines = await (await fetch('speech-engines')).json();
+    } catch (error) {
+        console.error('Error fetching the speech engines:', error.message);
+    }
+    if (speechEngines.length) {
+        speechFill(document.getElementById('config_speechEngine'), 
+            speechEngines.map(e => [e.id, e.name + (e.available ? "" : " (not installed)")]));
+        speechEngineShow();
+    }
+    for (const id of ['config_speechAccent', 'config_speechVoice'])
+        document.getElementById(id).addEventListener('change', event => { event.target.dataset.wanted = event.target.value; });
+    document.getElementById('config_speechEngine').addEventListener('change', speechEngineShow);
+    document.getElementById('speech-listen').addEventListener('click', speechListen);
+}
+
+let speechAudio = null;
+
+async function speechListen() {
+    const status = document.getElementById('speech-status');
+    const data = { text: document.getElementById('speech-text').value };
+    for (const n of ["Engine", "Accent", "Voice", "Rate", "Pitch", "Level"])
+        data["speech" + n] = document.getElementById('config_speech' + n).value;
+    status.textContent = "";
+    if (speechAudio)
+        speechAudio.pause();
+    try {
+        const response = await fetch('speech-preview', { method: 'POST',
+            headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
+        if (!response.ok)
+            throw new Error(await response.text());
+        const url = URL.createObjectURL(await response.blob());
+        speechAudio = new Audio(url);
+        speechAudio.addEventListener('ended', () => URL.revokeObjectURL(url));
+        await speechAudio.play();
+    } catch (error) {
+        // (said only when it doesn't work, so that a screen reader doesn't talk over the speech)
+        status.textContent = "Can't play it: " + error.message;
+    }
+}
+
 async function configLoad() {
     try {
         const response = await fetch('config-load');
@@ -1045,6 +1178,7 @@ document.addEventListener('DOMContentLoaded', async() => {
     // Important that these steps are serialized since the setup call 
     // is populating menu choices.
     await setupForm(form);
+    await speechSetup();
     await configLoad();
 });
     </script>

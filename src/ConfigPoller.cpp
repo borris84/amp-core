@@ -121,6 +121,19 @@ void ConfigPoller::_populateDefaults(json& j) {
     setDefault(j, "rxStartTrim", "0");
     setDefault(j, "dtmfMute", "1");
     setDefault(j, "rxDenoise", "0");
+    // Speech on the radio (amp-server; see SpeechService)
+    setDefault(j, "speechEnable", "0");
+    setDefault(j, "speechAnnounce", "all");
+    setDefault(j, "speechNames", "node");
+    setDefault(j, "speechMessages", "0");
+    setDefault(j, "speechDuck", "9");
+    setDefault(j, "speechHold", "0");
+    setDefault(j, "speechEngine", "espeak");
+    setDefault(j, "speechAccent", "en-gb");
+    setDefault(j, "speechVoice", "");
+    setDefault(j, "speechRate", "220");
+    setDefault(j, "speechPitch", "50");
+    setDefault(j, "speechLevel", "0");
     setDefault(j, "aslAudioDevice", "");
     setDefault(j, "aslCosDevice", "");
     setDefault(j, "aslPttDevice", "");

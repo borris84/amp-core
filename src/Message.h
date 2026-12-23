@@ -88,7 +88,10 @@ public:
         // Requests a test tone
         TONE,
         // Text between Ampersand hubs on a trunk call (the body is the text, with the null)
-        CALL_TEXT
+        CALL_TEXT,
+        // A text message from a station, for people to read: "<from> <to> <text>", with the
+        // null (to: a node, or 0 for everyone)
+        CALL_MESSAGE
     };
 
     // Message needs to be large enough for 20ms of PCM16 at 48K 

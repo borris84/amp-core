@@ -455,6 +455,12 @@ void LineEchoLink::_onText(Station& s, const string& text) {
         if (isprint((unsigned char)c))
             clean += c;
     _log.info("EchoLink chat from %s: %s", s.call.c_str(), clean.c_str());
+    const string all = s.call + " 0 " + clean;
+    MessageWrapper out(Message::Type::SIGNAL, Message::SignalType::CALL_MESSAGE, 
+        all.size() + 1, (const uint8_t*)all.c_str(), 0, _clock.time());
+    out.setSource(_busId, s.callId);
+    out.setDest(_destLineId, Message::UNKNOWN_CALL_ID);
+    _bus.consume(out);
     for (auto& o : _stations)
         if (o.active && o.connected && &o != &s)
             _sendChat(o, s.call, clean);

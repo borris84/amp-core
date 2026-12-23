@@ -115,7 +115,7 @@ grep -q "CHAT K1AAA>hello from k1aaa" $LOG/k2.log && ! grep -q "CHAT K1AAA" $LOG
     && echo "  ok   K1AAA's chat went to K2BBB (not back to K1AAA)" || { echo "  FAIL"; grep CHAT $LOG/k*.log; fail; }
 grep -q "CHAT N0HUB-L>hi all" $LOG/k1.log && grep -q "CHAT N0HUB-L>hi all" $LOG/k2.log \
     && echo "  ok   echolink chat went to both" || { echo "  FAIL"; fail; }
-grep -q "EchoLink chat from K1AAA: hello from k1aaa" $LOG/node.log && echo "  ok   chat is logged" || { echo "  FAIL"; fail; }
+grep -q "EchoLink chat from K1AAA: hello from k1aaa" $LOG/node.log && grep -q "Text message from K1AAA: hello from k1aaa" $LOG/node.log && echo "  ok   chat is logged" || { echo "  FAIL"; fail; }
 
 echo "==== Audio"
 python3 - $LOG/iax.log $LOG/k1.log $LOG/k2.log $LOG/k9.log <<'PY' || fail

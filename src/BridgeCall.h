@@ -18,6 +18,7 @@
 #pragma once
 
 #include <ctime>
+#include <deque>
 #include <queue>
 #include <vector>
 #include <string>
@@ -265,6 +266,12 @@ public:
     /**
      * Requests a text-to-speech announcement to be sent to the call.
      */
+    /** 
+     * A text message, read when nothing else is being said (this node's own radio only).
+     * No more than a few wait at a time: anyone who is connected can send them. 
+     */
+    void sayMessage(const std::string& text);
+
     void requestTTS(const char* prompt, unsigned preSilenceMs = 0, 
         unsigned postSilenceMs = 0);
 
@@ -449,6 +456,19 @@ private:
     // The tone about it, once no more digits come (the programs with a radio have no speech).
     // 0: none
     unsigned _commandToneHz = 0;
+    // The radio speaks: what waits to be said, and how loud what is said now is (it is 
+    // ducked while someone talks)
+    std::deque<std::string> _sayWaiting;
+    // When speech was asked for last
+    uint64_t _ttsAskedMs = 0;
+    unsigned _messagesWaiting() const;
+    float _speechGain = 1.0f;
+    uint64_t _conferenceMs = 0;
+    bool _isSpeakingRadio() const;
+    void _sayTick();
+    void _mixSpeech(int16_t* speech, const int16_t* conference, bool talking, uint64_t nowMs);
+    // What is said instead of the tone, when the radio speaks
+    std::string _commandSay;
     unsigned _commandToneMs = 0;
     bool _isRadio() const;
     void _commandMode(const std::string& node);

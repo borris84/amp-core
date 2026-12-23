@@ -1,10 +1,10 @@
 #!/bin/bash
 # The unit-style tests (no hub needed).
 . /e2e/common.sh
-for t in resampler-test gsm-test loudness-test plc-tests bridge-in-gap-test codec-assignment-test utf8-test speech-cache-test local-users-test audio-file-test net-test stream-test stats-counters-test node-commands-test tone-detect-test parrot-summary-test node-stats-test caller-languages-test wav-archive-test node-archive-test squelch-trim-test playback-test hub-control-test noise-reducer-test dtmf-decoder-test dtmf-command-test signal-courtesy-test; do
-    [[ $t = signal-courtesy-test || $t = dtmf-command-test ]] && [ ! -d /server ] && continue
+for t in resampler-test gsm-test loudness-test plc-tests bridge-in-gap-test codec-assignment-test utf8-test speech-cache-test local-users-test audio-file-test net-test stream-test stats-counters-test node-commands-test tone-detect-test parrot-summary-test node-stats-test caller-languages-test wav-archive-test node-archive-test squelch-trim-test playback-test hub-control-test noise-reducer-test dtmf-decoder-test dtmf-command-test signal-courtesy-test speech-service-test; do
+    [[ $t = signal-courtesy-test || $t = dtmf-command-test || $t = speech-service-test ]] && [ ! -d /server ] && continue
     echo "--- $t"
-    $W/bin/$t 2>&1 | grep -v " I: " | tail -10
+    $W/bin/$t 2>&1 | grep -vE "^[^(]* I: " | tail -40
     [ ${PIPESTATUS[0]} -eq 0 ] || fail
 done
 finish

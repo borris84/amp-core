@@ -375,6 +375,9 @@ void BridgeCall::reset() {
     _loopToldMs = 0;
     _ttsOutstanding = 0;
     _overFrames = 0;
+    _sayWaiting.clear();
+    _speechGain = 1.0f;
+    _conferenceMs = 0;
     _inMessage = false;
     _messageLastMs = 0;
     _holdDueMs = 0;
@@ -778,6 +781,8 @@ void BridgeCall::audioRateTick(uint32_t tickMs) {
 
     _bridgeIn.audioRateTick(tickMs);
 
+    _sayTick();
+
     // Is scheduled audio due? It all goes on the play queue at once so that 
     // it stays in one piece if other audio (ex: TTS) is queued later.
     if (_scheduledAudio && _clock->timeMs() >= _scheduledAudioMs) {
@@ -837,6 +842,10 @@ void BridgeCall::oneSecTick() {
     // next one
     if (!_commandNode.empty() && !_bridge->isNodeConnected(_commandNode))
         _commandMode("");
+    if (_commandToneHz && _bridge->_radioSpeech.on && _clock->isPastWindow(_lastDtmfRxMs, 1000)) {
+        requestTTS(_commandSay.c_str());
+        _commandToneHz = 0;
+    }
     if (_commandToneHz && _clock->isPastWindow(_lastDtmfRxMs, 1000)) {
         PayloadTone payload;
         payload.freq = _commandToneHz;
@@ -932,17 +941,89 @@ bool BridgeCall::_isRadio() const {
     return _lineId != _bridge->_networkDestLineId && _remoteNodeNumber == "radio";
 }
 
+bool BridgeCall::_isSpeakingRadio() const {
+    return _bridge && _bridge->_radioSpeech.on && _mode == Mode::NORMAL && _isRadio();
+}
+
+// The most that waits to be said (the oldest goes first), and how many of them can be
+// text messages
+#define MAX_SAY_WAITING (10)
+#define MAX_MESSAGES_WAITING (3)
+// How long speech that was asked for can take to come
+#define SAY_MAX_WAIT_MS (30 * 1000)
+#define MESSAGE_START "Message from "
+
+unsigned BridgeCall::_messagesWaiting() const {
+    return std::count_if(_sayWaiting.begin(), _sayWaiting.end(), 
+        [](const string& s) { return s.starts_with(MESSAGE_START); });
+}
+
+void BridgeCall::sayMessage(const string& text) {
+    if (!_isSpeakingRadio())
+        return;
+    if (_messagesWaiting() >= MAX_MESSAGES_WAITING) {
+        _log->info("Too many text messages at once: this one isn't read");
+        return;
+    }
+    _sayWaiting.push_back(text);
+}
+
+void BridgeCall::_sayTick() {
+    if (_sayWaiting.empty())
+        return;
+    if (!_isSpeakingRadio()) {
+        _sayWaiting.clear();
+        return;
+    }
+    // (speech that never came doesn't hold up the rest)
+    if (_ttsOutstanding > 0 && _clock->timeMs() > _ttsAskedMs + SAY_MAX_WAIT_MS)
+        _ttsOutstanding = 0;
+    // One at a time, so that the ones after it wait again if someone transmits
+    if (_ttsOutstanding > 0 || !_playQueue.empty() || _bridge->_speechMustWait())
+        return;
+    const string text = _sayWaiting.front();
+    _sayWaiting.pop_front();
+    _requestTTS(Message::Type::TTS_REQ, text.c_str(), 0, 0);
+}
+
+// How long speech stays ducked after someone stops talking, and how many frames it 
+// takes to come back up
+#define SPEECH_DUCK_HOLD_MS (500)
+#define SPEECH_DUCK_RELEASE_FRAMES (15)
+
+/** 
+ * Speech over the conference, which stays as loud as it is.
+ * @param speech Gets the result
+ */
+void BridgeCall::_mixSpeech(int16_t* speech, const int16_t* conference, bool talking, uint64_t nowMs) {
+    if (talking)
+        _conferenceMs = nowMs;
+    const float ducked = powf(10.0f, -_bridge->_radioSpeech.duckDb / 20.0f);
+    const bool duck = _conferenceMs != 0 && nowMs < _conferenceMs + SPEECH_DUCK_HOLD_MS;
+    const float from = _speechGain;
+    // (down within a frame, up slowly)
+    const float to = duck ? ducked : std::min(1.0f, from + (1.0f - ducked) / SPEECH_DUCK_RELEASE_FRAMES);
+    for (unsigned i = 0; i < BLOCK_SIZE_48K; i++) {
+        const float gain = from + (to - from) * i / BLOCK_SIZE_48K;
+        const long v = lroundf(speech[i] * gain) + (talking ? conference[i] : 0);
+        speech[i] = (int16_t)std::clamp(v, -32768L, 32767L);
+    }
+    _speechGain = to;
+}
+
 /** @param node Empty: the end of it */
 void BridgeCall::_commandMode(const string& node) {
     if (node.empty()) {
         _log->info("Command mode off (%s)", _commandNode.c_str());
         _commandToneHz = 450;
+        _commandSay = "Command mode off.";
     }
     else {
         _log->info("Command mode: DTMF goes to %s until #", node.c_str());
         _bridge->_lastLinkNode = node;
         // (as app_rpt's)
         _commandToneHz = 900;
+        _commandSay = "Command mode, " + _bridge->sayNode(node, "node ") + ".";
     }
     _commandToneMs = 200;
     _commandNode = node;
@@ -961,6 +1042,7 @@ void BridgeCall::_processDtmfCommand(const string& cmd) {
         if (cmd.starts_with("*4")) {
             _log->info("DTMF %s: no such node is connected", cmd.c_str());
             _commandToneHz = 250;
+            _commandSay = "Not connected.";
             _commandToneMs = 600;
             return;
         }
@@ -1075,7 +1157,7 @@ void BridgeCall::_processDtmfCommand(const string& cmd) {
                 prompt += "several others";
                 break;
             }
-            prompt += Bridge::addSpaces(n.c_str());
+            prompt += _bridge->sayNode(n, "");
             count++;
         }
         prompt += ".";
@@ -1181,7 +1263,11 @@ void BridgeCall::setConferenceOutput(const int16_t* pcm48k, unsigned blockSize, 
     int16_t sources = 0;
 
     // A message to this caller is heard by itself: the conference is left out until
-    // it's over, and while a greeting is waited for.
+    // it's over, and while a greeting is waited for. Not on this node's own radio, 
+    // where the conference goes on under the speech.
+    const bool over = _isSpeakingRadio();
+    // (someone started to transmit after the speech was asked for)
+    const bool wait = over && !_inMessage && _bridge->_speechMustWait();
     const uint64_t nowMs = _clock->timeMs();
     if (_playQueue.empty())
         _overFrames = 0;
@@ -1192,16 +1278,20 @@ void BridgeCall::setConferenceOutput(const int16_t* pcm48k, unsigned blockSize, 
     }
     else if (_overFrames > 0)
         _overFrames--;
+    else if (wait) {
+    }
     else if (!_playQueue.empty()) {
         _inMessage = true;
         _messageLastMs = nowMs;
-        mixCount = 0;
+        if (!over)
+            mixCount = 0;
     }
     else if (_inMessage) {
         if (_ttsOutstanding > 0 && nowMs <= _messageLastMs + MESSAGE_GAP_MS) {
             // The next piece isn't here yet: silence, so that it stays keyed
             sources++;
-            mixCount = 0;
+            if (!over)
+                mixCount = 0;
         } else {
             _inMessage = false;
             // (that was the greeting, if it was due)
@@ -1216,7 +1306,7 @@ void BridgeCall::setConferenceOutput(const int16_t* pcm48k, unsigned blockSize, 
 
     // If there is anything in the play queue then contribute it to 
     // the final output.
-    if (!_playQueue.empty()) {
+    if (!_playQueue.empty() && !wait) {
         sources++;
         assert(_playQueue.front().size() == BLOCK_SIZE_48K);
         memcpy(outputPCM48, _playQueue.front().data(), BLOCK_SIZE_48K * sizeof(int16_t));
@@ -1229,7 +1319,12 @@ void BridgeCall::setConferenceOutput(const int16_t* pcm48k, unsigned blockSize, 
         mixCount = 0;
 
     // If we are in conference mode then mix in the conference output
-    if ((_mode == Mode::NORMAL || _mode == Mode::LISTEN) && mixCount > 0) {
+    if (over) {
+        if (mixCount > 0)
+            sources++;
+        _mixSpeech(outputPCM48, pcm48k, mixCount > 0, nowMs);
+    }
+    else if ((_mode == Mode::NORMAL || _mode == Mode::LISTEN) && mixCount > 0) {
         sources++;
         if (sources == 1) {
             for (unsigned i = 0; i < BLOCK_SIZE_48K; i++) 
@@ -2003,6 +2098,13 @@ void BridgeCall::requestTTS(const char* prompt,
     // transmitting to has had time to key up
     if ((_mode == Mode::PARROT || _mode == Mode::LISTEN) && _bridge)
         preSilenceMs = std::max(preSilenceMs, _bridge->_parrotSpeakDelayMs);
+    // The radio's speech can wait until nobody transmits
+    if (_isSpeakingRadio() && _bridge->_radioSpeech.hold) {
+        if (_sayWaiting.size() >= MAX_SAY_WAITING)
+            _sayWaiting.pop_front();
+        _sayWaiting.push_back(prompt);
+        return;
+    }
     _requestTTS(Message::Type::TTS_REQ, prompt, preSilenceMs, postSilenceMs);
 }
 
@@ -2053,6 +2155,7 @@ void BridgeCall::_requestTTS(Message::Type type, const char* arg,
     payload.preSilenceMs = preSilenceMs;
     payload.postSilenceMs = postSilenceMs;
     _ttsOutstanding++;
+    _ttsAskedMs = _clock->timeMs();
     MessageWrapper req(type, 0, sizeof(payload), (const uint8_t*)&payload, 0, 0);
     req.setSource(_bridgeLineId, _sessionCallId);
     req.setDest(_ttsLineId, Message::BROADCAST);

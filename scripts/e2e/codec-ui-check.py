@@ -186,13 +186,31 @@ async def main():
                 check(await p.js(f"!{nr}.checked && !{nr}.disabled && {nr}.labels.length === 1"),
                       "noise reduction: a check box with a label, off")
                 await p.js(f"{nr}.click()")
+                # Speech: the engines and what they have, and hearing it
+                sp = "['Enable','Announce','Names','Messages','Duck','Hold','Engine','Accent','Voice','Rate','Pitch','Level'].map(n => document.getElementById('config_speech' + n))"
+                check(await p.js(f"{sp}.every(e => !e.disabled && e.labels.length === 1)"), "the speech settings can be used, and have labels")
+                vals = f"{sp}.map(e => e.type == 'checkbox' ? e.checked : e.value).join(',')"
+                check(await p.js(vals) == "false,all,node,false,9,false,espeak,en-gb,,220,50,0", "speech: off, eSpeak, British: " + await p.js(vals))
+                names = "[...document.getElementById('config_speechEngine').options].map(o => o.text).join(',')"
+                check(await p.js(names) == "eSpeak NG,TGSpeechBox,DECtalk (not installed)", "the engines: " + await p.js(names))
+                listen = "(async () => { await speechListen(); return [document.getElementById('speech-status').textContent, speechAudio ? speechAudio.duration > 0.5 : ''].join('|'); })()"
+                r = await p.js(listen)
+                # (the test's browser may not play without a real click)
+                check("isn't" not in r and "didn't" not in r and "true" in r, "Listen: " + r)
+                await p.js("(() => { const e = document.getElementById('config_speechEngine'); e.value = 'dectalk'; e.dispatchEvent(new Event('change')); })()")
+                check(await p.js("document.getElementById('config_speechVoice').selectedOptions[0].text") == "Perfect Paul", "another engine has its own voices")
+                rp = "document.getElementById('config_speechRate').value + ' ' + document.getElementById('config_speechPitch').value"
+                check(await p.js(rp) == "300 35", "and its own speed and pitch: " + await p.js(rp))
+                r = await p.js("speechListen().then(() => document.getElementById('speech-status').textContent)")
+                check(r == "Can't play it: DECtalk isn't installed", "one that isn't there says so: " + r)
+                await p.js("(() => { const e = document.getElementById('config_speechEngine'); e.value = 'tgsb'; e.dispatchEvent(new Event('change')); document.getElementById('config_speechVoice').value = 'Beth'; document.getElementById('config_speechEnable').click(); document.getElementById('config_speechNames').value = 'both'; document.getElementById('config_speechMessages').click(); document.getElementById('config_speechDuck').value = '12'; document.getElementById('config_speechHold').click(); })()")
                 # EchoLink can be filled in on a node that never had it
                 el = "[...document.querySelectorAll('[name^=echolink]')]"
                 check(await p.js(f"{el}.length === 9 && {el}.every(e => !e.disabled && e.labels.length === 1)"),
                       "the EchoLink fields can be used, and have labels")
                 check(await p.js("document.getElementById('config_echolinkNode').value") == "1999", "its internal node is 1999")
                 await p.js("document.getElementById('config_echolinkCall').value = 'N0CALL-L'")
-                mine = [x for x in await p.js(AUDIT) if "courtesy" in x.lower() or "rxd" in x.lower() or "rxs" in x.lower() or "echolink" in x.lower()]
+                mine = [x for x in await p.js(AUDIT) if "courtesy" in x.lower() or "rxd" in x.lower() or "rxs" in x.lower() or "echolink" in x.lower() or "speech" in x.lower()]
                 check(not mine, "accessibility of those: " + ("no problems" if not mine else "; ".join(mine)))
 
                 # Save: the server gets the list
@@ -204,6 +222,9 @@ async def main():
                 got = await p.js("fetch('/config-load').then(r => r.json()).then(j => [j.courtesyEnable, j.courtesyToneLocal, j.courtesyToneRemote, j.echolinkEnable, j.echolinkCall, j.rxDenoise, j.rxStartTrim].join(' '))")
                 check(got == "1 (440,0,100,2048) (660,0,100,2048) OFF N0CALL-L 1 15", "saved with it: " + got)
 
+                got = await p.js("fetch('/config-load').then(r => r.json()).then(j => [j.speechEnable, j.speechEngine, j.speechAccent, j.speechVoice].join(' '))")
+                check(got == "1 tgsb en-gb Beth", "and the speech settings: " + got)
+
                 # Reloaded, the page shows the saved order
                 await p.call("Page.navigate", url=BASE + "/config")
                 check(await p.wait_js("document.getElementById('config_codecPriority').value === 'opus,slin48,slin16,slin8,ulaw,g726'"),
@@ -211,6 +232,7 @@ async def main():
                 check(await p.order() == "opus,slin48,slin16,slin8,ulaw,g726,g722", "and in that order: " + await p.order())
 
                 check(await p.js(box + ".checked"), "and the courtesy tones are on")
+                check(await p.js(vals) == "true,all,both,true,12,true,tgsb,en-gb,Beth,220,50,0", "and the speech is as saved: " + await p.js(vals))
                 await p.js(f"{box}.click()")
                 await p.js("document.querySelector('input[type=submit][value=Save]').click()")
                 await asyncio.sleep(1.5)
