@@ -135,8 +135,8 @@ cat > /tmp/e2e/server.json <<JSON
 JSON
 start_node /tmp/e2e/run-server.sh
 sleep 3
-grep -q "CODECs offered, in order: opus,slin16,slin8,ulaw,g726" $LOG/node.log \
-    && echo "  ok   the default is opus,slin16,slin8,ulaw,g726" || { echo "  FAIL default order"; grep "CODEC" $LOG/node.log; fail; }
+grep -q "CODECs offered, in order: opus,slin16,slin8,g726,ulaw" $LOG/node.log \
+    && echo "  ok   the default is opus,slin16,slin8,g726,ulaw" || { echo "  FAIL default order"; grep "CODEC" $LOG/node.log; fail; }
 codec_call opus
 codec_call slin16
 codec_call ulaw
@@ -148,7 +148,7 @@ cat > /tmp/e2e/server.json <<JSON
 JSON
 start_node /tmp/e2e/run-server.sh
 sleep 3
-grep -q "CODECs offered, in order: opus,slin48,slin16,g722,slin8,ulaw,g726" $LOG/node.log \
+grep -q "CODECs offered, in order: opus,slin48,slin16,g722,slin8,g726,ulaw" $LOG/node.log \
     && echo "  ok   an old file's switches are kept, Opus first" || { echo "  FAIL old switches"; grep "CODEC" $LOG/node.log; fail; }
 codec_call slin48
 codec_call g722
@@ -182,8 +182,8 @@ start_node /tmp/e2e/run-server-ui.sh
 sleep 3
 python3 /e2e/codec-ui-check.py http://127.0.0.1:8081 $LOG/codec-shots || fail
 sleep 3
-grep -q "CODECs offered, in order: opus,slin48,slin16,slin8,ulaw,g726" $LOG/node.log \
+grep -q "CODECs offered, in order: opus,slin48,slin16,slin8,g726,ulaw" $LOG/node.log \
     && echo "  ok   the server uses what was saved" || { echo "  FAIL saved list not used"; grep "CODEC" $LOG/node.log; fail; }
-grep -q '"codecPriority": *"opus,slin48,slin16,slin8,ulaw,g726"' /tmp/e2e/server.json \
+grep -q '"codecPriority": *"opus,slin48,slin16,slin8,g726,ulaw"' /tmp/e2e/server.json \
     && echo "  ok   and it is in the file" || { echo "  FAIL not in the file"; cat /tmp/e2e/server.json; fail; }
 finish

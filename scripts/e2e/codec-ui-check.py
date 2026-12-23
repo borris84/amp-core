@@ -125,8 +125,8 @@ async def main():
                 check(await p.wait_js("document.querySelectorAll('#codec-priority-list li').length === 7"),
                       "the list has the 7 CODECs")
                 await p.shot("codec-1-loaded")
-                check(await p.value() == "opus,slin16,slin8,ulaw,g726", "the setting is opus,slin16,slin8,ulaw,g726: " + await p.value())
-                check(await p.order() == "opus,slin16,slin8,ulaw,g726,slin48,g722",
+                check(await p.value() == "opus,slin16,slin8,g726,ulaw", "the setting is opus,slin16,slin8,g726,ulaw: " + await p.value())
+                check(await p.order() == "opus,slin16,slin8,g726,ulaw,slin48,g722",
                       "the list shows what is on, then what is off: " + await p.order())
 
                 # What a screen reader gets
@@ -152,12 +152,12 @@ async def main():
 
                 # Turn on 48K linear (a click on its check box) ...
                 await p.js("document.getElementById('codec_slin48').click()")
-                check(await p.value() == "opus,slin16,slin8,ulaw,g726,slin48", "48K linear on: it goes last: " + await p.value())
+                check(await p.value() == "opus,slin16,slin8,g726,ulaw,slin48", "48K linear on: it goes last: " + await p.value())
                 check("48K Linear" in await p.status() and "on" in await p.status(), "announced: " + await p.status())
                 # ... and move it up, with the keyboard, to just after Opus
                 for _ in range(4):
                     await p.press("Move 48K Linear (Ampersand nodes only) up")
-                check(await p.value() == "opus,slin48,slin16,slin8,ulaw,g726", "moved up 4 times: " + await p.value())
+                check(await p.value() == "opus,slin48,slin16,slin8,g726,ulaw", "moved up 4 times: " + await p.value())
                 check(await p.js("document.activeElement.getAttribute('aria-label') === 'Move 48K Linear (Ampersand nodes only) up'"),
                       "focus stays on the button")
                 st = await p.status()
@@ -217,7 +217,7 @@ async def main():
                 await p.js("document.querySelector('input[type=submit][value=Save]').click()")
                 await asyncio.sleep(1.5)
                 saved = await p.js("fetch('/config-load').then(r => r.json()).then(j => j.codecPriority)")
-                check(saved == "opus,slin48,slin16,slin8,ulaw,g726", "saved: " + str(saved))
+                check(saved == "opus,slin48,slin16,slin8,g726,ulaw", "saved: " + str(saved))
 
                 got = await p.js("fetch('/config-load').then(r => r.json()).then(j => [j.courtesyEnable, j.courtesyToneLocal, j.courtesyToneRemote, j.echolinkEnable, j.echolinkCall, j.rxDenoise, j.rxStartTrim].join(' '))")
                 check(got == "1 (440,0,100,2048) (660,0,100,2048) OFF N0CALL-L 1 15", "saved with it: " + got)
@@ -227,9 +227,9 @@ async def main():
 
                 # Reloaded, the page shows the saved order
                 await p.call("Page.navigate", url=BASE + "/config")
-                check(await p.wait_js("document.getElementById('config_codecPriority').value === 'opus,slin48,slin16,slin8,ulaw,g726'"),
+                check(await p.wait_js("document.getElementById('config_codecPriority').value === 'opus,slin48,slin16,slin8,g726,ulaw'"),
                       "reloaded: the list is as saved")
-                check(await p.order() == "opus,slin48,slin16,slin8,ulaw,g726,g722", "and in that order: " + await p.order())
+                check(await p.order() == "opus,slin48,slin16,slin8,g726,ulaw,g722", "and in that order: " + await p.order())
 
                 check(await p.js(box + ".checked"), "and the courtesy tones are on")
                 check(await p.js(vals) == "true,all,both,true,12,true,tgsb,en-gb,Beth,220,50,0", "and the speech is as saved: " + await p.js(vals))

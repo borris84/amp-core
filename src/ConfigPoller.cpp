@@ -215,7 +215,9 @@ void ConfigPoller::_populateDefaults(json& j) {
         p += ",slin16";
         if (on("codecG722"))
             p += ",g722";
-        p += ",slin8,ulaw,g726";
+        // (G.726 before mu-law: many HamVoIP nodes prefer it, and don't negotiate
+        // when mu-law is ahead of it)
+        p += ",slin8,g726,ulaw";
         j["codecPriority"] = p;
     }
     if (!j.contains("kfdelay"))
