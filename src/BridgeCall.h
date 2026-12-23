@@ -63,7 +63,7 @@ public:
     static const unsigned CALL_ID = 1;
 
     /**
-     * Called during startup to get the white noise buffer built
+     * Gets the white noise buffer built, the first time (the Bridge does this when it starts)
      */
     static void initializeWhiteNoise();
 
@@ -589,6 +589,17 @@ private:
     // ----- Parrot Mode Related ----------------------------------------------
 
     void _enterParrotMode();
+    // The parrot by a command (*76): # or *76 again goes back to the conference
+    bool _parrotByCommand = false;
+    // What the call had before it
+    uint32_t _parrotSavedMaxMs = 0;
+    // The start of a *76 in the parrot, and when its last digit came
+    std::string _parrotKeys;
+    uint64_t _parrotKeysMs = 0;
+    // Speech that was asked for in the parrot and isn't wanted any more
+    unsigned _ttsDiscard = 0;
+    bool _parrotExitKey(char symbol);
+    void _leaveParrotMode();
     void _processParrotAudio(const Message& msg);
     void _parrotAudioRateTick(uint32_t tickMs);
     void _parrotOneSecTick();

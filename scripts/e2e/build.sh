@@ -94,7 +94,7 @@ cc_test dtmf-decoder-test $C/tests/dtmf-decoder-test.cpp
     $(find $W/server-build/CMakeFiles/amp-server.dir -name '*.o' ! -path '*amp-server.dir/src/main.cpp.o') \
     $(sed 's/.* -o amp-server//' $W/server-build/CMakeFiles/amp-server.dir/link.txt) > $W/dtmf-command-test-build.log 2>&1 \
     || { echo "dtmf-command-test build failed"; grep -E "error|undefined" $W/dtmf-command-test-build.log | head; exit 1; }; cd $W/hub; }
-cc_test speech-service-test $C/tests/speech-service-test.cpp $C/SpeechService.cpp $C/Loudness.cpp $C/ThreadUtil.cpp $C/Message.cpp $C/IAX2Util.cpp $TRANS $TOOLS itu-g711-codec/src/codec.cpp $C/Resampler.cpp $CMSIS
+cc_test speech-service-test $C/tests/speech-service-test.cpp $C/SpeechService.cpp $C/SpeechEnginesLinux.cpp $C/Loudness.cpp $C/ThreadUtil.cpp $C/Message.cpp $C/IAX2Util.cpp $TRANS $TOOLS itu-g711-codec/src/codec.cpp $C/Resampler.cpp $CMSIS
 cc_test squelch-trim-test $C/tests/squelch-trim-test.cpp $C/SquelchTrim.cpp $C/PlaybackQueue.cpp $C/AudioFile.cpp itu-g711-codec/src/codec.cpp $C/NodeCommands.cpp $C/NodeLists.cpp $TOOLS
 cc_test call-test $C/tests/call-test.cpp $IAX $TRANS $TOOLS itu-g711-codec/src/codec.cpp $CMSIS
 cc_test parrot-listen-test $C/tests/parrot-listen-test.cpp $IAX $TRANS $TOOLS itu-g711-codec/src/codec.cpp $CMSIS

@@ -128,8 +128,13 @@ void ConfigPoller::_populateDefaults(json& j) {
     setDefault(j, "speechMessages", "0");
     setDefault(j, "speechDuck", "9");
     setDefault(j, "speechHold", "0");
+#ifdef _WIN32
+    setDefault(j, "speechEngine", "sapi");
+    setDefault(j, "speechAccent", "");
+#else
     setDefault(j, "speechEngine", "espeak");
     setDefault(j, "speechAccent", "en-gb");
+#endif
     setDefault(j, "speechVoice", "");
     setDefault(j, "speechRate", "220");
     setDefault(j, "speechPitch", "50");

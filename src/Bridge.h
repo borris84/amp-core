@@ -776,7 +776,8 @@ private:
     // ended a call);
     uint64_t _lastCallListChangeMs;
 
-    std::vector<int> _parrotLevelThresholds;
+    // (what the original parrot has: very high, high, good and low, from the peak in dBFS)
+    std::vector<int> _parrotLevelThresholds = { -2, -5, -9, -12 };
     bool _parrotLevelFromAverage = false;
     unsigned _parrotMinRecordMs = 1000;
     bool _parrotStreamGreetings = false;

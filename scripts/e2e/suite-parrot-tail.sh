@@ -16,7 +16,7 @@ run() {
     echo "==== Audio in bursts of ${1} ms"
     STREAM_CALLERS_PORT_BASE=$PORT STREAM_CALLERS_BURST_MS=$1 STREAM_CALLERS_RX_BUCKET_MS=100 STREAM_CALLERS_ALLOW_END=1 \
         STREAM_CALLERS_SCRIPT="0:1:talk=off,0:2:talk=off,0:3:talk=off,22:1:talk=on,25:1:freq=900,25.5:1:talk=off" \
-        $CALLERS 127.0.0.1:4570/999999 42 500,700,900 0.2 > $LOG/callers-$1.log 2>&1
+        $CALLERS 127.0.0.1:4570/999999 60 500,700,900 0.2 > $LOG/callers-$1.log 2>&1
     grep -E "Record (start|end)|Recorded to the end|Recording to play" $LOG/node.log | tail -4 | cut -c1-120 | sed 's/^/  log: /'
     python3 - $LOG/callers-$1.log <<'PY' || fail
 import sys

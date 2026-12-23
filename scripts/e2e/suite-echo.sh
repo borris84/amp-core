@@ -80,4 +80,12 @@ grep -E "parrot|real time echo|echoing" $LOG/node.log | cut -c1-120 | sed 's/^/ 
 grep -q "echoing (jitter buffer 60 ms)" $LOG/node.log && echo "  ok   echoing" || fail
 delay 22 25 && echo "  ok   comes straight back" || fail
 grep -q "leaving the real time echo" $LOG/node.log && echo "  ok   6 again: back to the parrot" || fail
+stop_node
+
+echo "==== The hub's parrot says the level, and # goes back to the conference"
+start_node $HUB
+listen "1:1:dtmf=*76,20:1:talk=on,23:1:talk=off,36:1:dtmf=#" 41
+grep -E 'TTS request: "Peak is .*Average is .*Level is (very )?(high|good|low)\.' $LOG/node.log | tail -1 | cut -c1-160
+grep -qE 'TTS request: "Peak is .*Average is .*Level is (very )?(high|good|low)\.' $LOG/node.log && echo "  ok   peak, average, level" || { grep "TTS request" $LOG/node.log; fail; }
+grep -q "leaving the parrot" $LOG/node.log && grep -q 'TTS request: "Parrot off."' $LOG/node.log && echo "  ok   # leaves the parrot" || fail
 finish

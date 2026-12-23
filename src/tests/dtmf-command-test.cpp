@@ -511,6 +511,81 @@ int main(int, const char**) {
     }
     CHECK(bus.said_n == 3);
 
+    // The parrot, and out of it with # or *76
+    bridge.setRadioSpeech({ .on = true });
+    for (const char* out : { "#", "*76", "6#", "6*76", "4*76", "4#" }) {
+        answered();
+        settle();
+        quiet();
+        dial(RADIO, 1, "*76");
+        for (int i = 0; i < 20; i++)
+            tick();
+        CHECK(said("Parrot connected"));
+        // In it, the conference isn't heard
+        run(40, true);
+        CHECK(talkHigh < 50);
+        quiet();
+        dial(RADIO, 1, out);
+        // (what the parrot was saying comes now: it isn't heard)
+        speak(20);
+        run(60, true);
+        CHECK(near(talkLow, 6000) && speechHigh < 50);
+        wait(3);
+        CHECK(said("Parrot off."));
+        speak(0);
+        settle();
+        // Commands work again
+        next();
+        dial(RADIO, 1, "*355555");
+        wait(4);
+        CHECK(bus.called == "55555 ");
+        fail("55555");
+        wait(1);
+    }
+    // Its sounds: 1 a sweep, 2 a tone and 3 white noise (5 s)
+    for (const char* key : { "1", "2", "3" }) {
+        answered();
+        settle();
+        dial(RADIO, 1, "*76");
+        run(10, false);
+        speak(0);
+        run(250, false);
+        speak(0);
+        run(20, false);
+        dial(RADIO, 1, key);
+        int loud = 0;
+        for (int i = 0; i < 400; i++) {
+            bus.heard.clear();
+            tick();
+            double sum = 0;
+            for (int16_t v : bus.heard)
+                sum += (double)v * v;
+            loud += !bus.heard.empty() && sqrt(sum / bus.heard.size()) > 3000;
+        }
+        cout << "parrot " << key << ": " << loud * 20 << " ms of sound" << endl;
+        CHECK(loud > 200);
+        dial(RADIO, 1, "#");
+        run(200, false);
+    }
+    // One that the parrot has: 7 isn't taken for the end of anything
+    answered();
+    quiet();
+    dial(RADIO, 1, "*76");
+    dial(RADIO, 1, "*71");
+    run(40, true);
+    CHECK(talkHigh < 50);
+    dial(RADIO, 1, "#");
+    // Without speech, a tone
+    answered();
+    bridge.setRadioSpeech({ });
+    wait(3);
+    next();
+    dial(RADIO, 1, "*76");
+    wait(1);
+    dial(RADIO, 1, "#");
+    wait(3);
+    CHECK(bus.tones == "450 ");
+
     cout << (failures ? "FAILED" : "DTMF command tests passed") << endl;
     return failures ? 1 : 0;
 }

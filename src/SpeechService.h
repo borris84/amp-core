@@ -36,7 +36,7 @@ class Log;
     namespace amp {
 
 /**
- * Speech for small computers (Linux only): what the Bridge asks for (TTS_REQ) is
+ * Speech for small computers: what the Bridge asks for (TTS_REQ) is
  * spoken by one of a few light engines, each a program of its own that is started
  * for every piece of speech, at a low priority and with limits on its time and 
  * memory, so that nothing that goes wrong in it reaches this program:
@@ -45,6 +45,10 @@ class Log;
  *   tgsb     TGSpeechBox (built with amp-server)        AMP_TGSB, /usr/bin/amp-server-tgsb,
  *            its language packs                         AMP_TGSB_PACKS, /usr/share/ampersand/amp-server/tgsb
  *   dectalk  DECtalk (only if it was installed)         AMP_DECTALK_DIR, /usr/local/lib/ampersand-dectalk
+ *
+ * On Windows there is one engine, in this program: 
+ *
+ *   sapi     The voices that are installed in Windows
  */
 class SpeechService : public MessageConsumer {
 public:
@@ -90,9 +94,11 @@ public:
     /** 
      * The letters of what is spelled (ex: "K A 1 A B C"; not the one in "a dog") as the 
      * engine needs them to say their names, whatever is next to them.
-     * @param dectalk For DECtalk (all letters, as phonemes); otherwise for eSpeak NG (only A)
+     * @param letters For DECtalk they are phonemes, for SAPI they get its <spell>, and for
+     * eSpeak NG only A is changed
      */
-    static std::string spellLetters(const std::string& text, bool dectalk);
+    enum class Letters { ESPEAK, DECTALK, SAPI };
+    static std::string spellLetters(const std::string& text, Letters letters);
 
     // ----- MessageConsumer ----------------------------------------------------
 

@@ -85,6 +85,12 @@
 .platform-windows .linux-only, .platform-windows .linux-only-section {
     display: none;
 }
+.windows-only {
+    display: none;
+}
+.platform-windows .windows-only {
+    display: contents;
+}
 
         </style>
     </head>
@@ -306,13 +312,14 @@
 
                 </div>
                 <!-- Speech -->
-                <div class="form2 linux-only-section" role="group" aria-labelledby="speech-heading">
+                <div class="form2" role="group" aria-labelledby="speech-heading">
                     <h2 id="speech-heading" class="section-heading">Speech</h2>
-                    <p class="section-note" id="speech-note">Your radio says which nodes connect and
+                    <p class="section-note" id="speech-note"><span class="linux-only">Your 
+                    radio says</span><span class="windows-only">You hear</span> which nodes connect and
                     disconnect, when a connection fails, and when command mode starts and ends. It isn't
                     sent to the nodes you are connected to.</p>
 
-                    <label for="config_speechEnable">Speech On The Radio:</label>
+                    <label for="config_speechEnable">Speech<span class="linux-only"> On The Radio</span>:</label>
                     <span><input type="checkbox" id="config_speechEnable" name="speechEnable" aria-describedby="speech-note"/></span>
 
                     <label for="config_speechAnnounce">Announce Connections:</label>
@@ -332,8 +339,8 @@
 
                     <label for="config_speechMessages">Read Text Messages:</label>
                     <span><input type="checkbox" id="config_speechMessages" name="speechMessages" aria-describedby="speech-messages-note"/></span>
-                    <p class="section-note" id="speech-messages-note">From connected nodes, and EchoLink chat. 
-                    Your radio transmits whatever they send.</p>
+                    <p class="section-note" id="speech-messages-note">From connected nodes<span class="linux-only">, and
+                    EchoLink chat. Your radio transmits whatever they send</span>.</p>
 
                     <label for="config_speechDuck">Lower Speech While Someone Talks (dB, 0 to 40):</label>
                     <input type="number" id="config_speechDuck" name="speechDuck" min="0" max="40"/>
@@ -344,8 +351,10 @@
                     <label for="config_speechEngine">Speech Engine:</label>
                     <select id="config_speechEngine" name="speechEngine"></select>
 
-                    <label for="config_speechAccent">Accent:</label>
-                    <select id="config_speechAccent" name="speechAccent"></select>
+                    <div class="linux-only">
+                        <label for="config_speechAccent">Accent:</label>
+                        <select id="config_speechAccent" name="speechAccent"></select>
+                    </div>
 
                     <label for="config_speechVoice">Voice:</label>
                     <select id="config_speechVoice" name="speechVoice"></select>

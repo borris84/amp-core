@@ -85,10 +85,13 @@ namespace kc1fsz {
 // These things are used in global space because of large stack consumption
 static std::random_device rd;
 static std::mt19937 gen(rd());
-// A vector that holds 2 seconds of pre-made white noise
+// A vector that holds 5 seconds of pre-made white noise
 static std::vector<PCM16Frame> whiteNoise;
 
 void BridgeCall::initializeWhiteNoise() {
+
+    if (!whiteNoise.empty())
+        return;
 
     // Generates float values in the range [-1.0, 1.0).
     std::uniform_real_distribution<float> dist(-1.0f, 1.0f);
@@ -374,6 +377,9 @@ void BridgeCall::reset() {
     _loopSinceMs = 0;
     _loopToldMs = 0;
     _ttsOutstanding = 0;
+    _ttsDiscard = 0;
+    _parrotByCommand = false;
+    _parrotKeys.clear();
     _overFrames = 0;
     _sayWaiting.clear();
     _speechGain = 1.0f;
@@ -652,7 +658,8 @@ void BridgeCall::consume(const Message& frame) {
         PayloadDtmfPress* payload = (PayloadDtmfPress*)frame.body();
         char symbol = (char)payload->symbol;
 
-        if (_mode == Mode::PARROT) {
+        if (_parrotByCommand && _parrotExitKey(symbol)) {
+        } else if (_mode == Mode::PARROT) {
             // Anything else stops the calibration tone
             if (_calTone && symbol != '4')
                 _stopCalTone(true);
@@ -909,6 +916,16 @@ void BridgeCall::_signalTalker() {
 
 void BridgeCall::_processTTSAudio(const Message& frame) {
 
+    // Speech from before the parrot was left
+    if (_ttsDiscard > 0) {
+        if (frame.getType() == Message::Type::TTS_END) {
+            _ttsDiscard--;
+            if (_ttsOutstanding > 0)
+                _ttsOutstanding--;
+        }
+        return;
+    }
+
     // Anything that comes back from TTS goes to the play queue without
     // regard for state/mode.
     if (frame.getType() == Message::Type::TTS_AUDIO) {
@@ -977,7 +994,7 @@ void BridgeCall::_sayTick() {
     }
     // (speech that never came doesn't hold up the rest)
     if (_ttsOutstanding > 0 && _clock->timeMs() > _ttsAskedMs + SAY_MAX_WAIT_MS)
-        _ttsOutstanding = 0;
+        _ttsOutstanding = _ttsDiscard = 0;
     // One at a time, so that the ones after it wait again if someone transmits
     if (_ttsOutstanding > 0 || !_playQueue.empty() || _bridge->_speechMustWait())
         return;
@@ -1167,6 +1184,9 @@ void BridgeCall::_processDtmfCommand(const string& cmd) {
         
         _log->info("DTMF request for parrot");
 
+        _parrotByCommand = true;
+        _parrotSavedMaxMs = _callMaxDurationMs;
+        _parrotKeys.clear();
         _enterParrotMode();
     }
     else {
@@ -1395,6 +1415,62 @@ void BridgeCall::_toneAudioRateTick(uint32_t tickMs) {
 void BridgeCall::_enterParrotMode() {
     _mode = Mode::PARROT;
     _parrotState = ParrotState::CONNECTED;
+}
+
+/** 
+ * A digit in the parrot that somebody went to with *76. 
+ * @returns True if it was part of leaving it (# or *76), and isn't one of the parrot's
+ */
+bool BridgeCall::_parrotExitKey(char symbol) {
+    if (_mode != Mode::PARROT && _mode != Mode::LISTEN && _mode != Mode::ECHO)
+        return false;
+    const uint64_t now = _clock->timeMs();
+    if (now > _parrotKeysMs + DTMF_WINDOW_MS)
+        _parrotKeys.clear();
+    _parrotKeysMs = now;
+    if (symbol == '#') {
+        _leaveParrotMode();
+        return true;
+    }
+    _parrotKeys = symbol == '*' ? string("*") : _parrotKeys + symbol;
+    if (_parrotKeys == "*76") {
+        _leaveParrotMode();
+        return true;
+    }
+    if (_parrotKeys == "*" || _parrotKeys == "*7")
+        return true;
+    _parrotKeys.clear();
+    return false;
+}
+
+void BridgeCall::_leaveParrotMode() {
+    _log->info("Call %u/%d leaving the parrot", _lineId, _callId);
+    if (_mode == Mode::ECHO)
+        _endEcho();
+    _listenJoined = false;
+    _parrotByCommand = false;
+    _parrotKeys.clear();
+    // Whatever it was doing
+    _parrotState = ParrotState::NONE;
+    _stopSummary();
+    _calTone = _calToneStopping = false;
+    _scheduledAudio = nullptr;
+    _captureQueue = std::queue<PCM16Frame>();
+    _captureQueueDepth = 0;
+    _playQueue = std::queue<PCM16Frame>();
+    _ttsDiscard = _ttsOutstanding;
+    setOutputTalkerId("");
+    _callMaxDurationMs = _parrotSavedMaxMs;
+    _enterNormalMode();
+    _countCommand("*76");
+    // (the radio's own has a tone if there is no speech)
+    if (_isRadio()) {
+        _lastDtmfRxMs = _clock->timeMs();
+        _commandToneHz = 450;
+        _commandToneMs = 200;
+        _commandSay = "Parrot off.";
+    } else
+        requestTTS("Parrot off.");
 }
 
 // ===== Parrot Listen Channel ================================================

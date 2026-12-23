@@ -124,12 +124,14 @@ int main(int, const char**) {
     }
 
     // What is spelled
-    CHECK(S::spellLetters("K A 1 A B C, Node 4 5, connected.", false) == "K eh 1 eh B C, Node 4 5, connected.");
-    CHECK(S::spellLetters("W 1 A connected. A dog and A. B", false) == "W 1 eh connected. A dog and A. B");
-    CHECK(S::spellLetters("A", false) == "A" && S::spellLetters("", true) == "" && 
-        S::spellLetters("N 2 D Y A", false) == "N 2 D Y eh");
-    CHECK(S::spellLetters("W 6 E K connected. A dog, Node 4 5", true) == 
+    CHECK(S::spellLetters("K A 1 A B C, Node 4 5, connected.", S::Letters::ESPEAK) == "K eh 1 eh B C, Node 4 5, connected.");
+    CHECK(S::spellLetters("W 1 A connected. A dog and A. B", S::Letters::ESPEAK) == "W 1 eh connected. A dog and A. B");
+    CHECK(S::spellLetters("A", S::Letters::ESPEAK) == "A" && S::spellLetters("", S::Letters::DECTALK) == "" && 
+        S::spellLetters("N 2 D Y A", S::Letters::ESPEAK) == "N 2 D Y eh");
+    CHECK(S::spellLetters("W 6 E K connected. A dog, Node 4 5", S::Letters::DECTALK) == 
         "[d'ahbelyxuw] 6 ['iy] [k'ey] connected. A dog, Node 4 5");
+    CHECK(S::spellLetters("W 6 E K connected. A dog &amp; Node 4 5", S::Letters::SAPI) == 
+        "<spell>W</spell> 6 <spell>E</spell> <spell>K</spell> connected. A dog &amp; Node 4 5");
     CHECK(S::spellCalls("CQ de W6EK, KA1ABC and 2E0ABC. MP3 B2 508429 w6ek W6EKLMNO") == 
         "CQ de W 6 E K, K A 1 A B C and 2 E 0 A B C. MP3 B2 508429 w6ek W6EKLMNO");
     CHECK(S::spellCalls("") == "" && S::spellCalls("N2DYI") == "N 2 D Y I");

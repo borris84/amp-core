@@ -62,6 +62,8 @@ Bridge::Bridge(Log& log, Log& traceLog, Clock& clock, MessageConsumer& bus,
     for (unsigned i = 0; i < callSpaceLen; i++)
         callSpace[i].init(this, &log, &traceLog, &clock, &_bus, 
             _lineId, i + 2, _ttsLineId, _netTestLineId, netTestBindAddr);
+    // (for the parrot's DTMF 3)
+    BridgeCall::initializeWhiteNoise();
 }
 
 void Bridge::reset() {
