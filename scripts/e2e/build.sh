@@ -88,6 +88,12 @@ cc_test caller-languages-test $C/tests/caller-languages-test.cpp $C/CallCountrie
 cc_test poker-test $C/tests/poker-test.cpp $C/Poker.cpp $C/NodeStats.cpp $C/ThreadUtil.cpp $IAX $TRANS $TOOLS itu-g711-codec/src/codec.cpp $CMSIS
 cc_test wav-archive-test $C/tests/wav-archive-test.cpp $C/WavArchive.cpp $TOOLS
 cc_test node-archive-test $C/tests/node-archive-test.cpp $C/NodeArchive.cpp $C/WavArchive.cpp $C/StreamMixer.cpp $C/Resampler.cpp $TOOLS $CMSIS
+cc_test dtmf-decoder-test $C/tests/dtmf-decoder-test.cpp
+# (a whole Bridge: everything in amp-server but its main())
+[ -d /server ] && { cd $W/server; c++ -std=c++23 -O2 -Wall $INC -o $W/bin/dtmf-command-test $C/tests/dtmf-command-test.cpp \
+    $(find $W/server-build/CMakeFiles/amp-server.dir -name '*.o' ! -path '*amp-server.dir/src/main.cpp.o') \
+    $(sed 's/.* -o amp-server//' $W/server-build/CMakeFiles/amp-server.dir/link.txt) > $W/dtmf-command-test-build.log 2>&1 \
+    || { echo "dtmf-command-test build failed"; grep -E "error|undefined" $W/dtmf-command-test-build.log | head; exit 1; }; cd $W/hub; }
 cc_test squelch-trim-test $C/tests/squelch-trim-test.cpp $C/SquelchTrim.cpp $C/PlaybackQueue.cpp $C/AudioFile.cpp itu-g711-codec/src/codec.cpp $C/NodeCommands.cpp $C/NodeLists.cpp $TOOLS
 cc_test call-test $C/tests/call-test.cpp $IAX $TRANS $TOOLS itu-g711-codec/src/codec.cpp $CMSIS
 cc_test parrot-listen-test $C/tests/parrot-listen-test.cpp $IAX $TRANS $TOOLS itu-g711-codec/src/codec.cpp $CMSIS

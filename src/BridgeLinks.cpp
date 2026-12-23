@@ -275,6 +275,7 @@ string Bridge::ilink(unsigned function, const string& arg) {
         return "The target is too long.\n";
     if (node == _nodeNumber)
         return "That is this node.\n";
+    _lastLinkNode = node;
 
     // Disconnect
     if (f == 1) {
@@ -371,6 +372,75 @@ string Bridge::runFunction(const string& digits) {
         d.find_first_not_of("0123456789", 2) == string::npos)
         return ilink(d[1] - '0', d.substr(2));
     return "Function " + digits + " isn't supported (*1, *2, *3 and *71 with a node).\n";
+}
+
+string Bridge::sendDtmf(const string& node, const string& digits) {
+    // (nodes on the network: the radio, EchoLink stations and so on don't take these)
+    const BridgeCall* to = nullptr;
+    string found;
+    unsigned others = 0;
+    for (unsigned i = 0; i < _calls.size(); i++) {
+        const BridgeCall& c = _calls[i];
+        if (!c.isActive() || c.getLineId() != _networkDestLineId || c.isTrunkChannel())
+            continue;
+        const string n = c.getRemoteNodeNumber();
+        if (node.empty() ? to == nullptr : n == node) {
+            to = &c;
+            found = n;
+        }
+        else
+            others++;
+    }
+    if (node.empty() && others > 0)
+        return "Nothing was sent: more than one node is connected, choose which one.\n";
+    if (!to)
+        return node.empty() ? "" : "Nothing was sent: node " + node + " isn't connected (or doesn't take DTMF).\n";
+    for (char d : digits) {
+        PayloadDtmfGen payload = { .symbol = d };
+        MessageWrapper msg(Message::Type::SIGNAL, Message::SignalType::DTMF_GEN, 
+            sizeof(payload), (const uint8_t*)&payload, 0, _clock.time());
+        msg.setSource(_lineId, Message::UNKNOWN_CALL_ID);
+        msg.setDest(to->getLineId(), to->getCallId());
+        _bus.consume(msg);
+    }
+    return "Sent " + digits + " to " + found + ".\n";
+}
+
+bool Bridge::isNodeConnected(const string& node) const {
+    for (unsigned i = 0; i < _calls.size(); i++)
+        if (_calls[i].isActive() && _calls[i].getLineId() == _networkDestLineId && 
+            _calls[i].getRemoteNodeNumber() == node)
+            return true;
+    return false;
+}
+
+string Bridge::lastLinkNode() const {
+    if (!_lastLinkNode.empty())
+        return _lastLinkNode;
+    string only;
+    for (unsigned i = 0; i < _calls.size(); i++) {
+        const BridgeCall& c = _calls[i];
+        if (!c.isActive() || c.getLineId() != _networkDestLineId || c.isTrunkChannel())
+            continue;
+        if (!only.empty())
+            return "";
+        only = c.getRemoteNodeNumber();
+    }
+    return only;
+}
+
+string Bridge::commandNode(const string& digits) const {
+    const string node = digits == "0" ? lastLinkNode() : digits;
+    if (!isNodeConnected(node))
+        return "";
+    for (unsigned i = 0; i < _calls.size(); i++) {
+        const BridgeCall& c = _calls[i];
+        const string n = c.getRemoteNodeNumber();
+        if (c.isActive() && c.getLineId() == _networkDestLineId && n.size() > digits.size() && 
+            n.starts_with(digits))
+            return "";
+    }
+    return node;
 }
 
 bool Bridge::_dtmfLinkAllowed(const BridgeCall& call) const {

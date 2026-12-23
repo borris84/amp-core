@@ -466,6 +466,11 @@ void Bridge::consume(const Message& msg) {
             assert(msg.size() == sizeof(payload));
             memcpy(&payload, msg.body(), sizeof(payload));
 
+            // (Connect on the web page doesn't come through ilink())
+            if (payload.originated && !payload.permanent && !payload.trunk && 
+                msg.getSourceBusId() == _networkDestLineId)
+                _lastLinkNode = payload.remoteNumber;
+
             _log.info("Call %u:%u started node %s CODEC %016llX, jb bypass %d, echo %d, echo gain %f (dB), IP validated %d", 
                 msg.getSourceBusId(),
                 msg.getSourceCallId(), 

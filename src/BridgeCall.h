@@ -442,6 +442,14 @@ private:
 
     // Used to gather DTMF symbols from the peer
     std::string _dtmfAccumulator;
+    // Command mode (*4, only the radio): the node that the digits go to, until #
+    std::string _commandNode;
+    // The tone about it, once no more digits come (the programs with a radio have no speech).
+    // 0: none
+    unsigned _commandToneHz = 0;
+    unsigned _commandToneMs = 0;
+    bool _isRadio() const;
+    void _commandMode(const std::string& node);
     // The last time a DTMF symbol was received
     uint64_t _lastDtmfRxMs;
 

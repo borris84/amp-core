@@ -24,7 +24,7 @@
 #include <string>
 #include <vector>
 
-#include "kc1fsz-tools/DTMFDetector2.h"
+#include "DtmfDecoder.h"
 
 #include "Line.h"
 
@@ -176,7 +176,7 @@ private:
     std::string _rxTalkerSent;
     uint64_t _lastTalkerSentMs = 0;
     std::string _lastRxInfoLogged;
-    DTMFDetector2 _dtmfDetector;
+    amp::DtmfDecoder _dtmfDecoder;
     std::string _lastStranger;
 
     // Sending

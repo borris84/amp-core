@@ -134,7 +134,6 @@ LineRadio::LineRadio(Log& log, Clock& clock, MessageConsumer& captureConsumer,
     _signalDestLineId(signalDestLineId),
     _networkDestLineId(networkDestLineId),
     _startTimeMs(_clock.time()),
-    _dtmfDetector(clock, BLOCK_SIZE_8K / 2),
     _injectTonePhi(0),
     _playState(&_clock, PlayState::STATE_IDLE) {
 
@@ -486,7 +485,9 @@ void LineRadio::_processCapturedAudio(const int16_t* pcm48k_1, unsigned frameLen
 
         // Here is where distribution of the new block through the rest of the system happens
         // (the levels above, and DTMF, are of the audio as it was received)
-        if (_captureFilter) {
+        if (_dtmfMuted) {
+        }
+        else if (_captureFilter) {
             int16_t filtered[BLOCK_SIZE_48K];
             memcpy(filtered, activeFrame.data(), sizeof(filtered));
             _captureFilter->process(filtered, BLOCK_SIZE_48K);
@@ -579,30 +580,30 @@ void LineRadio::_detectDTMF(const int16_t* block, unsigned blockLen) {
     assert(_resampler.getOutBlockSize() == BLOCK_SIZE_8K);
     _resampler.resample(block, blockLen, pcm8k, BLOCK_SIZE_8K);
 
-    // Check for DTMF signaling. The detector
-    // is configured for a frame size of 80 (10ms) so we
-    // pass the audio in two pieces.
-    _dtmfDetector.processBlock(pcm8k);
-    _dtmfDetector.processBlock(pcm8k + (BLOCK_SIZE_8K / 2));
-
-    // #### TEMP
-    //ofstream captureFile("./audio.raw", std::ios::app | std::ios::binary);
-    //captureFile.write((const char*)pcm8k, BLOCK_SIZE_8K * sizeof(int16_t));
-
     // #### TODO: COME UP WITH A WAY TO SILENCE THE DTMF
 
-    if (_dtmfDetector.isDetectionPending()) {
+    for (unsigned i = 0; i < BLOCK_SIZE_8K; i += amp::DtmfDecoder::BLOCK) {
 
-        DTMFDetector2::Detection det = _dtmfDetector.popDetection();
-        _log.info("DTMF %c %d %d", det.vsc.symbol, det.vsc.combPower, det.vsc.signalThresholdPower);
+        const char symbol = _dtmfDecoder.process(pcm8k + i);
+        if (!symbol)
+            continue;
+        _log.info("DTMF %c (low tone %.0f dB, high tone %.0f dB)", symbol, 
+            _dtmfDecoder.getLowDb(), _dtmfDecoder.getHighDb());
 
         PayloadDtmfPress payload;
-        payload.symbol = det.vsc.symbol;
+        payload.symbol = symbol;
         MessageWrapper msg(Message::Type::SIGNAL, Message::SignalType::DTMF_PRESS, 
             sizeof(payload), (const uint8_t*)&payload, 0, _clock.time());
         msg.setSource(_busId, _callId);
         msg.setDest(_destBusId, _destCallId);
         _captureConsumer.consume(msg);
+
+        if (_dtmfMute && !_dtmfMuted) {
+            _log.info("DTMF: nothing more of this transmission is sent");
+            _dtmfMuted = true;
+            // To the others it ends here
+            _sendSignal(Message::SignalType::RADIO_UNKEY, 0, 0);
+        }
     }
 }
 
@@ -691,6 +692,7 @@ void LineRadio::_setCosStatus(bool cosActive) {
 
         _log.info("COS active");
         _cosActive = true;    
+        _dtmfMuted = false;
 
         _startTrimActive = false;
         _startTrimPending = _startTrimMs > 0;

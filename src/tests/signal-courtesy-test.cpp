@@ -253,6 +253,7 @@ public:
     int hz() const { return samples ? (int)std::lround(crossings / 2.0 / (samples / 48000.0)) : 0; }
     int ms() const { return samples / 48; }
     /** As the sound device does it: 20 ms of received audio, all of one value. */
+    void hearBlock(const int16_t* block) { _processCapturedAudio(block, 960); }
     void hear(int16_t value) { 
         vector<int16_t> block(960, value); 
         _processCapturedAudio(block.data(), 960); 
@@ -460,6 +461,56 @@ static void startTrimTest(Log& log) {
             }
 }
 
+/** Once a DTMF digit is heard, nothing more of that transmission is sent. */
+static void dtmfMuteTest(Log& log) {
+    struct Out : public MessageConsumer {
+        void consume(const Message& m) override {
+            if (m.getType() == Message::Type::AUDIO) blocks++;
+            else if (m.isSignal(Message::SignalType::DTMF_PRESS)) digits += (char)((const PayloadDtmfPress*)m.body())->symbol;
+            else if (m.isSignal(Message::SignalType::RADIO_UNKEY)) { if (!unkeys++) blocksAtUnkey = blocks; }
+        }
+        unsigned blocks = 0, unkeys = 0, blocksAtUnkey = 0;
+        string digits;
+    };
+    for (bool mute : { false, true })
+        for (unsigned delay : { 0, 100 }) {
+            FakeClock clock;
+            Out out;
+            FakeRadio radio(log, clock, out);
+            radio.setDtmfMute(mute);
+            radio.setCaptureDelay(delay);
+            double t = 0;
+            auto hear = [&](double low, double high, unsigned blocks) {
+                for (unsigned b = 0; b < blocks; b++) {
+                    int16_t pcm[960];
+                    for (int16_t& s : pcm) {
+                        s = (int16_t)(6000 * (sin(6.283185307 * low * t) + sin(6.283185307 * high * t)));
+                        t += 1.0 / 48000;
+                    }
+                    clock.us += 20000; radio.hearBlock(pcm); radio.audioRateTick(clock.time());
+                }
+            };
+            // Twice: the mute is for one transmission
+            for (int tx = 0; tx < 2; tx++) {
+                out = Out();
+                radio.consume(MessageEmpty::signal(Message::SignalType::COS_ON));
+                hear(300, 400, 25);                                             // voice
+                hear(697, 1477, 5); hear(0, 0, 5); hear(770, 1336, 5);          // 3 5
+                hear(300, 400, 25);
+                radio.consume(MessageEmpty::signal(Message::SignalType::COS_OFF));
+                hear(0, 0, 5);
+                CHECK(out.digits == "35");
+                if (mute) {
+                    // What was before the digit, and at most 60 ms of it
+                    CHECK(out.blocks >= 25 && out.blocks <= 28);
+                    CHECK(out.unkeys >= 2 && out.blocksAtUnkey == out.blocks);
+                }
+                else 
+                    CHECK(out.blocks == 65);
+            }
+        }
+}
+
 /** What is received goes through the filter, which starts over with each transmission. */
 static void captureFilterTest(Log& log) {
     struct Half : public amp::AudioFilter {
@@ -495,6 +546,7 @@ int main(int, const char**) {
     courtesyTest(log);
     squelchTrimTest(log);
     startTrimTest(log);
+    dtmfMuteTest(log);
     captureFilterTest(log);
     cout << (failures ? "FAILED" : "signal and courtesy tests passed") << endl;
     return failures ? 1 : 0;

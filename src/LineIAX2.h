@@ -736,6 +736,8 @@ public:
         void setNetworkDelayEstimate(unsigned ms, bool first = false);
 
         void dtmfGen(Log& log, Clock& clock, LineIAX2& line, char symbol);
+        void dtmfText(Log& log, LineIAX2& line, char symbol);
+        unsigned dtmfSeq = 0;
     };
 
     friend class Call;

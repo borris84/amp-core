@@ -415,6 +415,8 @@ void BridgeCall::reset() {
     _outFramesInSpurt = 0;
 
     _dtmfAccumulator.clear();
+    _commandNode.clear();
+    _commandToneHz = 0;
     _lastDtmfRxMs = 0;
     _linkReport.clear();
     _linkReportOthers.clear();
@@ -720,10 +722,23 @@ void BridgeCall::consume(const Message& frame) {
                 _playQueue = std::queue<PCM16Frame>();
             }
         } else {
-            if (symbol == '*') 
-                _dtmfAccumulator.clear();
-            _dtmfAccumulator += symbol;
             _lastDtmfRxMs = _clock->timeMs();
+            if (!_commandNode.empty()) {
+                if (symbol == '#' || !_bridge->sendDtmf(_commandNode, string(1, symbol)).starts_with("Sent"))
+                    _commandMode("");
+            }
+            else {
+                if (symbol == '*') 
+                    _dtmfAccumulator.clear();
+                _dtmfAccumulator += symbol;
+                // *4 and a node: right away, so that what follows can go straight to it
+                if (_isRadio() && _dtmfAccumulator.starts_with("*4"))
+                    if (const string node = _bridge->commandNode(_dtmfAccumulator.substr(2)); !node.empty()) {
+                        _dtmfAccumulator.clear();
+                        _countCommand("*4");
+                        _commandMode(node);
+                    }
+            }
         }
     } 
     else if (frame.isSignal(Message::SignalType::CALL_LEVELS)) {
@@ -797,6 +812,23 @@ void BridgeCall::oneSecTick() {
 
     // (a trim that is changed is used from the next transmission)
     _applySquelchTrim();
+
+    // Command mode ends with the link, so that it can't start again by itself with the 
+    // next one
+    if (!_commandNode.empty() && !_bridge->isNodeConnected(_commandNode))
+        _commandMode("");
+    if (_commandToneHz && _clock->isPastWindow(_lastDtmfRxMs, 1000)) {
+        PayloadTone payload;
+        payload.freq = _commandToneHz;
+        payload.level = 0.5;
+        payload.durationMs = _commandToneMs;
+        MessageWrapper msg(Message::Type::SIGNAL, Message::SignalType::TONE, 
+            sizeof(payload), (const uint8_t*)&payload, 0, _clock->time());
+        msg.setSource(_bridgeLineId, _bridgeCallId);
+        msg.setDest(_lineId, _callId);
+        _sink->consume(msg);
+        _commandToneHz = 0;
+    }
 
     // Has a full DMTF sequence been collected?
     if (!_dtmfAccumulator.empty() && 
@@ -876,7 +908,49 @@ void BridgeCall::_processTTSAudio(const Message& frame) {
     }
 }
 
+bool BridgeCall::_isRadio() const {
+    return _lineId != _bridge->_networkDestLineId && _remoteNodeNumber == "radio";
+}
+
+/** @param node Empty: the end of it */
+void BridgeCall::_commandMode(const string& node) {
+    if (node.empty()) {
+        _log->info("Command mode off (%s)", _commandNode.c_str());
+        _commandToneHz = 450;
+    }
+    else {
+        _log->info("Command mode: DTMF goes to %s until #", node.c_str());
+        _bridge->_lastLinkNode = node;
+        // (as app_rpt's)
+        _commandToneHz = 900;
+    }
+    _commandToneMs = 200;
+    _commandNode = node;
+}
+
 void BridgeCall::_processDtmfCommand(const string& cmd) {
+
+    // The digits below are looked at from the second one on
+    if (cmd[0] != '*') {
+        _log->info("DTMF %s ignored (commands start with *)", cmd.c_str());
+        return;
+    }
+
+    if (_isRadio()) {
+        // (a node that is connected got its command mode when it was dialed)
+        if (cmd.starts_with("*4")) {
+            _log->info("DTMF %s: no such node is connected", cmd.c_str());
+            _commandToneHz = 250;
+            _commandToneMs = 600;
+            return;
+        }
+        // 0 is the last node, as in app_rpt
+        if (cmd == "*10" || cmd == "*20" || cmd == "*30")
+            if (const string node = _bridge->lastLinkNode(); !node.empty()) {
+                _processDtmfCommand(cmd.substr(0, 2) + node);
+                return;
+            }
+    }
 
     // Anything that isn't unrecognized counts as a command that was run
     if ((cmd.starts_with("*3") && cmd.length() > 2) || cmd.starts_with("*71") || 

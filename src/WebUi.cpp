@@ -340,6 +340,62 @@ void WebUi::uiThread(WebUi* ui, MessageConsumer* bus, CircularBuffer2Locked* log
         }
     });
 
+    // { "digits": "*70", "node": "" (the one that is connected, or this one if none is), 
+    //   "local" (this node) or a node number, "button": true (part of something longer) }
+    // -> { "ok": bool, "message": "..." }
+    svr.Post("/dtmf", [ui, bus](const httplib::Request& req, httplib::Response &res) {
+        json o;
+        o["ok"] = false;
+        try {
+            const json data = json::parse(req.body);
+            const string node = data.value("node", "");
+            const bool button = data.value("button", false);
+            string digits;
+            bool valid = true;
+            for (char c : data.value("digits", "")) {
+                if (isspace((unsigned char)c))
+                    continue;
+                digits += (char)toupper((unsigned char)c);
+                valid = valid && strchr("0123456789ABCD*#", digits.back());
+            }
+            string r;
+            if (digits.empty())
+                r = "Give the digits to send.";
+            else if (!valid || digits.size() > 40)
+                r = "Nothing was sent: only 0 to 9, A to D, * and #, up to 40.";
+            else {
+                if (node != "local" && ui->_actions)
+                    r = ui->_actions->sendDtmf(node, digits);
+                else if (node != "local" && !node.empty())
+                    r = "DTMF can't be sent to other nodes here.";
+                // For this node: as if its radio had received them
+                if (r.empty()) {
+                    // (# is the end of command mode)
+                    if (!button && digits[0] != '*' && digits != "#")
+                        r = node.empty() ? "Nothing was sent: no node is connected." :
+                            "Nothing was sent: commands for this node start with *.";
+                    else {
+                        for (char d : digits) {
+                            PayloadDtmfGen payload = { .symbol = d };
+                            MessageWrapper msg(Message::Type::SIGNAL, Message::SignalType::DTMF_GEN, 
+                                sizeof(payload), (const uint8_t*)&payload, 0, 0);
+                            msg.setDest(ui->_radioDestLineId, Message::UNKNOWN_CALL_ID);
+                            bus->consume(msg);
+                        }
+                        r = "Sent " + digits + " to this node.";
+                    }
+                }
+                trim(r);
+                ui->_log.info("Web page: %s", r.c_str());
+                o["ok"] = r.starts_with("Sent");
+            }
+            o["message"] = r;
+        } catch (const std::exception&) {
+            o["message"] = "That request isn't understood.";
+        }
+        res.set_content(o.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace), "application/json");
+    });
+
     // ------ Permanent links (ilink 13/12/11) ----------------------------------
 
     // { "available": true, "links": [ { "node", "mode" (T|R), "trunk", "target", "state" } ] }

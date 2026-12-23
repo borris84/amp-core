@@ -169,9 +169,7 @@ bool LineUsrp::parseSetInfo(const uint8_t* buf, unsigned len, Info& info) {
 
 LineUsrp::LineUsrp(Log& log, Clock& clock, unsigned busId, MessageConsumer& bus,
     unsigned destLineId)
-:   _log(log), _clock(clock), _busId(busId), _bus(bus), _destLineId(destLineId),
-    // (80 samples: 10 ms at 8 kHz, as LineRadio)
-    _dtmfDetector(clock, BLOCK_SIZE_8K / 2) {
+:   _log(log), _clock(clock), _busId(busId), _bus(bus), _destLineId(destLineId) {
 }
 
 LineUsrp::~LineUsrp() {
@@ -382,10 +380,9 @@ void LineUsrp::_onVoice(const Header& h, const uint8_t* pcm, unsigned len) {
             _clock.isPastWindow(_lastTalkerSentMs, TALKER_REFRESH_MS)))
             _sendTalkerId();
         if (_config.dtmf) {
-            _dtmfDetector.processBlock(samples);
-            _dtmfDetector.processBlock(samples + BLOCK_SIZE_8K / 2);
-            if (_dtmfDetector.isDetectionPending())
-                _dtmf(_dtmfDetector.popDetection().vsc.symbol);
+            for (unsigned i = 0; i < BLOCK_SIZE_8K; i += amp::DtmfDecoder::BLOCK)
+                if (const char symbol = _dtmfDecoder.process(samples + i))
+                    _dtmf(symbol);
         }
     }
     else if (len != 0)

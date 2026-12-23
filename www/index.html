@@ -141,28 +141,28 @@ Copyright (C) 2026, Patrick Perdue, N2DYI
 
 /* ----- Permanent Links ------ */
 
-#links-section h2 {
+#links-section h2, #dtmf-section h2 {
     font-size: 16px;
     margin: 1em 0 0.3em 0;
 }
-#links-section p {
+#links-section p, #dtmf-section p {
     margin: 0.3em 0;
 }
-#links-form {
+#links-form, #dtmf-form {
     margin: 0.5em 0;
 }
-#links-form label {
+#links-form label, #dtmf-form label {
     margin-left: 0.5em;
 }
 /* (as the input buttons) */
-#links-section button {
+#links-section button, #dtmf-section button {
     border: 1px solid white;
     font-weight: bold;
     color: white;
     padding: 3px;
 }
 /* (a darker green than the others: white on it is 5.5:1) */
-#links-section .green-button {
+#links-section .green-button, #dtmf-section .green-button {
     background-color: #187a18;
 }
 .links-table th:nth-child(1), .links-table td:nth-child(1) {
@@ -334,6 +334,24 @@ Copyright (C) 2026, Patrick Perdue, N2DYI
                 <input class="green-button" id="tone-button" value="Tone" type="submit" data-user-info='{ "action": "tone" }'/></td>
                 -->
             </form>
+            <!-- DTMF: a whole string at once, and where the pad above sends to -->
+            <section id="dtmf-section" aria-labelledby="dtmf-heading">
+                <h2 id="dtmf-heading">Send DTMF</h2>
+                <form id="dtmf-form">
+                    <label for="dtmf-digits">Digits:</label>
+                    <input id="dtmf-digits" name="digits" type="text" maxlength="40" autocomplete="off" 
+                        autocapitalize="characters" spellcheck="false"/>
+                    <label for="dtmf-node">Send to:</label>
+                    <select id="dtmf-node" name="node" aria-describedby="dtmf-note">
+                        <option value="">Connected node</option>
+                        <option value="local">This node</option>
+                    </select>
+                    <button class="green-button" id="dtmf-send-button" type="submit">Send DTMF</button>
+                </form>
+                <p id="dtmf-note">The DTMF buttons go to the same place. Connected node is the one 
+                that is linked, or this node if there is none.</p>
+                <div id="dtmf-status" role="status" aria-live="polite"></div>
+            </section>
             <!-- Permanent links (shown when the program has a links file) -->
             <section id="links-section" aria-labelledby="links-heading" hidden>
                 <h2 id="links-heading">Permanent Links</h2>
@@ -532,7 +550,51 @@ function statusRender(data) {
                 tbody.appendChild(makeCallRow(c));
         }
     }
+    dtmfNodesRender(data["calls"] || []);
     lastStatusUpdateMs = data["stamp"];
+}
+
+// ----- DTMF -------------------------------------------------------------------
+
+// The nodes that are connected, after the two choices that are always there. Only what
+// is different changes, and the one that is chosen stays (a command must not go to 
+// another node because the one it was for has just left).
+function dtmfNodesRender(calls) {
+    const select = document.getElementById("dtmf-node");
+    const nodes = new Set(calls.filter(c => !c["permanent"]).map(c => c["remoteNode"]));
+    for (const o of [...select.options].slice(2)) {
+        const there = nodes.delete(o.value);
+        const text = o.value + (there ? "" : " (not connected)");
+        if (!there && !o.selected)
+            o.remove();
+        else if (o.textContent != text)
+            o.textContent = text;
+    }
+    for (const n of nodes)
+        select.add(new Option(n, n));
+}
+
+async function dtmfSend(digits, button) {
+    const status = document.getElementById("dtmf-status");
+    let message;
+    let ok = false;
+    try {
+        const response = await fetch('dtmf', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ "digits": digits, "button": button,
+                "node": document.getElementById("dtmf-node").value })
+        });
+        const data = await response.json();
+        message = data["message"];
+        ok = data["ok"];
+    } catch (error) {
+        message = "Nothing was sent: " + error.message;
+    }
+    // (cleared first, so that the same words are announced again)
+    status.textContent = "";
+    setTimeout(() => { status.textContent = message; }, 50);
+    return ok;
 }
 
 
@@ -691,6 +753,10 @@ function status_pressed(button) {
 
     // Take a copy of the event object off the button
     msg = JSON.parse(button.getAttribute("data-user-info"));
+    if (msg["action"] == "dtmf") {
+        dtmfSend(msg["symbol"], true);
+        return;
+    }
     // Look for the magic string _ENTRY in the command message that indicates
     // that we should read from ehe input box.
     if ("node" in msg && msg["node"] == "_ENTRY")
@@ -733,6 +799,14 @@ document.addEventListener('DOMContentLoaded', async () => {
         document.getElementById('node').value = ""
         status_update();
     });   
+
+    document.getElementById('dtmf-form').addEventListener('submit', async function (event) {
+        event.preventDefault();
+        const digits = document.getElementById('dtmf-digits');
+        const sent = digits.value;
+        if (await dtmfSend(sent, false) && digits.value == sent)
+            digits.value = "";
+    });
 
     document.getElementById('links-form').addEventListener('submit', function (event) {
         event.preventDefault();

@@ -24,7 +24,7 @@
 #include <vector>
 #include <queue>
 
-#include "kc1fsz-tools/DTMFDetector2.h"
+#include "DtmfDecoder.h"
 #include "kc1fsz-tools/StateMachine.h"
 
 #include "AudioFilter.h"
@@ -137,6 +137,12 @@ public:
      * is silenced, ex: for the click of a push-to-talk switch. Nothing is delayed.
      */
     void setCaptureStartTrim(unsigned ms) { _startTrimMs = ms; }
+
+    /**
+     * When a DTMF digit is heard, nothing more of that transmission goes out (the
+     * digits after it are still recognized).
+     */
+    void setDtmfMute(bool on) { _dtmfMute = on; }
 
     /** Something that all of the captured audio goes through (ex: noise reduction), or null. */
     void setCaptureFilter(std::unique_ptr<amp::AudioFilter> f) { _captureFilter = std::move(f); }
@@ -262,7 +268,7 @@ protected:
 
     // This resampler is configured to go from 48K->8K ahead of the DTMF detection
     amp::Resampler _resampler;
-    DTMFDetector2 _dtmfDetector;
+    amp::DtmfDecoder _dtmfDecoder;
 
     bool _cosActive = false;
     bool _ctcssActive = true;
@@ -377,6 +383,10 @@ private:
 
     void _trimStart(int16_t* pcm48k, unsigned frameLen);
     void _silenceDelayLine();
+
+    bool _dtmfMute = false;
+    // Until COS ends
+    bool _dtmfMuted = false;
 
     unsigned _startTrimMs = 0;
     uint32_t _cosStartMs = 0;

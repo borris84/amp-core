@@ -130,6 +130,38 @@ post config-save '{"appPassword": "goodpass"}' > /dev/null
 sleep 3
 ok "a new one is taken" python3 -c "import json,sys; sys.exit(json.load(open('$CFG'))['appPassword'] != 'goodpass')"
 
+echo "==== DTMF from the page: to a node, to this one, and *4"
+dtmf() { post dtmf "$1" | tee $LOG/out.json; echo; }
+said() { grep -qF "\"message\":\"$1" $LOG/out.json; }
+# What the hub got since the last time
+HUB_N=0
+hub_digits() { grep "DTMF Press" $LOG/hub-b.log | tail -n +$((HUB_N + 1)) | awk '{printf "%s", $NF}'; }
+hub_got() { [ "$(hub_digits)" = "$1" ]; }
+hub_next() { HUB_N=$(grep -c "DTMF Press" $LOG/hub-b.log); }
+dtmf '{"digits": "0", "node": ""}'
+ok "nothing connected: said so" said "Nothing was sent: no node is connected."
+post links-change "{\"action\": \"add\", \"node\": \"$APP_TARGET\", \"mode\": \"T\"}" > /dev/null
+wait_for 15 hub_has N0CALL
+hub_next
+dtmf '{"digits": "*70 a#", "node": ""}'
+ok "sent to the connected node" said "Sent *70A# to 999998."
+ok "the hub has them, in order" wait_for 5 hub_got "*70A#"
+hub_next
+dtmf '{"digits": "4", "node": "999998"}'
+ok "to a node by its number" wait_for 5 hub_got 4
+hub_next
+dtmf '{"digits": "4", "node": "2000"}'
+ok "not to one that isn't connected" said "Nothing was sent: node 2000 isn't connected"
+dtmf '{"digits": "12x", "node": ""}'
+ok "only digits" said "Nothing was sent: only 0 to 9"
+dtmf '{"digits": "111", "node": "local"}'
+ok "a command for this node needs *" said "Nothing was sent: commands for this node start with *."
+dtmf '{"digits": "*40", "node": "local"}'
+ok "one with it is taken" said "Sent *40 to this node."
+sleep 1
+ok "and isn't sent to the hub" hub_got ""
+post links-change '{"action": "remove", "node": "999998"}' > /dev/null
+
 echo "==== The page (Chromium): permanent links and the login settings"
 post links-change "{\"action\": \"add\", \"node\": \"$APP_TARGET\", \"mode\": \"T\"}" > /dev/null
 wait_for 15 hub_has N0CALL

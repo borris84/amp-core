@@ -3266,7 +3266,12 @@ void LineIAX2::consume(const Message& msg) {
         PayloadDtmfGen payload;
         assert(sizeof(payload) == msg.size());
         memcpy(&payload, msg.body(), msg.size());
-        _dtmfGen(payload.symbol);
+        if (msg.getDestCallId() == Message::UNKNOWN_CALL_ID)
+            _dtmfGen(payload.symbol);
+        else
+            _visitActiveCallsIf(
+                [this, &payload](Call& call) { call.dtmfText(_log, *this, payload.symbol); },
+                [&msg](const Call& call) { return call.localCallId == msg.getDestCallId(); });
     }
     // Everything else gets handed to the calls for processing.
     else {
@@ -4277,6 +4282,18 @@ void LineIAX2::Call::dtmfGen(Log& log, Clock& clock, LineIAX2& line, char symbol
         dispenseElapsedMs(clock), 
         outSeqNo, expectedInSeqNo, FrameType::IAX2_TYPE_DTMF2, symbol);
     line._sendFrameToPeer(frame, *this);
+}
+
+/** 
+ * A digit for a node, as app_rpt sends it (it doesn't take DTMF frames from other nodes):
+ * D <to> <from> <sequence> <digit> 
+ */
+void LineIAX2::Call::dtmfText(Log& log, LineIAX2& line, char symbol) {
+    log.info("Call %u sending DTMF %c to %s", localCallId, symbol, remoteNumber.c_str());
+    char text[128];
+    snprintf(text, sizeof(text), "D %s %s %u %c", remoteNumber.c_str(), localNumber.c_str(), 
+        ++dtmfSeq, symbol);
+    line.sendText(localCallId, text);
 }
 
 

@@ -140,6 +140,31 @@ async def main():
                       "connected")
                 await p.shot("links-1-listed")
 
+                # ----- DTMF: typed, Enter, and what is announced
+                dt = "document.getElementById('dtmf-status').textContent"
+                check(await p.wait_js("[...document.getElementById('dtmf-node').options].map(o => o.text).join() === 'Connected node,This node,999998'"),
+                      "DTMF: sent to the connected node, this node or 999998")
+                check(await p.js("['dtmf-digits', 'dtmf-node'].every(i => document.getElementById(i).labels.length === 1)"),
+                      "its fields have labels")
+                await p.type("#dtmf-digits", "0")
+                await p.enter()
+                check(await p.wait_js(dt + " === 'Sent 0 to 999998.'"), "Enter sends it, and it is announced")
+                check(await p.wait_js("document.getElementById('dtmf-digits').value === ''"), "the field is empty again")
+                await p.js("document.getElementById('dtmf6-button').click()")
+                check(await p.wait_js(dt + " === 'Sent 6 to 999998.'"), "a DTMF button sends to the same node")
+                await p.type("#dtmf-digits", "12z")
+                await p.enter()
+                check(await p.wait_js(dt + ".startsWith('Nothing was sent: only')") and
+                      await p.js("document.getElementById('dtmf-digits').value === '12z'"),
+                      "a wrong one: said why, and it stays in the field")
+                await p.js("document.getElementById('dtmf-node').value = '999998'")
+                await p.js("dtmfNodesRender([])")
+                check(await p.js("(s => s.value + '/' + s.selectedOptions[0].text)(document.getElementById('dtmf-node'))")
+                      == "999998/999998 (not connected)", "the node that is chosen stays chosen when it leaves")
+                _, mine = await p.audit(["dtmf-digits", "dtmf-node", "dtmf-send"])
+                check(not mine, "accessibility: nothing wrong with them %s" % mine)
+                await p.shot("links-1b-dtmf")
+
                 # What a screen reader gets
                 check(await p.js("document.getElementById('links-heading').tagName === 'H2' && "
                                  "document.getElementById('links-section').getAttribute('aria-labelledby') === 'links-heading'"),

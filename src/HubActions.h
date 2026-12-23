@@ -104,6 +104,14 @@ public:
      * @returns false if there are none to have (no links file).
      */
     virtual bool permanentLinks(std::vector<PermanentLinkStatus>& links) { return false; }
+
+    /** 
+     * Sends DTMF digits to a node that is connected ("": the only one there is). 
+     * @returns What is displayed, starting with "Sent" if they were. Empty if node is "" 
+     * and nothing is connected.
+     */
+    virtual std::string sendDtmf(const std::string& node, const std::string& digits) { 
+        return "DTMF can't be sent here.\n"; }
 };
 
     }

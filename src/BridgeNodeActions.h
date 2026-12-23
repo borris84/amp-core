@@ -48,6 +48,9 @@ public:
     std::string moveToChannel(const std::string& node, unsigned channel) override {
         return _actions.run([this, node, channel]() { return _bridge.moveNode(node, channel); });
     }
+    std::string sendDtmf(const std::string& node, const std::string& digits) override {
+        return _actions.run([this, node, digits]() { return _bridge.sendDtmf(node, digits); });
+    }
     std::string listLinks() override {
         return _actions.run([this]() { return _bridge.listLinks(); });
     }

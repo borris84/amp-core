@@ -440,6 +440,21 @@ public:
     std::string ilink(unsigned function, const std::string& node);
     /** DTMF functions as if a caller pressed them (*1, *2, *3, *71). */
     std::string runFunction(const std::string& digits);
+    /** DTMF digits to a node that is connected, see NodeActions. */
+    std::string sendDtmf(const std::string& node, const std::string& digits);
+    /** 
+     * *4 (command mode): the node that the digits so far stand for, which must be connected.
+     * 0 is the last one (lastLinkNode()). 
+     * @returns Empty if there is none, or if more digits could make it another one.
+     */
+    std::string commandNode(const std::string& digits) const;
+    /** 
+     * The last node that this one connected to, or was told to connect to, disconnect or
+     * command (app_rpt's node 0). If there was none, the only one that is connected.
+     */
+    std::string lastLinkNode() const;
+    /** On the network (not the radio, or an EchoLink station) */
+    bool isNodeConnected(const std::string& node) const;
     std::string dropNode(const std::string& node);
     std::string moveNode(const std::string& node, unsigned channel);
     std::string listLinks();
@@ -521,6 +536,7 @@ private:
     unsigned _netTestLineId;
     unsigned _networkDestLineId;
     unsigned _echoLinkLineId = 0;
+    std::string _lastLinkNode;
     bool _echoLinkLimiter = false;
     float _echoLinkLimiterDb = -5.0f;
     bool _linkAnnouncements = true;

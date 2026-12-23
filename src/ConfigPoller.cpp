@@ -119,6 +119,7 @@ void ConfigPoller::_populateDefaults(json& j) {
     setDefault(j, "courtesyDelay", "500");
     setDefault(j, "rxDelay", "0");
     setDefault(j, "rxStartTrim", "0");
+    setDefault(j, "dtmfMute", "1");
     setDefault(j, "rxDenoise", "0");
     setDefault(j, "aslAudioDevice", "");
     setDefault(j, "aslCosDevice", "");
