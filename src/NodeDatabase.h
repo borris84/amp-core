@@ -54,6 +54,11 @@ public:
     void stop();
 
     bool find(const std::string& node, Info& info) const;
+    /** 
+     * True for a node number that is complete: it is in the list, and isn't the start of 
+     * a longer one.
+     */
+    bool isComplete(const std::string& node) const;
     size_t size() const;
 
     /** Reads a list in that format (public for tests). */

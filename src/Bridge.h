@@ -338,6 +338,12 @@ public:
      * (the default) means no permanent links. Must stay valid while running.
      */
     void setLinks(LinksFile* links);
+    /**
+     * The nodes that there are, so that the radio's DTMF commands are carried out as soon
+     * as the number is complete. Without it (or for a node that isn't in it) they wait 
+     * until no more digits come.
+     */
+    void setDialList(const NodeDatabase* nodes) { _dialList = nodes; }
 
     /**
      * The node's allow/deny lists. Read again when the file changes; our own 
@@ -453,6 +459,8 @@ public:
      * command (app_rpt's node 0). If there was none, the only one that is connected.
      */
     std::string lastLinkNode() const;
+    /** Can this DTMF command only be this one, whatever is pressed after it? */
+    bool isDtmfComplete(const std::string& cmd) const;
     /** On the network (not the radio, or an EchoLink station) */
     bool isNodeConnected(const std::string& node) const;
     std::string dropNode(const std::string& node);
@@ -537,6 +545,7 @@ private:
     unsigned _networkDestLineId;
     unsigned _echoLinkLineId = 0;
     std::string _lastLinkNode;
+    const NodeDatabase* _dialList = nullptr;
     bool _echoLinkLimiter = false;
     float _echoLinkLimiterDb = -5.0f;
     bool _linkAnnouncements = true;

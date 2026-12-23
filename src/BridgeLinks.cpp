@@ -429,6 +429,23 @@ string Bridge::lastLinkNode() const {
     return only;
 }
 
+bool Bridge::isDtmfComplete(const string& cmd) const {
+    if (cmd == "*70" || cmd == "*71" || cmd == "*76")
+        return true;
+    if (cmd.size() < 3 || cmd[0] != '*' || cmd[1] < '1' || cmd[1] > '3')
+        return false;
+    const string node = cmd.substr(2);
+    if (node == "0")
+        return !lastLinkNode().empty();
+    // Only what is connected can be disconnected (one that is still being called waits)
+    if (cmd[1] == '1')
+        return !commandNode(node).empty();
+    // (3 and 6 digits is an EchoLink station)
+    if (_echoLinkLineId != 0 && node[0] == '3' && node.size() < 7)
+        return false;
+    return _dialList && _dialList->isComplete(node);
+}
+
 string Bridge::commandNode(const string& digits) const {
     const string node = digits == "0" ? lastLinkNode() : digits;
     if (!isNodeConnected(node))

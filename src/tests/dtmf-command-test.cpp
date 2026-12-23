@@ -4,6 +4,7 @@
  */
 #include <cassert>
 #include <cstring>
+#include <fstream>
 #include <iostream>
 #include <string>
 
@@ -87,8 +88,9 @@ int main(int, const char**) {
             clock.us += 200000;
         }
     };
+    auto tick = [&]() { clock.us += 20000; bridge.audioRateTick(clock.time()); };
     auto wait = [&](int sec) {
-        for (int i = 0; i < sec; i++) { clock.us += 1000000; bridge.oneSecTick(); }
+        for (int i = 0; i < sec; i++) { tick(); clock.us += 980000; bridge.oneSecTick(); }
     };
     auto next = [&]() { bus.digits = bus.tones = bus.called = bus.dropped = ""; };
 
@@ -161,6 +163,45 @@ int main(int, const char**) {
     dial(RADIO, 1, "*30");
     wait(5);
     CHECK(bus.called == "55553 ");
+
+    // With the list of nodes: called at the last digit, and once
+    {
+        ofstream f("/tmp/dtmf-command-test-nodes.txt");
+        for (const char* n : { "2000", "55553", "46018", "460181", "55560", "30123" })
+            f << n << "|N0CALL|Test|Here\n";
+    }
+    NodeDatabase nodes(log);
+    CHECK(nodes.loadFile("/tmp/dtmf-command-test-nodes.txt"));
+    CHECK(nodes.isComplete("55553") && !nodes.isComplete("5555") && !nodes.isComplete("46018") && 
+        nodes.isComplete("460181") && !nodes.isComplete("99999") && !nodes.isComplete(""));
+    bridge.setDialList(&nodes);
+    auto now = [&](const char* digits) { next(); dial(RADIO, 1, digits); tick(); };
+    now("*355553");
+    CHECK(bus.called == "55553 ");
+    wait(5);
+    CHECK(bus.called == "55553 ");
+    now("*355560#");
+    wait(5);
+    CHECK(bus.called == "55560 ");
+    // Another one could follow: it waits, or # ends it
+    now("*346018");
+    CHECK(bus.called.empty());
+    wait(5);
+    CHECK(bus.called == "46018 ");
+    now("*3460181");
+    CHECK(bus.called == "460181 ");
+    now("*399999");
+    CHECK(bus.called.empty());
+    wait(5);
+    CHECK(bus.called == "99999 ");
+    now("*31999#");
+    CHECK(bus.called == "1999 ");
+    // *1 doesn't need the list, only that it is connected
+    now("*13000");
+    CHECK(bus.dropped == "7 ");
+    // Two in one go
+    now("*355553*355560");
+    CHECK(bus.called == "55553 55560 ");
 
     // No *: not a command
     next();

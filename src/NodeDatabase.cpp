@@ -71,6 +71,16 @@ bool NodeDatabase::find(const string& node, Info& info) const {
     return true;
 }
 
+bool NodeDatabase::isComplete(const string& node) const {
+    lock_guard<mutex> g(_mutex);
+    auto it = _nodes.find(node);
+    if (it == _nodes.end())
+        return false;
+    // (the longer ones that start with it come right after it)
+    ++it;
+    return it == _nodes.end() || !it->first.starts_with(node);
+}
+
 size_t NodeDatabase::size() const {
     lock_guard<mutex> g(_mutex);
     return _nodes.size();

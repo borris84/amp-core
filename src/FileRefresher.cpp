@@ -15,6 +15,8 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
+#include <filesystem>
+#include <cstring>
 #include <algorithm>
 #include <cctype>
 #include <chrono>
@@ -28,6 +30,10 @@
 #include "kc1fsz-tools/Log.h"
 
 #include "FileRefresher.h"
+
+#ifdef _WIN32
+#include "cacerts.h"
+#endif
 
 using namespace std;
 
@@ -108,6 +114,14 @@ bool FileRefresher::_fetch(string& err) {
     curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
     curl_easy_setopt(curl, CURLOPT_USERAGENT, _config.userAgent.c_str());
     curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
+#ifdef _WIN32
+    // (Windows has no file of these that curl can use)
+    struct curl_blob blob;
+    blob.data = curl_cacerts;
+    blob.len = strlen((const char*)curl_cacerts);
+    blob.flags = CURL_BLOB_COPY;
+    curl_easy_setopt(curl, CURLOPT_CAINFO_BLOB, &blob);
+#endif
     const CURLcode rc = curl_easy_perform(curl);
     long code = 0;
     curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &code);
@@ -137,7 +151,10 @@ bool FileRefresher::_fetch(string& err) {
             return false;
         }
     }
-    if (rename(tmp.c_str(), _config.path.c_str()) != 0) {
+    // (rename() doesn't replace a file on Windows)
+    error_code ec;
+    filesystem::rename(tmp, _config.path, ec);
+    if (ec) {
         err = "can't replace " + _config.path;
         return false;
     }

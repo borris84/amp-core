@@ -415,6 +415,7 @@ void BridgeCall::reset() {
     _outFramesInSpurt = 0;
 
     _dtmfAccumulator.clear();
+    _dtmfCommands.clear();
     _commandNode.clear();
     _commandToneHz = 0;
     _lastDtmfRxMs = 0;
@@ -728,9 +729,20 @@ void BridgeCall::consume(const Message& frame) {
                     _commandMode("");
             }
             else {
+                // # after a command of the radio's: that was all of it
+                if (symbol == '#' && _isRadio() && (_dtmfAccumulator.empty() || _dtmfAccumulator[0] == '*')) {
+                    if (_dtmfAccumulator.size() > 1)
+                        _dtmfCommands.push_back(_dtmfAccumulator);
+                    _dtmfAccumulator.clear();
+                    return;
+                }
                 if (symbol == '*') 
                     _dtmfAccumulator.clear();
                 _dtmfAccumulator += symbol;
+                if (_isRadio() && _bridge->isDtmfComplete(_dtmfAccumulator)) {
+                    _dtmfCommands.push_back(_dtmfAccumulator);
+                    _dtmfAccumulator.clear();
+                }
                 // *4 and a node: right away, so that what follows can go straight to it
                 if (_isRadio() && _dtmfAccumulator.starts_with("*4"))
                     if (const string node = _bridge->commandNode(_dtmfAccumulator.substr(2)); !node.empty()) {
@@ -752,6 +764,14 @@ void BridgeCall::consume(const Message& frame) {
 }
 
 void BridgeCall::audioRateTick(uint32_t tickMs) {
+
+    // (not where the digits come in: a command can end calls)
+    if (!_dtmfCommands.empty()) {
+        const vector<string> commands = std::move(_dtmfCommands);
+        _dtmfCommands.clear();
+        for (const string& c : commands)
+            _processDtmfCommand(c);
+    }
 
     // (before the audio of this tick is taken from the jitter buffer)
     _txTick();

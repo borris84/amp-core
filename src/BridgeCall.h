@@ -442,6 +442,8 @@ private:
 
     // Used to gather DTMF symbols from the peer
     std::string _dtmfAccumulator;
+    // Commands that are complete, carried out at the next tick
+    std::vector<std::string> _dtmfCommands;
     // Command mode (*4, only the radio): the node that the digits go to, until #
     std::string _commandNode;
     // The tone about it, once no more digits come (the programs with a radio have no speech).
