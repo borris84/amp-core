@@ -518,6 +518,9 @@ public:
     /** The active calls that come from one line (ex: the IAX2 line: linked nodes). */
     unsigned getCallCount(unsigned lineId) const;
 
+    /** Those that hear this node: without the ones that it only monitors. */
+    unsigned getListenerCount(unsigned lineId) const;
+
     std::vector<std::string> getConnectedNodes() const;
 
     /**

@@ -112,6 +112,8 @@ public:
         COURTESY_REMOTE,
         // This station keyed (COS), and nothing is linked
         COURTESY_UNLINKED,
+        // This station keyed (COS), and all that is linked is monitored: nobody hears it
+        COURTESY_MONITOR,
         COURTESY_COUNT
     };
 
@@ -125,6 +127,12 @@ public:
      * Without it there is always taken to be one.
      */
     void setLinkCounter(std::function<unsigned()> f) { _linkCounter = f; }
+
+    /**
+     * Tells how many of the linked stations hear this one (not those that are only 
+     * monitored). Without it they all do.
+     */
+    void setListenerCounter(std::function<unsigned()> f) { _listenerCounter = f; }
 
     /**
      * The squelch tail trim: captured audio is delayed by this much (in steps of 20 ms), 
@@ -340,6 +348,11 @@ private:
     void _runPlayStateMachine();
 
     bool _isLinked() const { return !_linkCounter || _linkCounter() > 0; }
+    /** The tone for the end of this station's own transmission. */
+    CourtesyTone _ownCourtesyTone() const {
+        return !_isLinked() ? COURTESY_UNLINKED : 
+            _listenerCounter && _listenerCounter() == 0 ? COURTESY_MONITOR : COURTESY_LOCAL;
+    }
     bool _isCourtesyPending() const;
     void _courtesyAfterPlay();
     void _courtesyAfterCos();
@@ -370,6 +383,7 @@ private:
     // The one that is waiting or playing
     CourtesyTone _courtesyTone = COURTESY_REMOTE;
     std::function<unsigned()> _linkCounter;
+    std::function<unsigned()> _listenerCounter;
     bool _cosEnded = false;
     uint32_t _cosEndMs = 0;
     unsigned _courtesyToneStepPtr = 0;

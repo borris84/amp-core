@@ -116,6 +116,8 @@ void ConfigPoller::_populateDefaults(json& j) {
     setDefault(j, "courtesyToneLocal", "(440,0,100,2048)");
     setDefault(j, "courtesyToneRemote", "(440,0,100,2048)");
     setDefault(j, "courtesyToneUnlinked", "(440,0,100,2048)");
+    // (not like the others, so that it can be told that nobody hears you)
+    setDefault(j, "courtesyToneMonitor", "(660,0,100,2048)(440,0,100,2048)");
     setDefault(j, "courtesyDelay", "500");
     setDefault(j, "rxDelay", "0");
     setDefault(j, "rxStartTrim", "0");

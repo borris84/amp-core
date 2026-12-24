@@ -759,7 +759,7 @@ void LineRadio::_courtesyAfterPlay() {
     // audio that is received is played too), or something that went on under it.
     const uint32_t tailMs = 300;
     if (_cosEnded && !_cosActive && (int32_t)(_lastPlayedFrameMs - _cosEndMs) <= (int32_t)tailMs)
-        which = _isLinked() ? COURTESY_LOCAL : COURTESY_UNLINKED;
+        which = _ownCourtesyTone();
     _cosEnded = false;
     // (With nothing linked it wasn't a station: an announcement, for example)
     if (!_courtesyEnabled || _courtesyTones[which].empty() || 
@@ -777,7 +777,7 @@ void LineRadio::_courtesyAfterCos() {
     if (_playState == PlayState::STATE_PLAYING || _playState == PlayState::STATE_TONE_PLAYING)
         return;
     _cosEnded = false;
-    const CourtesyTone which = _isLinked() ? COURTESY_LOCAL : COURTESY_UNLINKED;
+    const CourtesyTone which = _ownCourtesyTone();
     if (!_courtesyEnabled || _courtesyTones[which].empty())
         return;
     if (_playState == PlayState::STATE_IDLE)

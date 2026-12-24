@@ -310,10 +310,13 @@
                     <label for="config_courtesyToneUnlinked">Tone After You Key (Nothing Linked):</label>
                     <input type="text" id="config_courtesyToneUnlinked" name="courtesyToneUnlinked"/>
 
+                    <label for="config_courtesyToneMonitor">Tone After You Key (Monitor Mode):</label>
+                    <input type="text" id="config_courtesyToneMonitor" name="courtesyToneMonitor"/>
+
                 </div>
                 <!-- Speech -->
-                <div class="form2" role="group" aria-labelledby="speech-heading">
-                    <h2 id="speech-heading" class="section-heading">Speech</h2>
+                <div class="form2">
+                    <h2 class="section-heading">Speech</h2>
                     <p class="section-note" id="speech-note"><span class="linux-only">Your 
                     radio says</span><span class="windows-only">You hear</span> which nodes connect and
                     disconnect, when a connection fails, and when command mode starts and ends. It isn't
@@ -329,12 +332,12 @@
                     </select>
 
                     <label for="config_speechNames">Say Nodes By:</label>
-                    <select id="config_speechNames" name="speechNames" aria-describedby="speech-names-note">
+                    <select id="config_speechNames" name="speechNames">
                         <option value="node">Node number</option>
                         <option value="call">Call sign</option>
                         <option value="both">Call sign and node number</option>
                     </select>
-                    <p class="section-note" id="speech-names-note">A node whose call sign isn't in the 
+                    <p class="section-note">A node whose call sign isn't in the 
                     AllStarLink node list is said by its number.</p>
 
                     <label for="config_speechMessages">Read Text Messages:</label>
@@ -379,9 +382,9 @@
                     <span id="speech-status" role="status"></span></div>
                 </div>
                 <!-- EchoLink -->
-                <div class="form2 linux-only-section" role="group" aria-labelledby="echolink-heading">
-                    <h2 id="echolink-heading" class="section-heading">EchoLink</h2>
-                    <p class="section-note" id="echolink-note">Lets EchoLink stations talk with your
+                <div class="form2 linux-only-section">
+                    <h2 class="section-heading">EchoLink</h2>
+                    <p class="section-note">Lets EchoLink stations talk with your
                     node. You need a call sign and password that EchoLink has validated; stations
                     connect to that call sign (or its EchoLink number), not to an AllStarLink node
                     number. Your router needs UDP ports 5198 and 5199 forwarded to this machine.
@@ -389,7 +392,7 @@
                     save.</p>
 
                     <label for="config_echolinkEnable">EchoLink:</label>
-                    <select id="config_echolinkEnable" name="echolinkEnable" aria-describedby="echolink-note">
+                    <select id="config_echolinkEnable" name="echolinkEnable">
                         <option value="OFF">Off</option>
                         <option value="ON">On</option>
                     </select>

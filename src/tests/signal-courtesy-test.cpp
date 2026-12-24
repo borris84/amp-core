@@ -329,6 +329,23 @@ static void courtesyTest(Log& log) {
     fresh(); cos(true); play(1000); cos(false); play(40); run(1500);
     CHECK(near(500)); 
 
+    // Only monitored, nobody hears it: a tone of its own (duplex too). A linked station 
+    // has the same one as ever. As soon as one of them hears it, it's the first one.
+    unsigned listeners = 0;
+    links = 2; radio.setListenerCounter([&]() { return listeners; });
+    radio.setCourtesyTone(LineRadio::COURTESY_MONITOR, "(1500,0,200,2048)");
+    fresh(); cos(true); run(500); cos(false); run(1500);
+    CHECK(near(1500)); CHECK(bus.take() == "Pp");
+    fresh(); cos(true); play(1000); cos(false); play(40); run(1500);
+    CHECK(near(1500));
+    fresh(); play(1000); run(1500);
+    CHECK(near(1000));
+    listeners = 1; fresh(); cos(true); run(500); cos(false); run(1500);
+    CHECK(near(500));
+    links = listeners = 0; fresh(); cos(true); run(500); cos(false); run(1500);
+    CHECK(near(2000));
+    radio.setListenerCounter(nullptr);
+
     // Something played with nothing linked (an announcement): no tone
     links = 0; fresh(); play(1000); run(1500);
     CHECK(radio.ms() == 0); CHECK(bus.take() == "Pp");

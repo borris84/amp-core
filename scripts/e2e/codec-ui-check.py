@@ -176,6 +176,9 @@ async def main():
                 check(await p.js(f"!{box}.checked && !{box}.disabled && {box}.labels.length === 1"),
                       "courtesy tones: a check box with a label, off")
                 check(await p.js(tones) == " ".join(["(440,0,100,2048)"] * 3), "three tones, 440 Hz for 100 ms: " + await p.js(tones))
+                mon = "document.getElementById('config_courtesyToneMonitor')"
+                check(await p.js(f"{mon}.value + ' ' + {mon}.labels.length") == "(660,0,100,2048)(440,0,100,2048) 1", "and one of its own for monitor mode")
+                await p.js(f"{mon}.value = '(330,0,100,2048)'")
                 await p.js(f"{box}.click()")
                 await p.js("document.getElementById('config_courtesyToneRemote').value = '(660,0,100,2048)'")
                 st = "document.getElementById('config_rxStartTrim')"
@@ -208,6 +211,10 @@ async def main():
                 el = "[...document.querySelectorAll('[name^=echolink]')]"
                 check(await p.js(f"{el}.length === 9 && {el}.every(e => !e.disabled && e.labels.length === 1)"),
                       "the EchoLink fields can be used, and have labels")
+                for name, label in (("echolinkEnable", "EchoLink:"), ("speechNames", "Say Nodes By:")):
+                    e = f"document.getElementById('config_{name}')"
+                    check(await p.js(f"!{e}.hasAttribute('aria-describedby') && !{e}.closest('[role=group],fieldset') && {e}.labels[0].textContent == '{label}'"),
+                          label + " only its label is read")
                 check(await p.js("document.getElementById('config_echolinkNode').value") == "1999", "its internal node is 1999")
                 await p.js("document.getElementById('config_echolinkCall').value = 'N0CALL-L'")
                 mine = [x for x in await p.js(AUDIT) if "courtesy" in x.lower() or "rxd" in x.lower() or "rxs" in x.lower() or "echolink" in x.lower() or "speech" in x.lower()]
@@ -219,8 +226,8 @@ async def main():
                 saved = await p.js("fetch('/config-load').then(r => r.json()).then(j => j.codecPriority)")
                 check(saved == "opus,slin48,slin16,slin8,g726,ulaw", "saved: " + str(saved))
 
-                got = await p.js("fetch('/config-load').then(r => r.json()).then(j => [j.courtesyEnable, j.courtesyToneLocal, j.courtesyToneRemote, j.echolinkEnable, j.echolinkCall, j.rxDenoise, j.rxStartTrim].join(' '))")
-                check(got == "1 (440,0,100,2048) (660,0,100,2048) OFF N0CALL-L 1 15", "saved with it: " + got)
+                got = await p.js("fetch('/config-load').then(r => r.json()).then(j => [j.courtesyEnable, j.courtesyToneLocal, j.courtesyToneRemote, j.courtesyToneMonitor, j.echolinkEnable, j.echolinkCall, j.rxDenoise, j.rxStartTrim].join(' '))")
+                check(got == "1 (440,0,100,2048) (660,0,100,2048) (330,0,100,2048) OFF N0CALL-L 1 15", "saved with it: " + got)
 
                 got = await p.js("fetch('/config-load').then(r => r.json()).then(j => [j.speechEnable, j.speechEngine, j.speechAccent, j.speechVoice].join(' '))")
                 check(got == "1 tgsb en-gb Beth", "and the speech settings: " + got)
