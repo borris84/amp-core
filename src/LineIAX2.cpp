@@ -38,7 +38,9 @@ struct udphdr {
 #include <netinet/in.h>
 #include <arpa/inet.h>
 #include <sys/ioctl.h>
+#ifdef __linux__
 #include <linux/sockios.h> // Required for SIOCOUTQ
+#endif
 #include <netinet/udp.h>
 #endif
 
@@ -285,7 +287,9 @@ int LineIAX2::open(short addrFamily, int listenPort) {
         assert(false);
     }
 
-    if (::bind(iaxSockFd, (const struct sockaddr*)&servaddr, sizeof(servaddr)) < 0) {
+    // (macOS takes only the size that goes with the address family)
+    if (::bind(iaxSockFd, (const struct sockaddr*)&servaddr, 
+        getIPAddrSize((const sockaddr&)servaddr)) < 0) {
         _log.error("Unable to bind to IAX port (%d)", errno);
         ::close(iaxSockFd);
         return -1;
@@ -734,7 +738,7 @@ bool LineIAX2::_processInboundIAXData() {
         return false;
     }
 #else
-    else if (rc == -1 && errno == 11) {
+    else if (rc == -1 && errno == EAGAIN) {
         return false;
     } 
 #endif
@@ -782,7 +786,7 @@ bool LineIAX2::_processInboundDNSData() {
         return false;
     }
 #else
-    else if (rc == -1 && errno == 11) {
+    else if (rc == -1 && errno == EAGAIN) {
         return false;
     } 
 #endif
@@ -3578,7 +3582,7 @@ void LineIAX2::_sendFrameToPeer(const uint8_t* b, unsigned len,
 #ifdef _WIN32
         if (WSAGetLastError() == WSAENETUNREACH) {
 #else
-        if (errno == 101) {
+        if (errno == ENETUNREACH) {
 #endif        
             char temp[64];
             formatIPAddrAndPort(peerAddr, temp, 64);
@@ -3593,7 +3597,7 @@ void LineIAX2::_sendFrameToPeer(const uint8_t* b, unsigned len,
         _captureTxPacket(b, len, peerAddr);
     }
 
-#ifndef _WIN32
+#ifdef __linux__
     // Take a look at the kernel buffer. Relevant for large-scale
     // servers where the UDP buffers may overflow.
     int bytes_in_buffer = 0;

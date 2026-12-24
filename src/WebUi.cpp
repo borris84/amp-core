@@ -38,7 +38,7 @@ extern "C" {
 #include "kc1fsz-tools/threadsafequeue.h"
 #include "kc1fsz-tools/linux/FileUtils.h"
 
-#ifndef _WIN32
+#if !defined(_WIN32) && !defined(__APPLE__)
 #include "sound-map.h"
 #include "serial-map.h"
 #include "LineUsb.h"
@@ -460,10 +460,12 @@ void WebUi::uiThread(WebUi* ui, MessageConsumer* bus, CircularBuffer2Locked* log
         //res.set_file_content("../amp-core/www/config.html");
     });
     // What the program runs on, so that the configuration page can leave out 
-    // what doesn't apply there (the USB radio interface on Windows, for one)
+    // what doesn't apply there (the USB radio interface on Windows and the Mac, for one)
     svr.Get("/platform", [](const httplib::Request &, httplib::Response &res) {
 #ifdef _WIN32
         res.set_content("{\"os\":\"windows\"}", "application/json");
+#elif defined(__APPLE__)
+        res.set_content("{\"os\":\"mac\"}", "application/json");
 #else
         res.set_content("{\"os\":\"linux\"}", "application/json");
 #endif
@@ -574,7 +576,7 @@ void WebUi::uiThread(WebUi* ui, MessageConsumer* bus, CircularBuffer2Locked* log
 
         auto a = json::array();
 
-#ifndef _WIN32        
+#if !defined(_WIN32) && !defined(__APPLE__)
 
         json o;
         o["value"] = "";
@@ -610,7 +612,7 @@ void WebUi::uiThread(WebUi* ui, MessageConsumer* bus, CircularBuffer2Locked* log
         ui->_log.info("hiddevice-list stop");
     });
 
-#ifndef _WIN32            
+#if !defined(_WIN32) && !defined(__APPLE__)
 
     // An end-point for programming SA818 radios
     svr.Post("/program-sa818", [ui, bus](const httplib::Request &, httplib::Response &res, 
@@ -778,7 +780,7 @@ json enumAudioDevice() {
     o["desc"] = "None";
     a.push_back(o);
 
-#ifndef _WIN32        
+#if !defined(_WIN32) && !defined(__APPLE__)
     visitUSBDevices2([&a](
         const char* vendorName, const char* productName, 
         const char* vendorId, const char* productId,                 
@@ -808,7 +810,7 @@ json enumAudioDevice() {
 
 json enumMixSet(const string& menuName, const string& arg, Log& log) {
     auto a = json::array();
-#ifndef _WIN32            
+#if !defined(_WIN32) && !defined(__APPLE__)
     if (arg.starts_with("usbaud ")) {
         // Try to locate that sound device and get its volume range
         int alsaDev;
@@ -858,7 +860,7 @@ json enumMixSet(const string& menuName, const string& arg, Log& log) {
 
 json enumIODevice() {
     auto a = json::array();
-#ifndef _WIN32     
+#if !defined(_WIN32) && !defined(__APPLE__)
     json o;
     o["value"] = "";
     o["desc"] = "None";
@@ -969,7 +971,7 @@ json enumSerialDevice() {
     o["desc"] = "None";
     a.push_back(o);
 
-#ifndef _WIN32            
+#if !defined(_WIN32) && !defined(__APPLE__)
     // Traverse the USB serial devices
     visitUSBSerialDevices(
         [&a](const char* dev, const char* portPath) {

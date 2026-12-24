@@ -27,8 +27,8 @@ namespace kc1fsz {
     namespace amp {
 
 /**
- * What SpeechService speaks with, which is up to the system: SpeechEnginesLinux.cpp or 
- * SpeechEnginesSapi.cpp (Windows). All of it is safe from any thread.
+ * What SpeechService speaks with, which is up to the system: SpeechEnginesLinux.cpp, 
+ * SpeechEnginesSapi.cpp (Windows) or SpeechEnginesApple.mm (Mac). All of it is safe from any thread.
  */
 struct SpeechEngine {
     typedef std::vector<std::pair<std::string, std::string>> Choices;

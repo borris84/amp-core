@@ -22,7 +22,7 @@
 
 #include "kc1fsz-tools/Log.h"
 
-#ifndef _WIN32
+#if !defined(_WIN32) && !defined(__APPLE__)
 #include "sound-map.h"
 #endif
 
@@ -103,8 +103,8 @@ void ConfigPoller::_populateDefaults(json& j) {
     setDefault(j, "aslStatUrl", "http://stats.allstarlink.org/uhandler.php");
     setDefault(j, "aslRegUrl", "https://register.allstarlink.org");
     setDefault(j, "aslDnsRoot", "nodes.allstarlink.org");
-#ifdef _WIN32
-    // (none: the file is optional, and Windows has no /etc)
+#if defined(_WIN32) || defined(__APPLE__)
+    // (none: the file is optional, and there is no /etc/ampersand)
     setDefault(j, "authFile", "");
 #else
     setDefault(j, "authFile", "/etc/ampersand/auth.txt");
@@ -133,6 +133,9 @@ void ConfigPoller::_populateDefaults(json& j) {
 #ifdef _WIN32
     setDefault(j, "speechEngine", "sapi");
     setDefault(j, "speechAccent", "");
+#elif defined(__APPLE__)
+    setDefault(j, "speechEngine", "mac");
+    setDefault(j, "speechAccent", "");
 #else
     setDefault(j, "speechEngine", "espeak");
     setDefault(j, "speechAccent", "en-gb");
@@ -148,7 +151,7 @@ void ConfigPoller::_populateDefaults(json& j) {
     // If there is no USB sound device selected, default to the first C-Media 
     // device we can find.
     if (!j.contains("aslAudioDevice") || j["aslAudioDevice"].get<std::string>().empty()) {
-#ifndef _WIN32        
+#if !defined(_WIN32) && !defined(__APPLE__)
         visitUSBDevices2([&j](
             const char*, const char*, 
             const char* vendorId, const char*, const char* portPath, int, int) {
@@ -162,7 +165,7 @@ void ConfigPoller::_populateDefaults(json& j) {
     }
 
     if (!j.contains("aslCosDevice") || j["aslCosDevice"].get<std::string>().empty()) {
-#ifndef _WIN32        
+#if !defined(_WIN32) && !defined(__APPLE__)
         visitUSBDevices2([&j](
             const char*, const char*, 
             const char* vendorId, const char*, const char* portPath, int, int) {
@@ -182,7 +185,7 @@ void ConfigPoller::_populateDefaults(json& j) {
     setDefault(j, "aslCtcssInvert", "0");
 
     if (!j.contains("aslPttDevice") || j["aslPttDevice"].get<std::string>().empty()) {
-#ifndef _WIN32        
+#if !defined(_WIN32) && !defined(__APPLE__)
         visitUSBDevices2([&j](
             const char*, const char*, 
             const char* vendorId, const char*, const char* portPath, int, int) {

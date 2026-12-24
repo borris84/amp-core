@@ -27,7 +27,9 @@ namespace kc1fsz {
     namespace amp {
 
 void setThreadName(const char* name) {
-#ifndef _WIN32
+#ifdef __APPLE__
+    pthread_setname_np(name);
+#elif !defined(_WIN32)
     pthread_setname_np(pthread_self(), name);
 #endif
 }

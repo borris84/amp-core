@@ -82,13 +82,13 @@
 .linux-only {
     display: contents;
 }
-.platform-windows .linux-only, .platform-windows .linux-only-section {
+.platform-desktop .linux-only, .platform-desktop .linux-only-section {
     display: none;
 }
-.windows-only {
+.desktop-only {
     display: none;
 }
-.platform-windows .windows-only {
+.platform-desktop .desktop-only {
     display: contents;
 }
 
@@ -318,7 +318,7 @@
                 <div class="form2">
                     <h2 class="section-heading">Speech</h2>
                     <p class="section-note" id="speech-note"><span class="linux-only">Your 
-                    radio says</span><span class="windows-only">You hear</span> which nodes connect and
+                    radio says</span><span class="desktop-only">You hear</span> which nodes connect and
                     disconnect, when a connection fails, and when command mode starts and ends. It isn't
                     sent to the nodes you are connected to.</p>
 
@@ -1178,8 +1178,8 @@ document.addEventListener('DOMContentLoaded', async() => {
     // Leave out what doesn't apply to this platform
     try {
         const platform = await (await fetch('platform')).json();
-        if (platform.os == 'windows')
-            document.body.classList.add('platform-windows');
+        if (platform.os == 'windows' || platform.os == 'mac')
+            document.body.classList.add('platform-desktop');
     } catch (error) {
         console.error('Error fetching the platform:', error.message);
     }

@@ -49,6 +49,10 @@ class Log;
  * On Windows there is one engine, in this program: 
  *
  *   sapi     The voices that are installed in Windows
+ *
+ * and on the Mac too:
+ *
+ *   mac      The voices that are installed in macOS (AVSpeechSynthesizer)
  */
 class SpeechService : public MessageConsumer {
 public:
@@ -95,7 +99,7 @@ public:
      * The letters of what is spelled (ex: "K A 1 A B C"; not the one in "a dog") as the 
      * engine needs them to say their names, whatever is next to them.
      * @param letters For DECtalk they are phonemes, for SAPI they get its <spell>, and for
-     * eSpeak NG only A is changed
+     * eSpeak NG (and the Mac's English voices) only A is changed
      */
     enum class Letters { ESPEAK, DECTALK, SAPI };
     static std::string spellLetters(const std::string& text, Letters letters);
