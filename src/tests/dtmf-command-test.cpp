@@ -520,7 +520,10 @@ int main(int, const char**) {
         dial(RADIO, 1, "*76");
         for (int i = 0; i < 20; i++)
             tick();
-        CHECK(said("Parrot connected"));
+        // (straight away, without the greeting of a parrot that is called)
+        CHECK(bus.said_n == 1 && said("Ready to record."));
+        CHECK(bus.said.find("onnected") == string::npos && bus.said.find("registered") == string::npos &&
+            bus.said.find("CODEC") == string::npos);
         // In it, the conference isn't heard
         run(40, true);
         CHECK(talkHigh < 50);

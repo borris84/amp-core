@@ -779,9 +779,10 @@ private:
     // ended a call);
     uint64_t _lastCallListChangeMs;
 
-    // (what the original parrot has: very high, high, good and low, from the peak in dBFS)
-    std::vector<int> _parrotLevelThresholds = { -2, -5, -9, -12 };
-    bool _parrotLevelFromAverage = false;
+    // (N2DYI's levels, from the average in dBFS: way too high, critically high, high, good, 
+    // low, very low, and nothing heard. The original parrot has -2, -5, -9, -12 from the peak.)
+    std::vector<int> _parrotLevelThresholds = { -16, -19, -22, -30, -39, -59 };
+    bool _parrotLevelFromAverage = true;
     unsigned _parrotMinRecordMs = 1000;
     bool _parrotStreamGreetings = false;
 

@@ -83,9 +83,12 @@ grep -q "leaving the real time echo" $LOG/node.log && echo "  ok   6 again: back
 stop_node
 
 echo "==== The hub's parrot says the level, and # goes back to the conference"
+# (a sine at 0.2: its peak is about -14 and its average -17. By the average that is 
+# critically high; by the peak it would be very low)
 start_node $HUB
 listen "1:1:dtmf=*76,20:1:talk=on,23:1:talk=off,36:1:dtmf=#" 41
-grep -E 'TTS request: "Peak is .*Average is .*Level is (very )?(high|good|low)\.' $LOG/node.log | tail -1 | cut -c1-160
-grep -qE 'TTS request: "Peak is .*Average is .*Level is (very )?(high|good|low)\.' $LOG/node.log && echo "  ok   peak, average, level" || { grep "TTS request" $LOG/node.log; fail; }
+grep -E 'TTS request: "Peak is .*Average is .*Level is critically high\.' $LOG/node.log | tail -1 | cut -c1-160
+grep -qE 'TTS request: "Peak is .*Average is .*Level is critically high\.' $LOG/node.log && echo "  ok   peak, average, level" || { grep "TTS request" $LOG/node.log; fail; }
+grep -q "Ready to record" $LOG/node.log && ! grep -qiE "unregistered|Stand by" $LOG/node.log && echo "  ok   straight to Ready to record" || fail
 grep -q "leaving the parrot" $LOG/node.log && grep -q 'TTS request: "Parrot off."' $LOG/node.log && echo "  ok   # leaves the parrot" || fail
 finish

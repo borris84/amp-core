@@ -62,6 +62,8 @@ static const int NET_TEST_TIMED_OUT = -98;
 // How long we wait between the initial greeting and the second greeting.
 // In theory, this is enough time to get past any telemetry that is happening.
 #define PARROT_GREETING_PAUSE_MS (3500)
+// The same for a node's own parrot (*76), which has no initial greeting
+#define PARROT_COMMAND_PAUSE_MS (250)
 
 // The initial margin used by the jitter buffer (ms)
 #define JB_INITIAL_MARGIN_MS (200)
@@ -1628,8 +1630,12 @@ ParrotSummary::Values BridgeCall::_greetingValues() const {
     // Which of the greeting.* blocks {greeting.status} says
     if (_appClient)
         v.status = _sourceAddrValidated ? "greeting.appAuthenticated" : "greeting.appNotAuthenticated";
-    else if (!_sourceAddrValidated)
-        v.status = "greeting.unregistered";
+    else if (!_sourceAddrValidated) {
+        // (not in a node's own parrot, *76: that isn't there to test the caller's 
+        // registration, and a radio has none)
+        if (!_parrotByCommand)
+            v.status = "greeting.unregistered";
+    }
     else if (_netTestResult.code == 0) {
         v.status = "greeting.ping";
         v.pingMs = _netTestResult.pokeTimeMs;
@@ -1652,6 +1658,9 @@ ParrotSummary::Values BridgeCall::_greetingValues() const {
         case CODECType::IAX2_CODEC_SLIN_48K: v.codec = "slin48"; break;
         default: break;
     }
+    // (on this node's own radio there is none to speak of)
+    if (_isRadio())
+        v.codec.clear();
     // What the node runs, when it is registered and reporting to the stats 
     // server (the test asked for it: see _parrotAudioRateTick). Not known: 
     // a phrase with {app} says nothing.
@@ -1778,7 +1787,14 @@ void BridgeCall::_parrotAudioRateTick(uint32_t tickMs) {
         // (nothing from an earlier call)
         _netTestResult = Poker::Result();
 
-        if (!_netTestBindAddr.empty() && !_appClient) {
+        if (_parrotByCommand) {
+            // The caller was here already: nothing to wait for or to test, so straight
+            // to the "greeting" block (ex: "Ready to record.")
+            _netTestResult.code = NET_TEST_NOT_DONE;
+            _parrotState = ParrotState::GREETING_1;
+            _parrotStateStartMs = _clock->time();
+        }
+        else if (!_netTestBindAddr.empty() && !_appClient) {
             // Launch the network test for this new connection
             Poker::Request req;
             strcpyLimited(req.bindAddr, _netTestBindAddr.c_str(), sizeof(req.bindAddr));
@@ -1846,7 +1862,8 @@ void BridgeCall::_parrotAudioRateTick(uint32_t tickMs) {
     else if (_parrotState == ParrotState::GREETING_1) {
         // Per Jason N8EI, we only start after a bit of silence to let 
         // the telemetry pass.
-        if (_clock->isPast(_parrotStateStartMs + PARROT_GREETING_PAUSE_MS)) {
+        if (_clock->isPast(_parrotStateStartMs + 
+            (_parrotByCommand ? PARROT_COMMAND_PAUSE_MS : PARROT_GREETING_PAUSE_MS))) {
             // The "greeting" block of the summary file: by default the
             // authentication or network test result, the CODEC and "Ready
             // to record."
