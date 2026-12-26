@@ -40,6 +40,7 @@
 #include "Transcoder_Opus.h"
 #include "KerchunkFilter.h"
 #include "BrickWallLimiter.h"
+#include "DtmfMuteDetector.h"
 #include <memory>
 
 namespace kc1fsz {
@@ -90,6 +91,24 @@ public:
      * @param make Makes one, or null for none. 
      */
     void setFilter(const FilterFactory* make) { _filterWanted = make; }
+
+    /**
+     * Mutes a caller that sends DTMF, from the first digit to the end of its transmission
+     * (an unkey, or half a second with no audio). Nobody hears the start of the digit: the
+     * audio is held for DTMF_HOLD_FRAMES, which is longer than it takes to be sure of it,
+     * and what is held is thrown away. Off by default (and then nothing is held).
+     */
+    void setDtmfMute(bool on);
+    static constexpr unsigned DTMF_HOLD_FRAMES = 3;
+    /** Called with the digit when a caller is muted */
+    void setDtmfMutedTap(std::function<void(char)> tap) { _dtmfMutedTap = tap; }
+    /** 
+     * The far end says (not in the audio) that a digit was pressed: the same, if it is 
+     * transmitting.
+     */
+    void dtmfPressed(char digit);
+    /** The transmission that is going on (or the last one) was muted for DTMF */
+    bool isDtmfMuted() const { return _dtmfMuted; }
 
     /**
      * Called with every block of audio that this call sends us, as the CODEC delivers it: 
@@ -156,6 +175,7 @@ public:
         _kerchunkFilter.reset();
         _trimQueue.clear();
         _trimInTransmission = false;
+        setDtmfMute(false);
         _lastDecodeMs = 0;
         _heardSound = false;
         _lastSoundMs = 0;
@@ -310,6 +330,20 @@ private:
     Transcoder_SLIN_48K _transcoder1;
 
     KerchunkFilter _kerchunkFilter;
+
+    // The DTMF mute: a delay line, before the kerchunk filter
+    void _dtmfPass(const Message& frame);
+    void _dtmfTick();
+    bool _dtmfHeard(const int16_t* pcm48k);
+    void _dtmfStartMute(char digit);
+    bool _dtmfMute = false;
+    bool _dtmfMuted = false;
+    std::function<void(char)> _dtmfMutedTap;
+    DtmfMuteDetector _dtmfDetector;
+    amp::Resampler _dtmfResampler;
+    std::deque<MessageCarrier> _dtmfQueue;
+    // A frame has gone in the line in this tick
+    bool _dtmfPassed = false;
 
     void _pickFilter();
     const FilterFactory* _filterWanted = nullptr;

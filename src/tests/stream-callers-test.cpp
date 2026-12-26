@@ -74,7 +74,9 @@
  *                               text=<a>_<b> sends any text ("a b"), and
  *                               hangup ends the call. mute=on sends nothing but zeros
  *                               (still keyed) until mute=off, and talk=stop stops sending
- *                               without an unkey, as some apps do.
+ *                               without an unkey, as some apps do. dial=<digit> sends that
+ *                               DTMF digit's two tones in the audio, in place of the call's 
+ *                               own tone, until dial=off.
  *   STREAM_CALLERS_USER/_SECRET  Call as this user with this password (default: the
  *                               public user "radio").
  *   STREAM_CALLERS_SILENT=1     The calls never talk.
@@ -251,6 +253,8 @@ public:
                 else if (e.action == "talk=stop") _talkOn[e.call] = false;
                 else if (e.action == "mute=on") _muted[e.call] = true;
                 else if (e.action == "mute=off") _muted[e.call] = false;
+                else if (e.action == "dial=off") _dial[e.call] = 0;
+                else if (e.action.rfind("dial=", 0) == 0) _dial[e.call] = e.action[5];
                 else if (e.action.rfind("freq=", 0) == 0) _toneHz[e.call] = atof(e.action.c_str() + 5);
                 // What this call says it is linked to, as an ASL node does ("links=" alone: nothing)
                 else if (e.action.rfind("links=", 0) == 0 && _s[e.call].up) {
@@ -509,6 +513,12 @@ private:
             // (phase that follows on when the frequency changes)
             s.phase += 2.0 * M_PI * _toneHz[side] / 48000.0;
             double v = _amp * sin(s.phase);
+            if (_dial[side]) {
+                static const double LOW[4] = { 697, 770, 852, 941 }, HIGH[4] = { 1209, 1336, 1477, 1633 };
+                const size_t k = std::string("123A456B789C*0#D").find(_dial[side]);
+                const double w = 2.0 * M_PI * s.sampleIx / 48000.0;
+                v = k > 15 ? 0 : _amp * (sin(w * LOW[k / 4]) + sin(w * HIGH[k % 4])) / 2;
+            }
             if (_plHz > 0)
                 v += subAmp * sin(2.0 * M_PI * _plHz * s.sampleIx / 48000.0);
             if (_dcsCode) {
@@ -569,6 +579,7 @@ private:
     vector<ScriptEvent> _script;
     bool _talkOn[MAX_SIDES] = { true, true, true, true, true, true, true, true };
     bool _muted[MAX_SIDES] = { false };
+    char _dial[MAX_SIDES] = { 0 };
     // The tone that each call is sending now (it can be changed by the script)
     double _toneHz[MAX_SIDES] = { 0 };
     unsigned _rxBucketMs = 1000;

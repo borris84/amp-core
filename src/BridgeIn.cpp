@@ -40,6 +40,7 @@ BridgeIn::BridgeIn() {
     _kerchunkFilter.setSink(
         [this](const Message& frame) { _trimPass(frame); }
     );
+    _dtmfResampler.setRates(48000, 8000);
 }
 
 void BridgeIn::setCodec(CODECType codecType) {
@@ -121,6 +122,7 @@ bool BridgeIn::_keepSilence(bool interpolated, uint64_t now) const {
  */
 void BridgeIn::audioRateTick(uint32_t tickMs) {
 
+    _dtmfPassed = false;
     _jitBuf.playOut(*_log, _clock->time(), 
         [this](const MessageCarrier& msg, uint32_t) {
             _handleJitBufOut(msg);
@@ -157,6 +159,8 @@ void BridgeIn::audioRateTick(uint32_t tickMs) {
         }
     );
 
+    _dtmfTick();
+
     // Let the kerchunk filter contribute output if necessary
     _kerchunkFilter.audioRateTick(tickMs);
 
@@ -168,6 +172,74 @@ void BridgeIn::audioRateTick(uint32_t tickMs) {
         _activeStatus = false;
         _lastActiveStatusChangedMs = _clock->timeMs();
     }
+}
+
+// With no unkey, a transmission that is muted for DTMF is over after this long without 
+// audio. (Lost packets are shorter, and the rest of the digits would be heard after them.)
+#define DTMF_END_MS (500)
+
+void BridgeIn::setDtmfMute(bool on) {
+    if (on == _dtmfMute)
+        return;
+    _dtmfMute = on;
+    _dtmfMuted = false;
+    _dtmfQueue.clear();
+    _dtmfDetector.reset();
+    _dtmfResampler.reset();
+}
+
+void BridgeIn::_dtmfStartMute(char digit) {
+    _dtmfMuted = true;
+    _dtmfQueue.clear();
+    if (_dtmfMutedTap)
+        _dtmfMutedTap(digit);
+}
+
+void BridgeIn::dtmfPressed(char digit) {
+    if (!_dtmfMute || _dtmfMuted)
+        return;
+    const bool transmitting = _lastAudioMs > _lastUnkeyMs && 
+        _clock->isInWindow(_lastAudioMs, DTMF_END_MS);
+    // (or it has just stopped, and the end of it is still to come out)
+    if (transmitting || (_unkeyPending && (!_jitBuf.empty() || !_dtmfQueue.empty())))
+        _dtmfStartMute(digit);
+}
+
+/** @returns True (and the caller is muted) if there is a digit in this block. */
+bool BridgeIn::_dtmfHeard(const int16_t* pcm48k) {
+    int16_t pcm8k[BLOCK_SIZE_8K];
+    _dtmfResampler.resample(pcm48k, BLOCK_SIZE_48K, pcm8k, BLOCK_SIZE_8K);
+    for (unsigned i = 0; i < BLOCK_SIZE_8K; i += DtmfMuteDetector::BLOCK)
+        if (const char digit = _dtmfDetector.process(pcm8k + i)) {
+            _dtmfStartMute(digit);
+            return true;
+        }
+    return false;
+}
+
+void BridgeIn::_dtmfPass(const Message& frame) {
+    if (!_dtmfMute) {
+        _kerchunkFilter.consume(frame);
+        return;
+    }
+    _dtmfPassed = true;
+    _dtmfQueue.push_back(MessageCarrier(frame));
+    while (_dtmfQueue.size() > DTMF_HOLD_FRAMES) {
+        _kerchunkFilter.consume(_dtmfQueue.front());
+        _dtmfQueue.pop_front();
+    }
+}
+
+// Nothing came in this tick (the transmission is over, or there is a gap in it): what is 
+// held goes on, one frame at a time. A digit can end there too.
+void BridgeIn::_dtmfTick() {
+    if (_dtmfPassed || _dtmfQueue.empty())
+        return;
+    static const int16_t silence[BLOCK_SIZE_48K] = { 0 };
+    if (_dtmfHeard(silence))
+        return;
+    _kerchunkFilter.consume(_dtmfQueue.front());
+    _dtmfQueue.pop_front();
 }
 
 // The squelch trim. A frame goes in the line and the oldest one comes out when it
@@ -251,6 +323,8 @@ void BridgeIn::_handleJitBufOut(const Message& frame) {
         if (frame.getType() == Message::Type::AUDIO &&
             (_lastDecodeMs == 0 || now > _lastDecodeMs + 2 * BLOCK_PERIOD_MS))
             _newTransmission();
+        bool startsAnew = frame.getType() == Message::Type::AUDIO &&
+            (_lastDecodeMs == 0 || now > _lastDecodeMs + DTMF_END_MS);
         _lastDecodeMs = now;
 
         const bool interpolated = frame.getType() == Message::Type::AUDIO_INTERPOLATE;
@@ -259,12 +333,18 @@ void BridgeIn::_handleJitBufOut(const Message& frame) {
             // The first frame that was sent after an unkey (with no pause)
             if (_unkeyPending && (int32_t)(frame.getOrigMs() - _unkeyOrigMs) > 0) {
                 _unkeyPending = false;
+                startsAnew = true;
                 _heardSound = false;
                 _settleUntilMs = now + SETTLE_MS;
                 _pickFilter();
             }
         }
     
+        if (startsAnew && _dtmfMute) {
+            _dtmfMuted = false;
+            _dtmfDetector.reset();
+        }
+
         int16_t pcm2[BLOCK_SIZE_48K];
 
         // #### TODO: REORGANIZE TO ELIMINATE REPEATED CODE. EX:
@@ -410,6 +490,10 @@ void BridgeIn::_handleJitBufOut(const Message& frame) {
             }
         } else if (!_keepSilence(interpolated, now))
             return;
+
+        // (before the noise reduction, which could change the tones)
+        if (_dtmfMute && (_dtmfMuted || _dtmfHeard(pcm48k)))
+            return;
        
         if (_filter)
             _filter->process(pcm48k, BLOCK_SIZE_48K);
@@ -423,7 +507,7 @@ void BridgeIn::_handleJitBufOut(const Message& frame) {
         outFrame.setSource(frame.getSourceBusId(), frame.getSourceCallId());
         outFrame.setDest(frame.getDestBusId(), frame.getDestCallId());
 
-        _kerchunkFilter.consume(outFrame);
+        _dtmfPass(outFrame);
     }
     else {
         assert(false);

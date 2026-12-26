@@ -80,6 +80,8 @@ public:
         bool timedOut = false;
         // Not heard in the main channel during a broadcast
         bool broadcastMuted = false;
+        // Not heard until it stops transmitting, because it sent DTMF
+        bool dtmfMuted = false;
         // The nodes it is bridging to us (warned, about to be dropped), if any
         std::string bridging;
         // What it says is linked to it (its "L" list: "T2000,R2001")
@@ -90,7 +92,7 @@ public:
                 keyAt == o.keyAt && unkeyAt == o.unkeyAt && channel == o.channel && 
                 app == o.app && permanent == o.permanent && talker == o.talker &&
                 trunk == o.trunk && trunkChannel == o.trunkChannel && timedOut == o.timedOut &&
-                broadcastMuted == o.broadcastMuted &&
+                broadcastMuted == o.broadcastMuted && dtmfMuted == o.dtmfMuted &&
                 bridging == o.bridging && report == o.report; }
     };
 

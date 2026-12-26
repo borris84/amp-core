@@ -346,6 +346,13 @@ public:
     }
 
     /**
+     * Mutes a caller that sends DTMF until it stops transmitting (see 
+     * BridgeIn::setDtmfMute()). Its commands still work. Not in the parrot, and not for
+     * trunks between hubs.
+     */
+    void setDtmfMute(bool on) { _dtmfMute = on; }
+
+    /**
      * Sound files played to the calls in the main channel (see PlaybackQueue).
      * Held files wait until no call in the main channel is transmitting. The 
      * queue must stay valid while the Bridge is running. Null (the default) 
@@ -611,6 +618,7 @@ private:
     SquelchTrim* _squelchTrim = nullptr;
     DenoiseNodes* _denoise = nullptr;
     BridgeIn::FilterFactory _denoiseFactory;
+    bool _dtmfMute = false;
     PlaybackQueue* _playback = nullptr;
     // This tick's playback audio
     int16_t _playbackFrame[BLOCK_SIZE_48K];

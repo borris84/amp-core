@@ -155,6 +155,8 @@ public:
     bool isOutputActiveRecently() const { return _bridgeOut.isActiveRecently(); }
     /** @returns True if the far end is transmitting to us (see statsTick()). */
     bool isTransmitting() const { return _statsKeyed; }
+    /** Its transmission is muted because it sent DTMF (see Bridge::setDtmfMute()) */
+    bool isDtmfMuted() const { return _bridgeIn.isDtmfMuted(); }
 
     bool equals(const BridgeCall& other) const { 
         return _active && _lineId == other._lineId && _callId == other._callId; 

@@ -1039,6 +1039,7 @@ void Bridge::_publishStatus() {
             l.trunkChannel = c.getTrunkChannel();
             l.timedOut = c.isRxMuted();
             l.broadcastMuted = c.isBroadcastMuted();
+            l.dtmfMuted = c.isTransmitting() && c.isDtmfMuted();
             l.bridging = c._bridgeNodes;
             l.report = c.getLinkReportOthers();
             s.links.push_back(l);
@@ -1180,7 +1181,7 @@ void Bridge::oneSecTick() {
             // Predicate
             [channel, pass](const BridgeCall& c) { 
                 return c.isActive() && c.isNormal() && c.getChannel() == channel && 
-                    c.isInputActiveRecently() && !c._bcMuted && (pass == 1 || c.isTransmitting()); 
+                    c.isInputActiveRecently() && !c._bcMuted && !c.isDtmfMuted() && (pass == 1 || c.isTransmitting()); 
             }
         );
 

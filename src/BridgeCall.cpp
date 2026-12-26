@@ -169,6 +169,10 @@ void BridgeCall::init(Bridge* bridge, Log* log, Log* traceLog, Clock* clock,
     _bridgeIn.setNativeTap([this](const int16_t* pcm, unsigned n, unsigned rate, bool silent) {
         _archiveFrame(pcm, n, rate, silent);
     });
+    _bridgeIn.setDtmfMutedTap([this](char digit) {
+        _log->info("%s sent DTMF %c, muted until it stops transmitting", 
+            _remoteNodeNumber.c_str(), digit);
+    });
     _bridgeOut.init(_log, _clock);
 }
 
@@ -659,6 +663,8 @@ void BridgeCall::consume(const Message& frame) {
         assert(frame.size() == sizeof(PayloadDtmfPress));
         PayloadDtmfPress* payload = (PayloadDtmfPress*)frame.body();
         char symbol = (char)payload->symbol;
+        // (if that is on; the digit is a command as always)
+        _bridgeIn.dtmfPressed(symbol);
 
         if (_parrotByCommand && _parrotExitKey(symbol)) {
         } else if (_mode == Mode::PARROT) {
@@ -788,6 +794,8 @@ void BridgeCall::audioRateTick(uint32_t tickMs) {
     // (before the audio of this tick is taken from the jitter buffer)
     _txTick();
 
+    // (not a trunk: that would mute everybody on the other hub, which has its own setting)
+    _bridgeIn.setDtmfMute(_bridge->_dtmfMute && _mode == Mode::NORMAL && !_trunk);
     _bridgeIn.audioRateTick(tickMs);
 
     _sayTick();
