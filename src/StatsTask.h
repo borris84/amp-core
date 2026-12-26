@@ -30,6 +30,36 @@ namespace kc1fsz {
 class Log;
 class Clock;
 
+/**
+ * How often key/unkey reports may go out. The stats server takes 60 of them per
+ * node in 5 minutes, answers 429 to the rest, and an address that keeps getting
+ * 429s is blocked for 10 minutes. So: a burst of BURST, then one per REFILL_MS
+ * (never more than 55 in 5 minutes), and none for a while after a 429.
+ */
+class KeyReportPacer {
+public:
+
+    static constexpr unsigned BURST = 25;
+    static constexpr uint32_t REFILL_MS = 10 * 1000;
+    // The shortest wait after a 429, whatever Retry-After says, and the longest
+    static constexpr uint32_t MIN_HOLD_MS = 60 * 1000;
+    static constexpr uint32_t MAX_HOLD_MS = 15 * 60 * 1000;
+
+    /** @returns true if a report may go out now (and counts it). */
+    bool take(uint32_t nowMs);
+
+    /** The server said 429 (retryAfterSec: 0 if it didn't say for how long). */
+    void refused(uint32_t nowMs, long retryAfterSec);
+
+private:
+
+    // (differences of uint32_t, so that the clock can wrap)
+    unsigned _tokens = BURST;
+    uint32_t _refillMs = 0;
+    uint32_t _holdStartMs = 0;
+    uint32_t _holdMs = 0;
+};
+
 class StatsTask : public Runnable2 {
 public:
 
@@ -86,7 +116,11 @@ public:
 private:
 
     void _doStats();
-    void _post(const std::string& url);
+    /**
+     * @param retryAfterSec Set to what the server's Retry-After says (0: nothing)
+     * @returns The HTTP status, or 0 if there was no answer.
+     */
+    long _post(const std::string& url, long* retryAfterSec = nullptr);
 
     static size_t _writeCallback(void* contents, size_t size, size_t nmemb, void* userp);
     void _writeCallback2(const char* contents, size_t size);
@@ -101,6 +135,7 @@ private:
     const amp::StatsCounters* _counters = nullptr;
     uint32_t _lastKeyEventSeq = 0;
     uint32_t _lastKeyPostMs = 0;
+    KeyReportPacer _keyPacer;
 
     // Here is were we accumulate the received data
     static const unsigned RESULT_AREA_SIZE = 128;

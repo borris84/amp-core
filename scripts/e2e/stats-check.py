@@ -3,7 +3,8 @@
 
   stats-check.py report <log> name=min:max ...   
       The last full report (the one that has the totals): each value has to be 
-      between min and max. For nodes use nodes=has:T1001 or nodes=empty. 
+      between min and max. For nodes use nodes=has:T1001 or nodes=empty,
+      for the version apprptvers=starts:amp-hub-.
       Also checks that all the names app_rpt sends are there.
   stats-check.py keyposts <log> <sinceSeconds>
       Key/unkey reports since that many seconds ago: there has to be one 
@@ -48,6 +49,9 @@ def report(path, specs):
                 check(have == "", "nodes is empty (%r)" % have)
             else:
                 check(want.partition(":")[2] in have.split(","), "nodes has %s (%r)" % (want.partition(":")[2], have))
+        elif name == "apprptvers":
+            start = want.partition(":")[2]
+            check(have.startswith(start) and len(have) > len(start), "the version starts with %s (%r)" % (start, have))
         else:
             lo, _, hi = want.partition(":")
             v = float(have) if have != "" else float("nan")

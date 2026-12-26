@@ -406,7 +406,9 @@ vector<ParrotSummary::App> ParrotSummary::defaultApps() {
     return {
         // "hamvoip-1.7.1-01/22/2022"
         { "^hamvoip", "HamVoIP" },
-        // Ampersand (amp-hub, amp-server...): its release, "2026.12.16"
+        // Ampersand: the program and its release, "amp-server-2026.12.28"
+        { "^(amp-(hub|server|win|mac)|asl-parrot)-", "Ampersand" },
+        // (before that, only the release: "2026.12.16")
         { "^20[0-9][0-9]\\.[0-9]+\\.[0-9]+$", "Ampersand" },
         // ASL3's app_rpt: "3.10.9"
         { "^3\\.[0-9]+\\.[0-9]+", "ASL3" },

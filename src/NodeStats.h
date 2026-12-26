@@ -26,7 +26,7 @@ class Log;
 
 /**
  * What a node reports to the AllStarLink stats server, as its API gives it
- * (https://stats.allstarlink.org/api/stats/<node>): the version of the
+ * (https://api.allstarlink.org/v1/stats/<node>): the version of the
  * software that it runs ("3.10.9" for ASL3, "hamvoip-1.7.1-01/22/2022"...).
  */
 class NodeStats {

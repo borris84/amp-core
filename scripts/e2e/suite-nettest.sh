@@ -38,7 +38,7 @@ grep -q "unreachable 0" $LOG/poke-1005.log && ! grep -q "trying again" $LOG/poke
 
 # version <node> <want version or -> <what>
 version() {
-    POKER_STATS_URL=http://127.0.0.1:8099/api/stats/ $POKER $1 > $LOG/version-$1.log 2>&1
+    POKER_STATS_URL=http://127.0.0.1:8099/v1/stats/ $POKER $1 > $LOG/version-$1.log 2>&1
     local line=$(grep "^version" $LOG/version-$1.log)
     echo "  $1: $line"
     if [ "$(echo "$line" | awk '{print $2}')" = "$2" ]; then echo "  ok   $3"; else
@@ -51,8 +51,11 @@ version 1003 - "stats two hours old: not reporting"
 grep -q "why its stats are 120 min old" $LOG/version-1003.log && echo "  ok   (said why)" || fail
 version 1004 - "no version in its stats"
 version 1005 - "a web page instead of an answer"
-version 1006 - "no stats at all"
-grep -q "GET /api/stats/1001" $LOG/stats-api.log && echo "  ok   asked at the URL + the node" || fail
+version 1006 - "a node that the API doesn't know (404)"
+grep -q "the stats API said 404" $LOG/version-1006.log && echo "  ok   (said why)" || fail
+version 1007 - "a node that hasn't reported"
+grep -q "no stats for the node" $LOG/version-1007.log && echo "  ok   (said why)" || fail
+grep -q "GET /v1/stats/1001" $LOG/stats-api.log && echo "  ok   asked at the URL + the node" || fail
 echo "---- dns"; sed 's/^/  /' $LOG/dns.log
 kill $DNS_PID $PONG_PID $API_PID 2>/dev/null
 finish

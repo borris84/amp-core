@@ -122,7 +122,10 @@ NodeStats::Info NodeStats::fetch(Log& log, const string& apiUrl, const string& n
     curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
     curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
     curl_easy_setopt(curl, CURLOPT_TIMEOUT_MS, (long)timeoutMs);
+    // (the API refuses some libraries' default names)
     curl_easy_setopt(curl, CURLOPT_USERAGENT, "asl-parrot");
+    // Compressed, as ASL asks for (whatever this libcurl can undo)
+    curl_easy_setopt(curl, CURLOPT_ACCEPT_ENCODING, "");
     curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, writeCallback);
     curl_easy_setopt(curl, CURLOPT_WRITEDATA, &body);
     // (cache the CA cert bundle in memory for a week)

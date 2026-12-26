@@ -22,6 +22,7 @@
 #include <cstring>
 #include <iostream>
 #include <string>
+#include <vector>
 
 #include "StatsCounters.h"
 #include "StatsTask.h"
@@ -126,6 +127,48 @@ int main(int, const char**) {
             312, 8, c.snapshot(312));
         cout << k << endl;
         CHECK(k == "http://stats.example/uhandler.php?node=61057&time=312&seqno=8&keyed=1&keytime=2");
+    }
+
+    // Key reports: however busy the node is, never more than the 60 in 5 minutes
+    // that the server takes (and the clock may wrap meanwhile)
+    {
+        KeyReportPacer p;
+        const uint32_t start = 0xffffffffu - 400000;
+        vector<uint32_t> sent;
+        for (uint32_t t = 0; t < 3600 * 1000; t += 1000)
+            if (p.take(start + t))
+                sent.push_back(t);
+        // The first ones go out right away, then it's one every 10 s
+        CHECK(sent.size() > KeyReportPacer::BURST && sent[KeyReportPacer::BURST - 1] <= 30000);
+        CHECK(sent.size() >= 380 && sent.size() <= 390);
+        for (size_t i = 0; i < sent.size(); i++) {
+            size_t n = 0;
+            for (size_t j = i; j < sent.size() && sent[j] < sent[i] + 300 * 1000; j++)
+                n++;
+            CHECK(n <= 60);
+        }
+        // Quiet for a while: a burst again
+        const uint32_t later = start + 3600 * 1000 + 300 * 1000;
+        for (unsigned i = 0; i < KeyReportPacer::BURST; i++)
+            CHECK(p.take(later));
+        CHECK(!p.take(later));
+    }
+
+    // After a 429: nothing for a minute, or as long as the server says (within
+    // reason), then one at a time
+    {
+        KeyReportPacer p;
+        CHECK(p.take(1000));
+        p.refused(1000, 0);
+        CHECK(!p.take(2000) && !p.take(60999));
+        CHECK(p.take(61000));
+        p.refused(61000, 200);
+        CHECK(!p.take(260999) && p.take(261000));
+        p.refused(261000, 1000000000L);
+        CHECK(!p.take(261000 + KeyReportPacer::MAX_HOLD_MS - 1));
+        CHECK(p.take(261000 + KeyReportPacer::MAX_HOLD_MS));
+        p.refused(0, -5);
+        CHECK(!p.take(59999) && p.take(60000));
     }
 
     cout << "All stats tests passed" << endl;

@@ -48,6 +48,38 @@ void StatsTask::configure(const char* url, const char* nodeNumber) {
 // The most often that a key/unkey report goes out
 static const uint32_t KEY_POST_MIN_INTERVAL_MS = 1000;
 
+bool KeyReportPacer::take(uint32_t nowMs) {
+    if (_holdMs != 0) {
+        if (nowMs - _holdStartMs < _holdMs)
+            return false;
+        _holdMs = 0;
+    }
+    if (_tokens >= BURST) {
+        // Full: the refill starts with this one
+        _refillMs = nowMs;
+    } else {
+        const uint32_t n = (nowMs - _refillMs) / REFILL_MS;
+        _refillMs += n * REFILL_MS;
+        _tokens = std::min((uint32_t)BURST, _tokens + n);
+        if (_tokens == BURST)
+            _refillMs = nowMs;
+    }
+    if (_tokens == 0)
+        return false;
+    _tokens--;
+    return true;
+}
+
+void KeyReportPacer::refused(uint32_t nowMs, long retryAfterSec) {
+    const long maxSec = MAX_HOLD_MS / 1000;
+    const uint32_t askedMs = (uint32_t)std::clamp(retryAfterSec, 0L, maxSec) * 1000;
+    _holdStartMs = nowMs;
+    _holdMs = std::max(MIN_HOLD_MS, askedMs);
+    // One at a time from then on
+    _tokens = 0;
+    _refillMs = nowMs;
+}
+
 std::string StatsTask::formatReport(const char* url, const char* node, 
     time_t now, unsigned seq, const char* nodes, const char* version, 
     long uptimeSec, const amp::StatsCounters::Snapshot& s) {
@@ -75,7 +107,9 @@ std::string StatsTask::formatKeyReport(const char* url, const char* node,
 
 void StatsTask::quarterSecTick() {
     // Like app_rpt, a key or unkey is reported right away (but not more than 
-    // once a second, however busy it gets)
+    // once a second, and not more than the stats server takes: see 
+    // KeyReportPacer). One that has to wait goes out later, with the key state 
+    // as it is then.
     if (!_counters || _url.empty() || _nodeNumber.empty())
         return;
     const amp::StatsCounters::Snapshot s = _counters->snapshot(time(0));
@@ -83,9 +117,16 @@ void StatsTask::quarterSecTick() {
         return;
     if (_lastKeyPostMs != 0 && !_clock.isPast(_lastKeyPostMs + KEY_POST_MIN_INTERVAL_MS))
         return;
-    _lastKeyEventSeq = s.keyEventSeq;
+    if (!_keyPacer.take(_clock.time()))
+        return;
     _lastKeyPostMs = _clock.time();
-    _post(formatKeyReport(_url.c_str(), _nodeNumber.c_str(), time(0), _seqCounter++, s));
+    long retryAfterSec = 0;
+    if (_post(formatKeyReport(_url.c_str(), _nodeNumber.c_str(), time(0), _seqCounter++, s),
+        &retryAfterSec) == 429)
+        // (tried again after the wait, or the next full report says it)
+        _keyPacer.refused(_clock.time(), retryAfterSec);
+    else
+        _lastKeyEventSeq = s.keyEventSeq;
 }
 
 void StatsTask::tenSecTick() {
@@ -110,7 +151,7 @@ void StatsTask::_doStats() {
         nodes.c_str(), _version.c_str(), time(0) - _startTime, s));
 }
 
-void StatsTask::_post(const std::string& msg) {
+long StatsTask::_post(const std::string& msg, long* retryAfterSec) {
 
     CURL* curl = curl_easy_init();
 
@@ -126,24 +167,33 @@ void StatsTask::_post(const std::string& msg) {
     curl_easy_setopt(curl, CURLOPT_CA_CACHE_TIMEOUT, 604800L);
 
     _resultAreaLen = 0;
+    _resultArea[0] = 0;
+    long http_code = 0;
   
     CURLcode res = curl_easy_perform(curl);
     if (res != CURLE_OK) {
         _log.error("Registration failed (1) for %s", _nodeNumber.c_str());
     }
     else {
-        long http_code = 0;
         curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &http_code);
+#if LIBCURL_VERSION_NUM >= 0x074200
+        if (retryAfterSec) {
+            curl_off_t wait = 0;
+            if (curl_easy_getinfo(curl, CURLINFO_RETRY_AFTER, &wait) == CURLE_OK)
+                *retryAfterSec = (long)wait;
+        }
+#endif
         char* r0 = strstr(_resultArea, "ok");
         if (http_code == 200 && r0 != 0) {
             _lastSuccessMs = _clock.time();
         }
         else {
-            _log.info("Stats failed %d: %s", http_code, _resultArea);
+            _log.info("Stats failed %ld: %s", http_code, _resultArea);
         }
     }
 
     curl_easy_cleanup(curl);
+    return http_code;
 }
 
 // Callback function to handle received data
@@ -159,7 +209,8 @@ void StatsTask::_writeCallback2(const char* contents, size_t size) {
     for (unsigned i = 0; i < size && _resultAreaLen < RESULT_AREA_SIZE - 1; i++) {
         _resultArea[_resultAreaLen++] = contents[i];
     }
-    _resultArea[_resultAreaLen++] = 0;
+    // (not counted: there may be more to come)
+    _resultArea[_resultAreaLen] = 0;
 }
 
 }

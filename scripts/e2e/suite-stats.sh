@@ -27,7 +27,7 @@ rm -f $SLOG
 start_node $PARROT $STAT_ENV AMP_PARROT_SESSION_LIMIT_SEC=0
 wait_report 30 || fail
 $STATS report $SLOG totalkeyups=0:0 totaltxtime=0:0 totalkerchunks=0:0 timeouts=0:0 \
-    totalexecdcommands=0:0 keyed=0:0 keytime=0:0 nodes=empty || fail
+    totalexecdcommands=0:0 keyed=0:0 keytime=0:0 nodes=empty apprptvers=starts:asl-parrot- || fail
 
 echo "==== 2. Parrot: two callers talk together for exactly 10 s (want 20 s, not 10)"
 T0=$(date +%s)
@@ -66,5 +66,5 @@ wait_report 40 || fail
 STREAM_CALLERS_TALK_SEC=10 STREAM_CALLERS_DTMF='*70' $CALLERS 127.0.0.1:4570/999999 18 500,700 0.2 > $LOG/callers.log 2>&1 || { tail -5 $LOG/callers.log; fail; }
 wait_report 25 || fail
 $STATS report $SLOG totalkeyups=2:2 totaltxtime=19:21 totalkerchunks=0:0 timeouts=0:0 \
-    totalexecdcommands=1:1 keyed=0:0 nodes=has:T1001 nodes=has:T1002 || fail
+    totalexecdcommands=1:1 keyed=0:0 nodes=has:T1001 nodes=has:T1002 apprptvers=starts:amp-hub- || fail
 finish

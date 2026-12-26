@@ -393,6 +393,9 @@ int main(int, const char**) {
         CHECK(s.appName("hamvoip-1.7.1-01/22/2022") == "HamVoIP");
         CHECK(s.appName("HamVoIP-1.6.2-06/01/2020") == "HamVoIP");
         CHECK(s.appName("2026.12.16") == "Ampersand");
+        for (const char* p : { "amp-hub", "amp-server", "amp-win", "amp-mac", "asl-parrot" })
+            CHECK(s.appName(string(p) + "-2026.12.28") == "Ampersand");
+        CHECK(s.appName("amp-other-1.0") == "");
         CHECK(s.appName("") == "");
         CHECK(s.appName("1.01 2/15/2019") == "");
         ParrotSummary::Values g;
@@ -414,6 +417,9 @@ int main(int, const char**) {
         g.appVersion = "hamvoip-1.7.1-01/22/2022";
         g.app = s.appName(g.appVersion);
         CHECK(s.say("version", g) == "Your HamVoIP node reports version hamvoip 1.7.1 01/22/2022.");
+        g.appVersion = "amp-server-2026.12.28";
+        g.app = s.appName(g.appVersion);
+        CHECK(s.say("version", g) == "Your Ampersand node reports version amp server 2026.12.28.");
         // A version that no rule knows: no name, but the version can still be said
         g.appVersion = "qso1 2.3";
         g.app = s.appName(g.appVersion);

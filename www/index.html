@@ -627,7 +627,7 @@ function makeCallRow(conn) {
 
     var a0 = document.createElement('a');
     a0.innerHTML = c["remoteNode"];
-    a0.setAttribute("href", "https://stats.allstarlink.org/stats/" + c["remoteNode"]);
+    a0.setAttribute("href", "https://www.allstarlink.org/stats/" + c["remoteNode"]);
     td0.appendChild(a0);
 
     // The first token in the talker string gets treated like a callsign
@@ -646,7 +646,7 @@ function makeCallRow(conn) {
         if (c1["active"]) 
             a.classList.add("connection-node-active");
         a.innerHTML = c1["node"];
-        a.setAttribute("href", "https://stats.allstarlink.org/stats/" + c1["node"]);
+        a.setAttribute("href", "https://www.allstarlink.org/stats/" + c1["node"]);
         cd.appendChild(a);
     }
     td2.appendChild(cd);

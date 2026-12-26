@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""A stand-in for the AllStarLink stats API (GET /api/stats/<node>), for the nettest
+"""A stand-in for the AllStarLink stats API (GET /v1/stats/<node>), for the nettest
 suite, on port 8099:
   1001: ASL3 (3.10.9), reported a minute ago    1002: HamVoIP, reported now
   1003: reported 2 hours ago                    1004: no version
   1005: a web page (as when there are too many questions)
-  anything else: [] (no stats)"""
+  1007: known, but hasn't reported (stats is null)
+  anything else: 404 and []"""
 import json, sys, time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
@@ -24,9 +25,10 @@ class H(BaseHTTPRequestHandler):
         elif node == "1003": body = stats(7200, "3.10.9")
         elif node == "1004": body = stats(30, "")
         elif node == "1005": body, ctype = "<!DOCTYPE html><html>slow down</html>", "text/html"
+        elif node == "1007": body = {"stats": None, "node": {}, "keyups": []}
         else: body = []
         out = (body if isinstance(body, str) else json.dumps(body)).encode()
-        self.send_response(200)
+        self.send_response(404 if body == [] else 200)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(out)))
         self.end_headers()
