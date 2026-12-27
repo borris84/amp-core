@@ -15,6 +15,7 @@
 #include "Bridge.h"
 #include "BridgeCall.h"
 #include "Message.h"
+#include "LinksFile.h"
 #include "NodeDatabase.h"
 #include "amp/Ampersand.h"
 
@@ -225,6 +226,75 @@ int main(int, const char**) {
     // Two in one go
     now("*355553*355560");
     CHECK(bus.called == "55553 55560 ");
+
+    // The permanent links: *812 monitor, *813 transceive, *811 not any more
+    {
+        const char* FILE = "/tmp/dtmf-command-test-links.json";
+        remove(FILE);
+        LinksFile links;
+        LinksFile::Link l;
+        string err;
+        // Without a file there are none
+        now("*81355553#");
+        wait(1);
+        CHECK(bus.called.empty() && bus.said.find("Unable") != string::npos);
+        CHECK(links.load(FILE, err));
+        bridge.setLinks(&links);
+        bus.said.clear();
+        now("*81355553");
+        CHECK(bus.called == "55553 " && links.find("55553", l) && l.mode == 'T');
+        CHECK(bus.said.find("Permanent link to node 5 5 5 5 3.") != string::npos);
+        start(NET, 10, "55553", true);
+        // The mode of one that is connected changes; 0 is the last one
+        now("*8120");
+        CHECK(bus.called.empty() && bus.dropped.empty() && links.find("55553", l) && l.mode == 'R');
+        CHECK(bus.said.find("Permanent monitor link to node 5 5 5 5 3.") != string::npos);
+        now("*81299999");
+        CHECK(!links.find("99999", l));
+        wait(5);
+        CHECK(links.find("99999", l) && l.mode == 'R');
+        // *806 and *71 leave it (7: 3000, which isn't permanent)
+        now("*806");
+        CHECK(bus.dropped.find("7 ") != string::npos && bus.dropped.find("10 ") == string::npos);
+        now("*71");
+        CHECK(bus.dropped.find("7 ") != string::npos && bus.dropped.find("10 ") == string::npos);
+        // *1 disconnects it, and it stays a permanent link
+        now("*155553");
+        CHECK(bus.dropped == "10 " && links.find("55553", l));
+        // Not for a station that is connected, unless it is in the list
+        bus.said.clear();
+        next();
+        dial(NET, 7, "*81355560"); wait(5);
+        dial(NET, 7, "*81155553"); wait(5);
+        CHECK(links.all().size() == 2 && bus.called.empty() && bus.dropped.empty() && bus.said.find("Not allowed.") != string::npos);
+        bridge.setDtmfLinkNodes({ "2000" });
+        dial(NET, 7, "*81355560"); wait(5);
+        CHECK(links.all().size() == 2);
+        // (the radio isn't kept out by the list)
+        now("*81155553");
+        CHECK(!links.find("55553", l) && bus.dropped == "10 ");
+        CHECK(bus.said.find("Permanent link to node 5 5 5 5 3 removed.") != string::npos);
+        bridge.setDtmfLinkNodes({ "3000" });
+        dial(NET, 7, "*81355560"); wait(5);
+        CHECK(links.find("55560", l));
+        bridge.setDtmfLinkNodes({ });
+        // One that isn't connected goes at the last digit too
+        now("*81155560");
+        CHECK(!links.find("55560", l));
+        now("*81199999#");
+        CHECK(links.all().empty());
+        // Not one of them
+        now("*81455553#"); now("*811#"); now("*8060#"); now("*8113#");
+        wait(5);
+        CHECK(links.all().empty() && bus.called.empty());
+        // From the command line
+        CHECK(bridge.runFunction("*81355560").find("is a permanent transceive link") != string::npos && links.all().size() == 1);
+        CHECK(bridge.runFunction("81155560").find("isn't a permanent link any more") != string::npos && links.all().empty());
+        CHECK(bridge.runFunction("*806").starts_with("Disconnecting"));
+        bridge.setLinks(nullptr);
+        end(10, "55553");
+        wait(60);
+    }
 
     // No *: not a command
     next();

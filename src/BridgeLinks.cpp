@@ -366,12 +366,14 @@ string Bridge::runFunction(const string& digits) {
     string d = digits;
     if (d.empty() || d[0] != '*')
         d = "*" + d;
-    if (d == "*71")
+    if (d == "*71" || d == "*806")
         return ilink(6, "");
+    if (isPermanentFunction(d))
+        return ilink(10 + d[3] - '0', d.substr(4));
     if (d.size() > 2 && (d[1] == '1' || d[1] == '2' || d[1] == '3') &&
         d.find_first_not_of("0123456789", 2) == string::npos)
         return ilink(d[1] - '0', d.substr(2));
-    return "Function " + digits + " isn't supported (*1, *2, *3 and *71 with a node).\n";
+    return "Function " + digits + " isn't supported (*1, *2, *3, *811, *812 and *813 with a node, *71 and *806).\n";
 }
 
 string Bridge::sendDtmf(const string& node, const string& digits) {
@@ -430,8 +432,20 @@ string Bridge::lastLinkNode() const {
 }
 
 bool Bridge::isDtmfComplete(const string& cmd) const {
-    if (cmd == "*70" || cmd == "*71" || cmd == "*76")
+    if (cmd == "*70" || cmd == "*71" || cmd == "*76" || cmd == "*806")
         return true;
+    if (isPermanentFunction(cmd)) {
+        const string node = cmd.substr(4);
+        // (as *2 and *3)
+        if (cmd[3] != '1' || node == "0")
+            return isDtmfComplete("*" + cmd.substr(3));
+        // What can be taken away: a permanent link, connected or not, that isn't the
+        // start of another one
+        if (!_isPermanentLink(node))
+            return false;
+        return std::none_of(_permanentNodes.begin(), _permanentNodes.end(), [&node](const string& n) { 
+            return n.size() > node.size() && n.starts_with(node); });
+    }
     if (cmd.size() < 3 || cmd[0] != '*' || cmd[1] < '1' || cmd[1] > '3')
         return false;
     const string node = cmd.substr(2);

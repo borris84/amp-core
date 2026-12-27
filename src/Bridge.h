@@ -426,7 +426,8 @@ public:
 
     /**
      * Only these nodes (or call signs) may use the DTMF link functions (*1, 
-     * *2, *3, *71). Empty (the default) means anybody.
+     * *2, *3, *71). Empty (the default) means anybody. The permanent ones (*811, *812, 
+     * *813) are for the node's own radio and the nodes in this list: nobody else if it is empty.
      */
     void setDtmfLinkNodes(const std::vector<std::string>& nodes) { _dtmfLinkNodes = nodes; }
 
@@ -512,7 +513,7 @@ public:
 
     /** app_rpt ilink 1, 2, 3, 6, 8, 11, 12, 13, 18. @returns What is displayed. */
     std::string ilink(unsigned function, const std::string& node);
-    /** DTMF functions as if a caller pressed them (*1, *2, *3, *71). */
+    /** DTMF functions as if a caller pressed them (*1, *2, *3, *71, *806, *811, *812, *813). */
     std::string runFunction(const std::string& digits);
     /** DTMF digits to a node that is connected, see NodeActions. */
     std::string sendDtmf(const std::string& node, const std::string& digits);
@@ -529,6 +530,11 @@ public:
     std::string lastLinkNode() const;
     /** Can this DTMF command only be this one, whatever is pressed after it? */
     bool isDtmfComplete(const std::string& cmd) const;
+    /** *811 (remove), *812 (monitor) or *813 (transceive) and a node: the permanent links */
+    static bool isPermanentFunction(const std::string& cmd) {
+        return cmd.size() > 4 && cmd.starts_with("*81") && cmd[3] >= '1' && cmd[3] <= '3' &&
+            cmd.find_first_not_of("0123456789", 4) == std::string::npos; 
+    }
     /** On the network (not the radio, or an EchoLink station) */
     bool isNodeConnected(const std::string& node) const;
     std::string dropNode(const std::string& node);

@@ -524,6 +524,7 @@ private:
     
     void _enterNormalMode();
     void _processDtmfCommand(const std::string& cmd);
+    void _permanentLinkCommand(unsigned f, const std::string& node);
     void _processNormalAudio(const Message& msg);
     void _normalOneSecTick();
 

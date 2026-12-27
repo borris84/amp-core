@@ -1111,11 +1111,45 @@ void BridgeCall::_commandMode(const string& node) {
     _commandNode = node;
 }
 
+/** 
+ * The permanent links by DTMF.
+ * @param f 1: not permanent any more (and disconnected), 2: monitor, 3: transceive 
+ */
+void BridgeCall::_permanentLinkCommand(unsigned f, const string& node) {
+    // These outlast the call and a restart, so they aren't for everyone who is connected: 
+    // only for the node's own radio, and the nodes that were given the link functions
+    if (!_isRadio() && (_bridge->_dtmfLinkNodes.empty() || !_bridge->_dtmfLinkAllowed(*this))) {
+        _log->info("DTMF permanent link function *81%u%s from %s ignored (only from the radio, or AMP_DTMF_LINK_NODES)", 
+            f, node.c_str(), _remoteNodeNumber.c_str());
+        requestTTS("Not allowed.");
+        return;
+    }
+    _countCommand("*81" + std::to_string(f) + node);
+    const bool before = _bridge->_isPermanentLink(node);
+    const string r = _bridge->ilink(10 + f, node);
+    _log->info("DTMF *81%u%s: %s", f, node.c_str(), r.c_str());
+    const string name = _bridge->sayNode(node, "node ");
+    string say;
+    if (f == 1)
+        say = before ? "Permanent link to " + name + " removed." : "No permanent link to " + name + ".";
+    else if (r.find(" is a permanent ") != string::npos)
+        say = string(f == 2 ? "Permanent monitor link to " : "Permanent link to ") + name + ".";
+    else
+        say = "Unable to make a permanent link to " + name + ".";
+    requestTTS(say.c_str());
+}
+
 void BridgeCall::_processDtmfCommand(const string& cmd) {
 
     // The digits below are looked at from the second one on
     if (cmd[0] != '*') {
         _log->info("DTMF %s ignored (commands start with *)", cmd.c_str());
+        return;
+    }
+
+    // As in AllStarLink's own setup: *806 is *71
+    if (cmd == "*806") {
+        _processDtmfCommand("*71");
         return;
     }
 
@@ -1134,6 +1168,17 @@ void BridgeCall::_processDtmfCommand(const string& cmd) {
                 _processDtmfCommand(cmd.substr(0, 2) + node);
                 return;
             }
+        if (cmd == "*8110" || cmd == "*8120" || cmd == "*8130")
+            if (const string node = _bridge->lastLinkNode(); !node.empty()) {
+                _processDtmfCommand(cmd.substr(0, 4) + node);
+                return;
+            }
+    }
+
+    // *811, *812 and *813: ilink 11, 12 and 13
+    if (Bridge::isPermanentFunction(cmd)) {
+        _permanentLinkCommand(cmd[3] - '0', cmd.substr(4));
+        return;
     }
 
     // Anything that isn't unrecognized counts as a command that was run
