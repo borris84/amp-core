@@ -234,6 +234,13 @@ public:
         _parrotEchoEnabled = enabled; _parrotEchoJitterMs = jitterMs; }
 
     /**
+     * The delay of the jitter buffer for what comes in from the network, which gives late 
+     * frames time to arrive. It follows what each call needs, between these two; the same 
+     * for both is a fixed one. The default is a fixed 200 ms.
+     */
+    void setJitterBuffer(unsigned minMs, unsigned maxMs) { _jbMinMs = minMs; _jbMaxMs = maxMs; }
+
+    /**
      * @param on True: what the listeners say goes into the Icecast stream (which
      * already carries the parrot sessions, so their audio isn't added again).
      */
@@ -684,6 +691,7 @@ private:
     bool _parrotListenExitPromptSet = false;
     bool _parrotEchoEnabled = true;
     unsigned _parrotEchoJitterMs = 60;
+    unsigned _jbMinMs = 200, _jbMaxMs = 200;
     bool _parrotListenStream = false;
     // Gain applied to the parrot audio while a listener is talking
     float _parrotListenDuckGain = 0.1f;

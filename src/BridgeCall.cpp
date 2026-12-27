@@ -65,9 +65,6 @@ static const int NET_TEST_TIMED_OUT = -98;
 // The same for a node's own parrot (*76), which has no initial greeting
 #define PARROT_COMMAND_PAUSE_MS (250)
 
-// The initial margin used by the jitter buffer (ms)
-#define JB_INITIAL_MARGIN_MS (200)
-
 // The largest number of nodes that the telemetry will read out.
 // Needs to be limited to prevent overload of TTS.
 #define MAX_TELEMETRY_NODE_COUNT (4)
@@ -490,8 +487,8 @@ void BridgeCall::setup(unsigned lineId, unsigned callId, uint32_t startMs, CODEC
     _echoLive = _echoPromptDone = false;
 
     _bridgeIn.setCodec(codec);
-    _jbMarginMs = bypassJitterBuffer ? 0 : JB_INITIAL_MARGIN_MS;
-    _bridgeIn.setJitterBufferInitialMargin(_jbMarginMs);
+    _jbMarginMs = bypassJitterBuffer ? 0 : _bridge->_jbMaxMs;
+    _applyJitterBuffer();
     _bridgeIn.setStartTime(startMs);
     _bridgeOut.setCodec(codec);
 
@@ -886,6 +883,13 @@ void BridgeCall::_noiseTick() {
             _playQueue.push(PCM16Frame(pcm, BLOCK_SIZE_48K));
         }
     }
+}
+
+void BridgeCall::_applyJitterBuffer() {
+    if (_jbMarginMs != 0 && _bridge->_jbMinMs < _bridge->_jbMaxMs)
+        _bridgeIn.setJitterBufferAdaptive(_bridge->_jbMinMs, _bridge->_jbMaxMs);
+    else
+        _bridgeIn.setJitterBufferInitialMargin(_jbMarginMs);
 }
 
 void BridgeCall::_applySquelchTrim() {
@@ -1631,7 +1635,7 @@ void BridgeCall::_endEcho() {
     _mode = Mode::PARROT;
     _echoLive = false;
     _playQueue = std::queue<PCM16Frame>();
-    _bridgeIn.setJitterBufferInitialMargin(_jbMarginMs);
+    _applyJitterBuffer();
     _applySquelchTrim();
 }
 

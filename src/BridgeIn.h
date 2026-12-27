@@ -157,7 +157,12 @@ public:
      */
     void setDropSilentFrames(bool d) { _dropSilent = d; }
 
+    /** A fixed delay for the jitter buffer (0: none) */
     void setJitterBufferInitialMargin(unsigned ms);
+
+    /** The jitter buffer's delay follows the network, between these two. */
+    void setJitterBufferAdaptive(unsigned minMs, unsigned maxMs) { 
+        _jitBuf.setAdaptiveMargin(minMs, maxMs); }
 
     void setCodec(CODECType codecType);
 

@@ -24,6 +24,7 @@
 #include "kc1fsz-tools/Log.h"
 
 #include "amp/SequencingBuffer.h"
+#include "amp/JitterEstimator.h"
 
 namespace kc1fsz {   
     namespace amp {
@@ -64,12 +65,28 @@ public:
         _delayLocked = false;
     }   
 
+    /** A fixed delay (0: no buffer, frames are played as they come). */
     void setInitialMargin(int32_t ms) {
         _initialMargin = ms;
+        _adaptive = false;
         // Seed the adaptive buffer
         _di = _di_1 = ms;
         _vi = _vi_1 = 0;
     }
+
+    /**
+     * The delay follows what the network needs, between these two: it is set at the start of 
+     * each talkspurt, and goes up in the middle of one when frames keep coming too late.
+     * What has been learned is kept until reset().
+     */
+    void setAdaptiveMargin(unsigned minMs, unsigned maxMs) {
+        _initialMargin = maxMs;
+        _adaptive = true;
+        _jitter.setLimits(minMs, maxMs);
+    }
+
+    /** @returns The delay that the next talkspurt will have (ms) */
+    unsigned getMargin() const { return _adaptive ? _jitter.targetMs() : _initialMargin; }
 
     void setTalkspurtTimeoutInterval(uint32_t ms) {
         _talkspurtTimeoutInteval = ms;
@@ -104,6 +121,9 @@ public:
         _lastPlayoutTime = 0;
         _startMs = 0;
         _newestOrigMs = 0;
+        _jitter.reset();
+        _lateFrames = 0;
+        _framesSinceLate = 0;
      }
 
     bool empty() const { return _buffer.empty(); }
@@ -181,6 +201,8 @@ public:
         // Use the frame information to keep the delay estimate up to date. We do 
         // this as early as possible (on consume) so that the estimate is as 
         // up-to-date as possible.
+        if (_adaptive)
+            _jitter.add(payload.getRxMs(), payload.getOrigMs());
         bool startOfCall = _voiceConsumedCount == 0;
         _voiceConsumedCount++;
         _updateDelayTarget(log, startOfCall, payload.getRxMs(), payload.getOrigMs());
@@ -247,9 +269,20 @@ public:
 
                     const T& frame = _buffer.first();
 
+                    // How long this frame waits from now: a frame that was slow to get here
+                    // (or has waited for this tick) has less to wait
+                    int32_t margin = _initialMargin;
+                    if (_adaptive) {
+                        const int32_t tick = _voiceTickSize;
+                        margin = _jitter.waitMs(localMs, frame.getOrigMs(), _jitter.targetMs());
+                        margin = std::clamp((margin + tick - 1) / tick * tick, (int32_t)0, 
+                            (int32_t)_initialMargin);
+                        _lateFrames = 0;
+                    }
+
                     // The playout cursor gets established based on the origin timestamp
                     // of the first frame in the stream.
-                    _originCursor = roundToTick(SUB_MOD32(frame.getOrigMs(), _initialMargin),
+                    _originCursor = roundToTick(SUB_MOD32(frame.getOrigMs(), margin),
                         _voiceTickSize);
                     _originCursorValid = true;
                 }
@@ -261,6 +294,12 @@ public:
                 // Clean anything that is expired
                 while (!_buffer.empty() && 
                     LT_MOD32(_buffer.first().getOrigMs(), _originCursor)) {
+                        if (_adaptive && _waitLonger(localMs, _buffer.first().getOrigMs())) {
+                            log.info("Late frames, the delay goes up by %d ms", 
+                                (int)(_originCursor - roundDownToTick(_buffer.first().getOrigMs(), _voiceTickSize)));
+                            _originCursor = roundDownToTick(_buffer.first().getOrigMs(), _voiceTickSize);
+                            break;
+                        }
                         log.info("Discarding %u < %u", _buffer.first().getOrigMs(), _originCursor);
                         _buffer.pop();
                 }
@@ -293,6 +332,11 @@ public:
         if (framePlayed) {
             
             _lastPlayedLocal = localMs;
+            _lastPlayedOrigMs = framePlayedOriginMs;
+            if (_framesSinceLate < LATE_WINDOW)
+                _framesSinceLate++;
+            else
+                _lateFrames = 0;
 
             // Is this the leading edge of a talkspurt?
             if (!_inTalkspurt) {
@@ -301,7 +345,7 @@ public:
                 _talkspurtFirstOrigin = framePlayedOriginMs;
                 _worstMargin = INT32_MAX;
                 _totalMargin = 0;
-                log.info("Start TS %u", _talkspurtFirstOrigin);
+                log.info("Start TS %u, delay %u ms", _talkspurtFirstOrigin, getMargin());
             }
 
             // Keep margin tracking up to date
@@ -351,6 +395,24 @@ public:
 
 private:
 
+    /**
+     * Called with a frame that is too late to be played. One now and then is dropped (it has
+     * been concealed), but when they keep coming the rest of the talkspurt is played later.
+     * @returns True if everything should move back so that this frame can be played now.
+     */
+    bool _waitLonger(uint32_t localMs, uint32_t origMs) {
+        _lateFrames++;
+        _framesSinceLate = 0;
+        if (!_inTalkspurt || _lateFrames < LATE_LIMIT)
+            return false;
+        // (what was played before this frame can't be played again, and there is a limit)
+        if (LE_MOD32(origMs, _lastPlayedOrigMs) || 
+            _jitter.waitMs(localMs, origMs, _jitter.maxMs()) < 0)
+            return false;
+        _lateFrames = 0;
+        return true;
+    }
+
     // This should be called on each voice frame arrival so that we have the 
     // most timely information about the network conditions.
     void _updateDelayTarget(Log& log, bool startOfCall, 
@@ -398,6 +460,15 @@ private:
     const float _beta = 5.0f;
     // The number of ms of silence before we delcare a talkspurt ended.
     uint32_t _talkspurtTimeoutInteval = 60;   
+
+    // The delay goes up after this many late frames, each no more than this many
+    // played frames after the last
+    static constexpr unsigned LATE_LIMIT = 5, LATE_WINDOW = 50;
+
+    bool _adaptive = false;
+    JitterEstimator _jitter;
+    unsigned _lateFrames = 0;
+    unsigned _framesSinceLate = 0;
 
     Log* _traceLog = 0;
 

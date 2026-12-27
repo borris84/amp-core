@@ -427,6 +427,7 @@ private:
     uint64_t _echoEnterMs = 0;
     // The jitter buffer margin that this call has outside the echo (0: bypass)
     unsigned _jbMarginMs = 0;
+    void _applyJitterBuffer();
     bool _permanent = false;
     uint64_t _callStartMs = 0;
     // Set this to zero for non max-duration

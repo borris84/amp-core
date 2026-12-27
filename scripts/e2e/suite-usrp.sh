@@ -96,8 +96,8 @@ l = level(p1, "all", 2.5, 5);   check(l < -60, "the partner doesn't hear itself 
 l = level(p1, 1000, 7.5, 10);   check(l > -25, "the partner hears the IAX caller (%.0f dB)" % l)
 a = level(p1, "all", 7.5, 10)
 check(l > a - 3, "a clean 1000 Hz tone, so the byte order is right (1000 Hz %.0f dB, all %.0f dB)" % (l, a))
-keys = [t for e, t, _ in ev1 if e == "KEY" and 6.8 <= t < 8]
-unkeys = [t for e, t, _ in ev1 if e == "UNKEY" and 9.9 <= t < 11]
+keys = [t for e, t, _ in ev1 if e == "KEY" and 6.6 <= t < 8]
+unkeys = [t for e, t, _ in ev1 if e == "UNKEY" and 9.6 <= t < 11]
 check(len(keys) == 1, "it is keyed when the caller talks (%s)" % keys)
 check(len(unkeys) == 1, "and unkeyed (keyup 0) when the caller stops (%s)" % unkeys)
 infos = [(t, c) for e, t, c in ev1 if e == "INFO" and 6.8 <= t < 10]
