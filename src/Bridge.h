@@ -20,6 +20,7 @@
 #include <algorithm>
 #include <functional>
 #include <ctime>
+#include <deque>
 #include <map>
 #include <memory>
 #include <string>
@@ -351,6 +352,38 @@ public:
      * trunks between hubs.
      */
     void setDtmfMute(bool on) { _dtmfMute = on; }
+
+    /**
+     * Noise check: a caller that sends nothing but noise (an open squelch, hash, the buzz of
+     * the mains, see NoiseDetector) for periodMs is muted until it stops transmitting. The 
+     * transmission that makes it `strikes` of them, each at most forgetMs after the one 
+     * before, is the last: when it stops it is told so (only it hears that) and dropped. 
+     * Links that we keep up ourselves are muted, but not dropped. Not checked: trunks, 
+     * and the nodes and call signs in `ignore`.
+     */
+    struct NoiseCheck {
+        bool on = false;
+        unsigned periodMs = 2000;
+        // The least level that is noise (RMS, dBFS)
+        float minDb = -36;
+        // 0: only muted, never dropped
+        unsigned strikes = 3;
+        unsigned forgetMs = 60 * 60 * 1000;
+        // How much of the noise can be played back to it. It is only kept in memory.
+        unsigned clipMs = 3000;
+        // $node, $call and $our_node are filled in, and the noise is played where $clip is.
+        // Empty: the default.
+        std::string warning;
+        std::vector<std::string> ignore;
+    };
+    void setNoiseCheck(const NoiseCheck& check, const NodeDatabase* nodeDb, 
+        const std::vector<std::string>& localNodes);
+    /** 
+     * The pieces of a noise warning: what is said, filled in, and an empty one where the
+     * noise is played (public for tests). 
+     */
+    static std::deque<std::string> noiseWarningSteps(const std::string& text, const std::string& node,
+        const std::string& call, const std::string& ourNode);
 
     /**
      * Sound files played to the calls in the main channel (see PlaybackQueue).
@@ -689,6 +722,10 @@ private:
     bool _dtmfLinkAllowed(const BridgeCall& call) const;
     // ----- Bridging check (BridgeBridging.cpp)
     void _bridgeCheckTick();
+    void _noiseCheckTick();
+    void _noiseHeard(BridgeCall& call, bool buzz);
+    bool _isOwnNode(const std::string& node) const;
+    NoiseCheck _noise;
     void _loopCheckTick();
     // The link that a node is already in the network behind (empty: it isn't)
     std::string _networkBehind(const std::string& node) const;

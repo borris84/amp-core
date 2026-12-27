@@ -41,6 +41,7 @@
 #include "KerchunkFilter.h"
 #include "BrickWallLimiter.h"
 #include "DtmfMuteDetector.h"
+#include "NoiseDetector.h"
 #include <memory>
 
 namespace kc1fsz {
@@ -107,6 +108,19 @@ public:
      * transmitting.
      */
     void dtmfPressed(char digit);
+    /**
+     * Mutes a caller that sends nothing but noise (see NoiseDetector) for periodMs, until the
+     * end of its transmission, as for DTMF. What came before that has been heard: nothing is 
+     * held.
+     * @param periodMs 0 turns it off
+     * @param clipMs How much of the noise is kept, in memory (see noiseClip())
+     */
+    void setNoiseMute(unsigned periodMs, float minDb, unsigned clipMs);
+    void setNoiseMutedTap(std::function<void(NoiseDetector::Kind)> tap) { _noiseMutedTap = tap; }
+    bool isNoiseMuted() const { return _noiseMuted; }
+    /** The noise of the last transmission that was muted for it (48K) */
+    const std::vector<int16_t>& noiseClip() const { return _noiseClip; }
+
     /** The transmission that is going on (or the last one) was muted for DTMF */
     bool isDtmfMuted() const { return _dtmfMuted; }
 
@@ -176,6 +190,8 @@ public:
         _trimQueue.clear();
         _trimInTransmission = false;
         setDtmfMute(false);
+        setNoiseMute(0, 0, 0);
+        _noiseClip.clear();
         _lastDecodeMs = 0;
         _heardSound = false;
         _lastSoundMs = 0;
@@ -334,7 +350,7 @@ private:
     // The DTMF mute: a delay line, before the kerchunk filter
     void _dtmfPass(const Message& frame);
     void _dtmfTick();
-    bool _dtmfHeard(const int16_t* pcm48k);
+    bool _dtmfHeard(const int16_t* pcm8k);
     void _dtmfStartMute(char digit);
     bool _dtmfMute = false;
     bool _dtmfMuted = false;
@@ -344,6 +360,17 @@ private:
     std::deque<MessageCarrier> _dtmfQueue;
     // A frame has gone in the line in this tick
     bool _dtmfPassed = false;
+
+    // The noise mute
+    void _noisePass(const int16_t* pcm8k, const int16_t* pcm48k);
+    unsigned _noisePeriodMs = 0, _noiseClipMs = 0;
+    float _noiseMinDb = 0;
+    bool _noiseMuted = false;
+    std::function<void(NoiseDetector::Kind)> _noiseMutedTap;
+    NoiseDetector _noiseDetector;
+    // The last of what came in, and what is kept once that was noise
+    std::deque<std::vector<int16_t>> _noiseRecent;
+    std::vector<int16_t> _noiseClip;
 
     void _pickFilter();
     const FilterFactory* _filterWanted = nullptr;

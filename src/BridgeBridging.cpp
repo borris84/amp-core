@@ -104,6 +104,11 @@ string Bridge::fillBridgeWarning(const string& text, const string& node, const s
     return clean;
 }
 
+bool Bridge::_isOwnNode(const string& node) const {
+    return std::find(_localNodes.begin(), _localNodes.end(), node) != _localNodes.end() ||
+        std::find(_ownNodes.begin(), _ownNodes.end(), node) != _ownNodes.end();
+}
+
 void Bridge::_bridgeCheckTick() {
     if (!_bridgeCheck)
         return;
@@ -121,8 +126,7 @@ void Bridge::_bridgeCheckTick() {
         const string node = c.getRemoteNodeNumber();
         // (a back door is there on purpose, for a node that brings a network of its own;
         // a link from another node of this program brings that node's links, as it should)
-        const bool ownNode = std::find(_localNodes.begin(), _localNodes.end(), node) != _localNodes.end() ||
-            std::find(_ownNodes.begin(), _ownNodes.end(), node) != _ownNodes.end();
+        const bool ownNode = _isOwnNode(node);
         const bool checked = c.isActive() && c.isNormal() && !c.isTrunk() && !c.isPermanent() &&
             !c.isAppClient() && !c.isBackdoor() && !ownNode && !_isPermanentLink(node) &&
             !(_lists && _lists->has("bridgeignore", node));
@@ -161,6 +165,101 @@ void Bridge::_bridgeCheckTick() {
                 c._bridgeNodes.clear();
             }
         }
+    }
+}
+
+// ----- Noise ----------------------------------------------------------------
+
+static const char* DEFAULT_NOISE_WARNING = "Attention, node $node $call. You are sending noise to $our_node, "
+    "which is potentially harmful interference to the network. This is what we hear from you. $clip "
+    "Please check your equipment. You are now being disconnected.";
+// All of it can't take longer than this
+#define NOISE_TELLING_MAX_MS (120 * 1000)
+
+void Bridge::setNoiseCheck(const NoiseCheck& check, const NodeDatabase* nodeDb,
+    const vector<string>& localNodes) {
+    _noise = check;
+    if (_noise.warning.empty())
+        _noise.warning = DEFAULT_NOISE_WARNING;
+    _nodeDb = nodeDb;
+    _localNodes = localNodes;
+}
+
+deque<string> Bridge::noiseWarningSteps(const string& text, const string& node, const string& call,
+    const string& ourNode) {
+    static const string CLIP = "$clip";
+    deque<string> steps;
+    for (size_t at = 0; at <= text.size(); ) {
+        const size_t clip = std::min(text.find(CLIP, at), text.size());
+        string say = fillBridgeWarning(text.substr(at, clip - at), node, call, {}, ourNode, 0);
+        say.erase(0, say.find_first_not_of(' '));
+        say.erase(say.find_last_not_of(' ') + 1);
+        // (not a piece that has nothing to say in it)
+        if (std::any_of(say.begin(), say.end(), [](unsigned char c) { return c >= 0x80 || isalnum(c); }))
+            steps.push_back(say);
+        if (clip == text.size())
+            break;
+        steps.push_back("");
+        at = clip + CLIP.size();
+    }
+    return steps;
+}
+
+// A transmission was muted for noise (once for each)
+void Bridge::_noiseHeard(BridgeCall& c, bool buzz) {
+    const uint64_t now = _clock.timeMs();
+    if (c._noiseStrikes && now - c._noiseMs > _noise.forgetMs)
+        c._noiseStrikes = 0;
+    c._noiseStrikes++;
+    c._noiseMs = now;
+    _log.info("Noise: %s sends nothing but %s, muted until it stops transmitting (%u of %u)",
+        c.getRemoteNodeNumber().c_str(), buzz ? "mains buzz" : "noise", c._noiseStrikes, _noise.strikes);
+}
+
+void Bridge::_noiseCheckTick() {
+    if (!_noise.on || _noise.strikes == 0)
+        return;
+    const uint64_t now = _clock.timeMs();
+    for (unsigned i = 0; i < _calls.size(); i++) {
+        BridgeCall& c = _calls[i];
+        if (!c.isActive() || c._noiseStrikes < _noise.strikes)
+            continue;
+        const string node = c.getRemoteNodeNumber();
+        if (c._noiseTelling) {
+            const bool over = c._noiseSteps.empty() && !c.isPlayingMessage();
+            // (a second more, for the end of it to get there)
+            if ((over && c._noiseTold) || now - c._noiseTellingMs > NOISE_TELLING_MAX_MS) {
+                _log.info("Noise: %s has been told, dropped", node.c_str());
+                _dropCallOf(c);
+                c._noiseTelling = false;
+                c._noiseStrikes = 0;
+            }
+            c._noiseTold = over;
+            continue;
+        }
+        if (_isOwnNode(node) || _isPermanentLink(node) || !c.isNormal())
+            continue;
+        // It has to have stopped (and not just for a moment) to hear anything
+        if (c.isTransmitting()) {
+            c._noiseUnkeyed = false;
+            continue;
+        }
+        if (!c._noiseUnkeyed) {
+            c._noiseUnkeyed = true;
+            continue;
+        }
+        NodeDatabase::Info info;
+        const string call = _nodeDb && _nodeDb->find(node, info) ? info.call : "";
+        c._noiseSteps = noiseWarningSteps(_noise.warning, node, call, _nodeNumber);
+        c._noiseTelling = true;
+        c._noiseTold = false;
+        c._noiseTellingMs = now;
+        string text;
+        for (const string& s : c._noiseSteps)
+            text += (text.empty() ? "" : " ") + (s.empty() ? string("(the noise)") : s);
+        _log.info("Noise: %s has been muted for it %u time%s, warned and then dropped", node.c_str(), 
+            c._noiseStrikes, c._noiseStrikes == 1 ? "" : "s");
+        _log.info("Noise warning to %s: %s", node.c_str(), text.c_str());
     }
 }
 

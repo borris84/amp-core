@@ -1040,6 +1040,7 @@ void Bridge::_publishStatus() {
             l.timedOut = c.isRxMuted();
             l.broadcastMuted = c.isBroadcastMuted();
             l.dtmfMuted = c.isTransmitting() && c.isDtmfMuted();
+            l.noiseMuted = c._noiseTelling || (c.isTransmitting() && c.isNoiseMuted());
             l.bridging = c._bridgeNodes;
             l.report = c.getLinkReportOthers();
             s.links.push_back(l);
@@ -1105,7 +1106,7 @@ void Bridge::_runTap() {
         s.keyed = c.isTransmitting();
         if (c.isNormal()) {
             // (a call muted for an RX timeout isn't streamed either)
-            s.a = c._stageInSet && !c._stageInSilent && !c._rxMuted && !c._bcMuted ? c._stageIn : nullptr;
+            s.a = c._stageInSet && !c._stageInSilent && !c._rxMuted && !c._bcMuted && !c._noiseTelling ? c._stageIn : nullptr;
             s.b = nullptr;
         } else {
             // Parrot (and tone/program) sessions: what the caller hears 
@@ -1181,7 +1182,7 @@ void Bridge::oneSecTick() {
             // Predicate
             [channel, pass](const BridgeCall& c) { 
                 return c.isActive() && c.isNormal() && c.getChannel() == channel && 
-                    c.isInputActiveRecently() && !c._bcMuted && !c.isDtmfMuted() && (pass == 1 || c.isTransmitting()); 
+                    c.isInputActiveRecently() && !c._bcMuted && !c.isDtmfMuted() && !c.isNoiseMuted() && (pass == 1 || c.isTransmitting()); 
             }
         );
 
@@ -1212,6 +1213,7 @@ void Bridge::oneSecTick() {
     _channelsOneSecTick();
     _broadcastTick();
     _rxTimeoutTick();
+    _noiseCheckTick();
     _bridgeCheckTick();
     _loopCheckTick();
     _linksOneSecTick();

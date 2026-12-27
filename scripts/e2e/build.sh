@@ -91,6 +91,8 @@ cc_test node-archive-test $C/tests/node-archive-test.cpp $C/NodeArchive.cpp $C/W
 cc_test dtmf-decoder-test $C/tests/dtmf-decoder-test.cpp
 cc_test dtmf-mute-test $C/tests/dtmf-mute-test.cpp -I$C/tests $C/BridgeIn.cpp $C/KerchunkFilter.cpp $C/Message.cpp \
     $C/Resampler.cpp $C/IAX2Util.cpp itu-g711-codec/src/Plc.cpp itu-g711-codec/src/codec.cpp $TRANS $TOOLS $CMSIS
+cc_test noise-detector-test $C/tests/noise-detector-test.cpp -I$C/tests $C/BridgeIn.cpp $C/KerchunkFilter.cpp $C/Message.cpp \
+    $C/Resampler.cpp $C/IAX2Util.cpp itu-g711-codec/src/Plc.cpp itu-g711-codec/src/codec.cpp $TRANS $TOOLS $CMSIS
 # (a whole Bridge: everything in amp-server but its main())
 [ -d /server ] && { cd $W/server; c++ -std=c++23 -O2 -Wall $INC -o $W/bin/dtmf-command-test $C/tests/dtmf-command-test.cpp \
     $(find $W/server-build/CMakeFiles/amp-server.dir -name '*.o' ! -path '*amp-server.dir/src/main.cpp.o') \

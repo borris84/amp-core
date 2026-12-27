@@ -205,10 +205,45 @@ void BridgeIn::dtmfPressed(char digit) {
         _dtmfStartMute(digit);
 }
 
+void BridgeIn::setNoiseMute(unsigned periodMs, float minDb, unsigned clipMs) {
+    if (periodMs == _noisePeriodMs && minDb == _noiseMinDb && clipMs == _noiseClipMs)
+        return;
+    _noisePeriodMs = periodMs;
+    _noiseMinDb = minDb;
+    _noiseClipMs = clipMs;
+    _noiseMuted = false;
+    _noiseRecent.clear();
+    _noiseDetector.setLimits(periodMs, minDb);
+}
+
+void BridgeIn::_noisePass(const int16_t* pcm8k, const int16_t* pcm48k) {
+    if (_noiseMuted) {
+        // (the clip can be longer than it took to hear that it's noise)
+        if (_noiseClip.size() < (size_t)_noiseClipMs * 48)
+            _noiseClip.insert(_noiseClip.end(), pcm48k, pcm48k + BLOCK_SIZE_48K);
+        return;
+    }
+    if (_noiseClipMs) {
+        _noiseRecent.emplace_back(pcm48k, pcm48k + BLOCK_SIZE_48K);
+        // (not what was before the noise)
+        while (_noiseRecent.size() * BLOCK_PERIOD_MS > std::min(_noiseClipMs, _noisePeriodMs))
+            _noiseRecent.pop_front();
+    }
+    const NoiseDetector::Kind kind = _noiseDetector.process(pcm8k);
+    if (kind == NoiseDetector::Kind::NONE)
+        return;
+    _noiseMuted = true;
+    _noiseClip.clear();
+    for (const auto& f : _noiseRecent)
+        _noiseClip.insert(_noiseClip.end(), f.begin(), f.end());
+    _noiseRecent.clear();
+    _dtmfQueue.clear();
+    if (_noiseMutedTap)
+        _noiseMutedTap(kind);
+}
+
 /** @returns True (and the caller is muted) if there is a digit in this block. */
-bool BridgeIn::_dtmfHeard(const int16_t* pcm48k) {
-    int16_t pcm8k[BLOCK_SIZE_8K];
-    _dtmfResampler.resample(pcm48k, BLOCK_SIZE_48K, pcm8k, BLOCK_SIZE_8K);
+bool BridgeIn::_dtmfHeard(const int16_t* pcm8k) {
     for (unsigned i = 0; i < BLOCK_SIZE_8K; i += DtmfMuteDetector::BLOCK)
         if (const char digit = _dtmfDetector.process(pcm8k + i)) {
             _dtmfStartMute(digit);
@@ -235,7 +270,7 @@ void BridgeIn::_dtmfPass(const Message& frame) {
 void BridgeIn::_dtmfTick() {
     if (_dtmfPassed || _dtmfQueue.empty())
         return;
-    static const int16_t silence[BLOCK_SIZE_48K] = { 0 };
+    static const int16_t silence[BLOCK_SIZE_8K] = { 0 };
     if (_dtmfHeard(silence))
         return;
     _kerchunkFilter.consume(_dtmfQueue.front());
@@ -340,9 +375,12 @@ void BridgeIn::_handleJitBufOut(const Message& frame) {
             }
         }
     
-        if (startsAnew && _dtmfMute) {
+        if (startsAnew) {
             _dtmfMuted = false;
             _dtmfDetector.reset();
+            _noiseMuted = false;
+            _noiseRecent.clear();
+            _noiseDetector.reset();
         }
 
         int16_t pcm2[BLOCK_SIZE_48K];
@@ -492,8 +530,16 @@ void BridgeIn::_handleJitBufOut(const Message& frame) {
             return;
 
         // (before the noise reduction, which could change the tones)
-        if (_dtmfMute && (_dtmfMuted || _dtmfHeard(pcm48k)))
-            return;
+        if (_dtmfMute || _noisePeriodMs) {
+            int16_t pcm8k[BLOCK_SIZE_8K];
+            _dtmfResampler.resample(pcm48k, BLOCK_SIZE_48K, pcm8k, BLOCK_SIZE_8K);
+            if (_dtmfMute && (_dtmfMuted || _dtmfHeard(pcm8k)))
+                return;
+            if (_noisePeriodMs)
+                _noisePass(pcm8k, pcm48k);
+            if (_noiseMuted)
+                return;
+        }
        
         if (_filter)
             _filter->process(pcm48k, BLOCK_SIZE_48K);

@@ -82,6 +82,8 @@ public:
         bool broadcastMuted = false;
         // Not heard until it stops transmitting, because it sent DTMF
         bool dtmfMuted = false;
+        // The same for noise, or it is being told so
+        bool noiseMuted = false;
         // The nodes it is bridging to us (warned, about to be dropped), if any
         std::string bridging;
         // What it says is linked to it (its "L" list: "T2000,R2001")
@@ -92,7 +94,7 @@ public:
                 keyAt == o.keyAt && unkeyAt == o.unkeyAt && channel == o.channel && 
                 app == o.app && permanent == o.permanent && talker == o.talker &&
                 trunk == o.trunk && trunkChannel == o.trunkChannel && timedOut == o.timedOut &&
-                broadcastMuted == o.broadcastMuted && dtmfMuted == o.dtmfMuted &&
+                broadcastMuted == o.broadcastMuted && dtmfMuted == o.dtmfMuted && noiseMuted == o.noiseMuted &&
                 bridging == o.bridging && report == o.report; }
     };
 

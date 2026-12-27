@@ -173,6 +173,9 @@ void BridgeCall::init(Bridge* bridge, Log* log, Log* traceLog, Clock* clock,
         _log->info("%s sent DTMF %c, muted until it stops transmitting", 
             _remoteNodeNumber.c_str(), digit);
     });
+    _bridgeIn.setNoiseMutedTap([this](amp::NoiseDetector::Kind kind) { 
+        _bridge->_noiseHeard(*this, kind == amp::NoiseDetector::Kind::BUZZ); 
+    });
     _bridgeOut.init(_log, _clock);
 }
 
@@ -378,6 +381,11 @@ void BridgeCall::reset() {
     _bcMuted = false;
     _bcMutedTold = false;
     _rxTimeoutMs = 0;
+    _noiseStrikes = 0;
+    _noiseMs = 0;
+    _noiseUnkeyed = _noiseTelling = _noiseTold = false;
+    _noiseTellingMs = 0;
+    _noiseSteps.clear();
     _bridgeWarnedMs = 0;
     _bridgeNodes.clear();
     _loopSinceMs = 0;
@@ -799,6 +807,7 @@ void BridgeCall::audioRateTick(uint32_t tickMs) {
     _bridgeIn.audioRateTick(tickMs);
 
     _sayTick();
+    _noiseTick();
 
     // Is scheduled audio due? It all goes on the play queue at once so that 
     // it stays in one piece if other audio (ex: TTS) is queued later.
@@ -836,7 +845,51 @@ void BridgeCall::audioRateTick(uint32_t tickMs) {
     }
 }
 
+// How long speech that was asked for can take to come
+#define SAY_MAX_WAIT_MS (30 * 1000)
+
+void BridgeCall::_applyNoiseCheck() {
+    // (not trunks and our own internal calls: that is everybody at once)
+    if (_bridge && _bridge->_noise.on && _mode == Mode::NORMAL && !_trunk && !_permanent &&
+        !Bridge::inNodeList(_bridge->_noise.ignore, _remoteNodeNumber))
+        _bridgeIn.setNoiseMute(_bridge->_noise.periodMs, _bridge->_noise.minDb, _bridge->_noise.clipMs);
+    else
+        _bridgeIn.setNoiseMute(0, 0, 0);
+}
+
+// Says what there is to say about the noise. The next piece is asked for when all of the
+// one before is on the play queue, so that they stay in order with no gap.
+void BridgeCall::_noiseTick() {
+    if (!_noiseTelling)
+        return;
+    // (speech that never comes doesn't hold up the rest)
+    if (_ttsOutstanding > 0 && _clock->timeMs() > _ttsAskedMs + SAY_MAX_WAIT_MS)
+        _ttsOutstanding = _ttsDiscard = 0;
+    while (!_noiseSteps.empty() && _ttsOutstanding == 0) {
+        const string step = _noiseSteps.front();
+        _noiseSteps.pop_front();
+        if (!step.empty()) {
+            requestTTS(step.c_str());
+            continue;
+        }
+        // Not louder than the speech
+        const std::vector<int16_t>& clip = _bridgeIn.noiseClip();
+        double power = 0;
+        for (int16_t s : clip)
+            power += (double)s * s;
+        const double rms = clip.empty() ? 0 : sqrt(power / clip.size()) / 32768.0;
+        const double gain = rms > 0.05 ? 0.05 / rms : 1;
+        for (size_t i = 0; i + BLOCK_SIZE_48K <= clip.size(); i += BLOCK_SIZE_48K) {
+            int16_t pcm[BLOCK_SIZE_48K];
+            for (unsigned k = 0; k < BLOCK_SIZE_48K; k++)
+                pcm[k] = (int16_t)(clip[i + k] * gain);
+            _playQueue.push(PCM16Frame(pcm, BLOCK_SIZE_48K));
+        }
+    }
+}
+
 void BridgeCall::_applySquelchTrim() {
+    _applyNoiseCheck();
     // (the echo sends back all of it, at once)
     if (_mode == Mode::ECHO) {
         _bridgeIn.setTrimMs(0);
@@ -976,8 +1029,6 @@ bool BridgeCall::_isSpeakingRadio() const {
 // text messages
 #define MAX_SAY_WAITING (10)
 #define MAX_MESSAGES_WAITING (3)
-// How long speech that was asked for can take to come
-#define SAY_MAX_WAIT_MS (30 * 1000)
 #define MESSAGE_START "Message from "
 
 unsigned BridgeCall::_messagesWaiting() const {
@@ -1345,7 +1396,8 @@ void BridgeCall::setConferenceOutput(const int16_t* pcm48k, unsigned blockSize, 
 
     // A call muted for an RX timeout hears nothing from the conference (only
     // what is played to it, ex: the timeout message)
-    if (_rxMuted)
+    // (nor does one that is being told that it sends noise)
+    if (_rxMuted || _noiseTelling)
         mixCount = 0;
 
     // If we are in conference mode then mix in the conference output

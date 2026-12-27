@@ -523,7 +523,7 @@ string NodeCommands::formatCalls(const StatsCounters::NodeStatus& st, time_t now
     string r = "NODE            MODE         CH  KEYED  PEER                   DIR  CONNECTED  LAST KEYED\n";
     for (const auto& l : st.links) {
         const string modeStr = !l.bridging.empty() ? string("bridging") : l.timedOut ? string("timed out") : l.broadcastMuted ? string("not heard") : 
-            l.dtmfMuted ? string("DTMF mute") : l.trunkChannel ? "trunk ch " + to_string(l.trunkChannel) : 
+            l.dtmfMuted ? string("DTMF mute") : l.noiseMuted ? string("noise mute") : l.trunkChannel ? "trunk ch " + to_string(l.trunkChannel) : 
             l.trunk ? string("trunk") : l.mode == 'C' ? "connecting" : l.mode == 'R' ? "monitor" : "transceive";
         const char* mode = modeStr.c_str();
         char b[200];

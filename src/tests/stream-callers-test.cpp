@@ -76,7 +76,8 @@
  *                               (still keyed) until mute=off, and talk=stop stops sending
  *                               without an unkey, as some apps do. dial=<digit> sends that
  *                               DTMF digit's two tones in the audio, in place of the call's 
- *                               own tone, until dial=off.
+ *                               own tone, until dial=off. noise=hash and noise=buzz (60 Hz)
+ *                               send noise in place of it, until noise=off.
  *   STREAM_CALLERS_USER/_SECRET  Call as this user with this password (default: the
  *                               public user "radio").
  *   STREAM_CALLERS_SILENT=1     The calls never talk.
@@ -253,6 +254,8 @@ public:
                 else if (e.action == "talk=stop") _talkOn[e.call] = false;
                 else if (e.action == "mute=on") _muted[e.call] = true;
                 else if (e.action == "mute=off") _muted[e.call] = false;
+                else if (e.action.rfind("noise=", 0) == 0) 
+                    _noise[e.call] = e.action == "noise=hash" ? 1 : e.action == "noise=buzz" ? 2 : 0;
                 else if (e.action == "dial=off") _dial[e.call] = 0;
                 else if (e.action.rfind("dial=", 0) == 0) _dial[e.call] = e.action[5];
                 else if (e.action.rfind("freq=", 0) == 0) _toneHz[e.call] = atof(e.action.c_str() + 5);
@@ -513,6 +516,16 @@ private:
             // (phase that follows on when the frequency changes)
             s.phase += 2.0 * M_PI * _toneHz[side] / 48000.0;
             double v = _amp * sin(s.phase);
+            if (_noise[side] == 1) {
+                // (a new value at 8 kHz, which is what most CODECs carry)
+                if (i % 6 == 0)
+                    _hash = 2.0 * rand() / RAND_MAX - 1.0;
+                v = _amp * _hash;
+            } else if (_noise[side] == 2) {
+                v = 0;
+                for (int h = 1; h <= 40; h++)
+                    v += _amp / 2 * sin(2.0 * M_PI * 60 * h * (s.sampleIx % 48000) / 48000.0 + h * h) / h;
+            }
             if (_dial[side]) {
                 static const double LOW[4] = { 697, 770, 852, 941 }, HIGH[4] = { 1209, 1336, 1477, 1633 };
                 const size_t k = std::string("123A456B789C*0#D").find(_dial[side]);
@@ -580,6 +593,8 @@ private:
     bool _talkOn[MAX_SIDES] = { true, true, true, true, true, true, true, true };
     bool _muted[MAX_SIDES] = { false };
     char _dial[MAX_SIDES] = { 0 };
+    int _noise[MAX_SIDES] = { 0 };
+    double _hash = 0;
     // The tone that each call is sending now (it can be changed by the script)
     double _toneHz[MAX_SIDES] = { 0 };
     unsigned _rxBucketMs = 1000;
