@@ -462,6 +462,15 @@ void Bridge::consume(const Message& msg) {
         return;
     }
 
+    if (msg.isSignal(Message::SignalType::LINK_NEWS)) {
+        for (unsigned i = 0; i < _calls.size(); i++)
+            if (_calls[i].isActive() && _calls[i].belongsTo(msg)) {
+                _farHeard(_calls[i], string((const char*)msg.body(), strnlen((const char*)msg.body(), msg.size())));
+                break;
+            }
+        return;
+    }
+
     // This signal is generated when a call that was originated from this 
     // node fails to establish.
     // Text from another hub on a trunk call
@@ -801,6 +810,8 @@ void Bridge::audioRateTick(uint32_t tickMs) {
         // Someone is transmitting, but it's a pause (nothing but zeros): keeps
         // this call keyed, with nothing to mix
         bool pause = false;
+        const bool radio = _calls[i].isRadio();
+        _talkers.clear();
         for (unsigned j = 0; j < _calls.size(); j++) {
             // Ignore calls that are inactive or are silent
             if (!_calls[j].isActive())
@@ -813,12 +824,16 @@ void Bridge::audioRateTick(uint32_t tickMs) {
             // Ignore ourself if echo is turned off
             if (i == j && !_calls[j].isEcho())
                 continue;
+            if (radio)
+                _talkers.push_back(&_calls[j]);
             if (_calls[j].isInputSilent()) {
                 pause = true;
                 continue;
             }
             mixCount++;
         }
+        if (radio)
+            _calls[i].setTalkers(_talkers);
         // A monitor link hears nothing from us
         if (_calls[i].isMonitor()) {
             int16_t silent[BLOCK_SIZE_48K] = { 0 };
@@ -1216,6 +1231,7 @@ void Bridge::oneSecTick() {
     _noiseCheckTick();
     _bridgeCheckTick();
     _loopCheckTick();
+    _farNodesTick();
     _linksOneSecTick();
     _trunksOneSecTick();
 }

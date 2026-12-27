@@ -36,6 +36,8 @@
  *   STREAM_CALLERS_FIRST=n      The first call's node number (default 1001; the others follow).
  *   STREAM_CALLERS_PRINT_LINKS=1  Print "LINKS <call> <list>" when the list of links a
  *                               call is told (app_rpt's "L") changes.
+ *   STREAM_CALLERS_PRINT_TEXT=1  Print "TEXT <call> T <text>" when a call is told about a
+ *                               link that came up or went away (app_rpt's "T").
  *   STREAM_CALLERS_PORT_BASE=n  First local UDP port (default 4620). Use a different one for
  *                               each run against the same node while earlier calls are still up.
  *   STREAM_CALLERS_PL=hz        Every call also sends this CTCSS (PL) tone under its audio.
@@ -71,7 +73,7 @@
  *                               hold a frame each however the frames arrive. Also freq=<hz>
  *                               changes the tone that a call sends, and links=<a>/<b>/... sends
  *                               "L a,b,..." (what an ASL node says it is linked to), and
- *                               text=<a>_<b> sends any text ("a b"), and
+ *                               text=<a>_<b>+<c> sends any text ("a b,c"), and
  *                               hangup ends the call. mute=on sends nothing but zeros
  *                               (still keyed) until mute=off, and talk=stop stops sending
  *                               without an unkey, as some apps do. dial=<digit> sends that
@@ -197,6 +199,12 @@ public:
                 msg.size() == 640)
                 _classifyRx(msg);
         }
+        else if (msg.isSignal(Message::SignalType::LINK_NEWS)) {
+            if (getenv("STREAM_CALLERS_PRINT_TEXT")) {
+                printf("TEXT %u T %s\n", side + 1, (const char*)msg.body());
+                fflush(stdout);
+            }
+        }
         else if (msg.isSignal(Message::SignalType::LINK_REPORT)) {
             if (getenv("STREAM_CALLERS_PRINT_LINKS")) {
                 const string list((const char*)msg.body(), msg.size());
@@ -268,7 +276,7 @@ public:
                 // Any text, with _ for spaces
                 else if (e.action.rfind("text=", 0) == 0 && _s[e.call].up) {
                     string text = e.action.substr(5);
-                    for (auto& c : text) if (c == '_') c = ' ';
+                    for (auto& c : text) if (c == '_') c = ' '; else if (c == '+') c = ',';
                     _s[e.call].line->sendText(_s[e.call].callId, text.c_str());
                 }
                 else if (e.action.rfind("dtmf=", 0) == 0)

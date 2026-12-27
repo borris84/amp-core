@@ -174,6 +174,8 @@ public:
 
     // (the clock is in ms since 1970: it doesn't fit in 32 bits)
     uint64_t getLastUnkeyMs() const { return _lastUnkeyMs; }
+    /** The far end has said that it unkeyed, and there is nothing left to play from before that. */
+    bool isUnkeyed() const { return _unkeyPending && _jitBuf.empty() && _dtmfQueue.empty(); }
     
     void reset() { 
         _codecType = CODECType::IAX2_CODEC_UNKNOWN;

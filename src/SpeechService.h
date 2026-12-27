@@ -66,6 +66,8 @@ public:
         // nobody does. (These, and what is said, are up to the Bridge.)
         int duck = 9;
         bool hold = false, all = true, messages = false;
+        // The nodes behind the links too
+        bool network = false;
         // "node", "call" or "both"
         std::string names = "node";
         // DECtalk's own commands, before everything it says (see cleanInit())

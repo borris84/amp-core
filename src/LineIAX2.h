@@ -356,6 +356,11 @@ public:
      * themselves turn it off.
      */
     void setLinkReports(bool on) { _linkReports = on; }
+    /** 
+     * Tell the links about the ones that come and go, and pass on what they say about theirs, 
+     * as app_rpt does ("T" texts: CONNECTED and REMDISC). Off by default. 
+     */
+    void setLinkTelemetry(bool on) { _linkTelemetry = on; }
 
     using Admission = std::function<bool(const std::string& localNode, bool app, 
         const std::string& who, std::string& why)>;
@@ -614,6 +619,8 @@ public:
         std::string linkList;
         // The last link list that was sent to it
         std::string linkListSent;
+        // The others were told that it is up
+        bool toldUp = false;
         // Sends it the list of linked nodes (the L text)
         void sendLinkList(Clock& clock, LineIAX2& line, bool onlyIfChanged);
         // How this call is authenticated (the called node's mode, or the line's)
@@ -768,6 +775,12 @@ private:
     std::string _regSalt;
     static bool _isLoopback(const sockaddr& a);
     bool _linkReports = true;
+    bool _linkTelemetry = false;
+    // Those that were sent lately, so none goes round in a loop
+    std::map<std::string, uint32_t> _telemetrySent;
+    /** @param from The call that it is about, or that it came from. It doesn't go there. */
+    void _sendTelemetry(const Call& from, const std::string& text);
+    void _linkTold(Call& call, bool up);
     // What the link lists are made of, the last time it was looked at
     size_t _linkListsHash = 0;
     Admission _admission;

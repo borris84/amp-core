@@ -101,6 +101,10 @@ public:
     void setCallsign(const char* c) { _callsign = c; }
 
     void setHangDelay(unsigned ms) { _hangDelayMs = ms; }
+    /** 
+     * The wait before a courtesy tone. There is none after a linked station that says that it 
+     * unkeyed (PLAY_END).
+     */
     void setCourtesyDelay(unsigned ms) { _courtesyDelayMs = ms; }
 
     /**
@@ -364,9 +368,10 @@ private:
             _listenerCounter && _listenerCounter() == 0 ? COURTESY_MONITOR : COURTESY_LOCAL;
     }
     bool _isCourtesyPending() const;
-    void _courtesyAfterPlay();
+    void _courtesyAfterPlay(bool unkeyed = false);
     void _courtesyAfterCos();
     void _courtesyStart(CourtesyTone which);
+    void _courtesyNow();
 
     enum PlayState {
         STATE_IDLE,
@@ -395,6 +400,8 @@ private:
     std::function<unsigned()> _linkCounter;
     std::function<unsigned()> _listenerCounter;
     bool _cosEnded = false;
+    // What was played didn't end with a station (speech, a recording): no tone after it
+    bool _playEndedNoVoice = false;
     uint32_t _cosEndMs = 0;
     unsigned _courtesyToneStepPtr = 0;
 

@@ -43,6 +43,10 @@ struct Bus : public MessageConsumer {
             digits += to_string(m.getDestCallId()) + ":" + (char)((const PayloadDtmfGen*)m.body())->symbol + " ";
         else if (m.isSignal(Message::SignalType::TONE) && m.getDestBusId() == RADIO)
             tones += to_string((int)((const PayloadTone*)m.body())->freq) + " ";
+        else if (m.isSignal(Message::SignalType::PLAY_END) && m.getDestBusId() == RADIO) {
+            const PayloadPlayEnd* p = (const PayloadPlayEnd*)m.body();
+            ends += p->voice ? (p->unkeyed ? "unkeyed " : "stopped ") : "speech ";
+        }
         else if (m.getType() == Message::Type::AUDIO && m.getDestBusId() == RADIO) {
             heard.resize(m.size() / 2);
             memcpy(heard.data(), m.body(), m.size());
@@ -55,6 +59,7 @@ struct Bus : public MessageConsumer {
             dropped += to_string(m.getDestCallId()) + " ";
     }
     string digits, tones, called, dropped, said;
+    string ends;
     int said_n = 0;
     // What the radio transmits in this tick
     vector<int16_t> heard;
@@ -369,6 +374,116 @@ int main(int, const char**) {
 
     end(22, "41000");
 
+    // The nodes behind the links, if that is on
+    {
+        auto list = [&](unsigned call, const char* nodes) {
+            MessageWrapper m(Message::Type::SIGNAL, Message::SignalType::LINK_REPORT, strlen(nodes), 
+                (const uint8_t*)nodes, 0, clock.time());
+            m.setSource(NET, call);
+            m.setDest(BRIDGE, Message::UNKNOWN_CALL_ID);
+            bridge.consume(m);
+        };
+        bridge.setRadioSpeech({ .on = true });
+        start(NET, 24, "506317", true);
+        list(24, "T506311"); wait(60); quiet();
+        list(24, "T506311,T523790"); wait(20);
+        CHECK(bus.said_n == 0);
+        list(24, "T506311"); wait(20);
+        // On, with a link that is up: what is there already isn't said
+        bridge.setRadioSpeech({ .on = true, .network = true });
+        wait(20);
+        CHECK(bus.said_n == 0);
+        list(24, "T506311,C523790"); wait(5);
+        CHECK(bus.said_n == 0);
+        list(24, "T506311,T523790,T3123456"); wait(5);
+        CHECK(bus.said_n == 1 && said("Node 5 2 3 7 9 0 connected behind node 5 0 6 3 1 7."));
+        // Away for a moment, then for good
+        quiet();
+        list(24, "T506311"); wait(6); list(24, "T506311,T523790"); wait(20);
+        CHECK(bus.said_n == 0);
+        list(24, "T506311"); wait(20);
+        CHECK(bus.said_n == 1 && said("Node 5 2 3 7 9 0 disconnected behind node 5 0 6 3 1 7."));
+        // Many at once are counted
+        quiet();
+        list(24, "T506311,T2001,T2002,T2003,R2004"); wait(5);
+        CHECK(bus.said_n == 1 && said("4 nodes connected behind node 5 0 6 3 1 7."));
+        // A new link brings its own: only what comes later is said
+        quiet();
+        start(NET, 25, "43000", false);
+        CHECK(bus.said_n == 1 && said("Node 4 3 0 0 0 connected."));
+        list(25, "T44000,T44001"); wait(20);
+        CHECK(bus.said_n == 1);
+        list(25, "T44000,T44001,TW1AW"); wait(5);
+        CHECK(bus.said_n == 2 && said("User W 1 A W connected behind node 4 3 0 0 0."));
+        // It moves from one to the other
+        quiet();
+        list(25, "T44000,TW1AW"); wait(3); list(24, "T506311,T2001,T2002,T2003,R2004,T44001"); wait(20);
+        CHECK(bus.said_n == 0);
+        // The link goes: only that is said
+        end(25, "43000"); wait(20);
+        CHECK(bus.said_n == 1 && said("Node 4 3 0 0 0 disconnected."));
+        // One that is connected here is only said once
+        quiet();
+        start(NET, 26, "45000", false);
+        list(24, "T506311,T2001,T2002,T2003,R2004,T44001,T45000"); wait(20);
+        CHECK(bus.said_n == 1);
+        end(26, "45000"); end(24, "506317"); wait(20);
+        CHECK(bus.said_n == 3);
+        // A link with nothing behind it, for a while
+        start(NET, 27, "46000", false); wait(50); quiet();
+        list(27, "T47000"); wait(5);
+        CHECK(bus.said_n == 1 && said("Node 4 7 0 0 0 connected to node 4 6 0 0 0."));
+        // One more: it isn't known where, without anyone to ask
+        list(27, "T47000,T48000"); wait(5);
+        CHECK(bus.said_n == 2 && said("Node 4 8 0 0 0 connected behind node 4 6 0 0 0."));
+
+        // What the nodes say about their links says which one it is
+        auto news = [&](const char* text) {
+            MessageWrapper m(Message::Type::SIGNAL, Message::SignalType::LINK_NEWS, strlen(text) + 1, 
+                (const uint8_t*)text, 0, clock.time());
+            m.setSource(NET, 27);
+            m.setDest(BRIDGE, Message::UNKNOWN_CALL_ID);
+            bridge.consume(m);
+        };
+        quiet();
+        news("47000 CONNECTED,47000,523790");
+        wait(1);
+        list(27, "T47000,T48000,T523790"); wait(6);
+        CHECK(bus.said_n == 1 && said("Node 5 2 3 7 9 0 connected to node 4 7 0 0 0."));
+        quiet();
+        list(27, "T47000,T48000"); wait(20);
+        CHECK(bus.said_n == 1 && said("Node 5 2 3 7 9 0 disconnected from node 4 7 0 0 0."));
+        // From the other end, just after the list, and both ends say it: once
+        quiet();
+        list(27, "T47000,T48000,T523790"); wait(1);
+        news("523790 CONNECTED,523790,48000"); news("48000 CONNECTED,48000,523790"); wait(6);
+        CHECK(bus.said_n == 1 && said("Node 5 2 3 7 9 0 connected to node 4 8 0 0 0."));
+        // It moves within a moment: nothing is said, and it leaves the new one later
+        quiet();
+        news("48000 REMDISC,523790"); list(27, "T47000,T48000"); wait(3);
+        news("46000 CONNECTED,46000,523790"); list(27, "T47000,T48000,T523790"); wait(100);
+        CHECK(bus.said_n == 0);
+        list(27, "T47000,T48000"); wait(20);
+        CHECK(bus.said_n == 1 && said("Node 5 2 3 7 9 0 disconnected from node 4 6 0 0 0."));
+        // One that was there before anyone said where: whoever loses it says so
+        quiet();
+        news("46000 REMDISC,48000"); list(27, "T47000"); wait(20);
+        CHECK(bus.said_n == 1 && said("Node 4 8 0 0 0 disconnected from node 4 6 0 0 0."));
+        // Two that came together: a node, and one that is linked to that
+        quiet();
+        news("47000 CONNECTED,47000,49003"); news("49003 CONNECTED,49003,49004");
+        list(27, "T47000,T49003,T49004"); wait(6);
+        CHECK(bus.said_n == 2 && said("Node 4 9 0 0 3 connected to node 4 7 0 0 0.") && 
+            said("Node 4 9 0 0 4 connected to node 4 9 0 0 3."));
+        // Only said, and never in a list; and what isn't one of them
+        quiet();
+        news("47000 CONNECTED,47000,49005"); news("47000 CONNECTED,47000"); news("47000"); news(""); 
+        news("47000 CONNECTED,47000,<b>"); wait(20);
+        CHECK(bus.said_n == 0);
+        end(27, "46000"); wait(20); quiet();
+        bridge.setRadioSpeech({ .on = true, .all = false });
+    }
+
     // Speech over a conversation: the conversation stays as it is, and the speech is 
     // 9 dB quieter than without it. Tones stand in for them: 400 Hz talks, 1000 Hz speaks.
     const int TALKER = 30;
@@ -450,6 +565,57 @@ int main(int, const char**) {
     run(50, true);
     CHECK(near(speechLow, 6000) && near(talkLow, 6000));
     settle();
+
+    // What the radio's audio ended with, for its courtesy tone
+    {
+        auto unkey = [&](unsigned call) {
+            MessageEmpty m = MessageEmpty::signal(Message::SignalType::RADIO_UNKEY);
+            m.setSource(NET, call);
+            m.setDest(BRIDGE, Message::UNKNOWN_CALL_ID);
+            bridge.consume(m);
+        };
+        auto ticks = [&](int n, vector<unsigned> talkers) {
+            for (int i = 0; i < n; i++) {
+                for (unsigned c : talkers)
+                    sound(Message::Type::AUDIO, CODECType::IAX2_CODEC_SLIN_48K, NET, c, 400);
+                bus.heard.clear();
+                tick();
+            }
+        };
+        ticks(100, {}); bus.ends.clear();
+        // With an unkey: said in the tick after the last audio
+        ticks(50, { TALKER }); unkey(TALKER);
+        bool heard = true;
+        for (int i = 0; i < 60 && bus.ends.empty(); i++) {
+            const bool before = heard;
+            ticks(1, {});
+            heard = !bus.heard.empty();
+            CHECK(bus.ends.empty() == heard && before);
+        }
+        ticks(100, {});
+        CHECK(bus.ends == "unkeyed ");
+        // Without one, and with one that comes late
+        bus.ends.clear(); ticks(50, { TALKER }); ticks(100, {});
+        CHECK(bus.ends == "stopped ");
+        unkey(TALKER); ticks(5, {});
+        CHECK(bus.ends == "stopped unkeyed ");
+        // Two at once: both have to say it
+        start(NET, 35, "44100", false); ticks(200, {});
+        for (int i = 0; i < 60; i++) speak(0);
+        ticks(100, {});
+        bus.ends.clear(); ticks(50, { TALKER, 35 }); unkey(35); ticks(100, {});
+        CHECK(bus.ends == "stopped ");
+        bus.ends.clear(); ticks(50, { TALKER, 35 }); unkey(35); unkey(TALKER); ticks(100, {});
+        CHECK(bus.ends == "unkeyed ");
+        // Speech, by itself and after the station has stopped; and a station that goes on after it
+        bus.ends.clear(); speak(30); ticks(100, {});
+        CHECK(bus.ends == "speech ");
+        bus.ends.clear(); ticks(20, { TALKER }); speak(100); ticks(20, { TALKER }); unkey(TALKER); ticks(150, {});
+        CHECK(bus.ends == "speech ");
+        bus.ends.clear(); speak(10); ticks(60, { TALKER }); unkey(TALKER); ticks(100, {});
+        CHECK(bus.ends == "unkeyed ");
+        end(35, "44100"); ticks(200, {}); speak(0); ticks(100, {});
+    }
 
     // (nothing that was asked for before is on its way any more)
     auto answered = [&]() { for (int i = 0; i < 60; i++) speak(0); };

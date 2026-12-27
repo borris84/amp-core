@@ -304,6 +304,203 @@ string Bridge::_networkBehind(const string& node) const {
     return "";
 }
 
+// What a link leads to when it comes up isn't news: until this long after its first list, 
+// and this long after its start if there is none (an empty one looks the same)
+#define FAR_SETTLE_MS (10 * 1000)
+#define FAR_NO_LIST_MS (45 * 1000)
+// A node has to be missing from the lists for this long: links come back, and nodes move
+#define FAR_GONE_MS (10 * 1000)
+// Those that come or go within this time are said together, and only counted if there 
+// are more than FAR_NAMES behind the same link
+#define FAR_COLLECT_MS (2 * 1000)
+#define FAR_NAMES (3)
+// A node says that a link came up or went away before the lists show it. (The lists come 
+// at least every 10 to 30 seconds.)
+#define FAR_HEARD_MS (60 * 1000)
+#define FAR_HEARD_MAX (200)
+
+/** 
+ * "<from> CONNECTED,<from>,<node>" or "<from> REMDISC,<node>", as app_rpt tells it to all of 
+ * its links, and they to theirs. Only the lists decide who is there: this says where.
+ */
+void Bridge::_farHeard(const BridgeCall& call, const string& text) {
+    if (!_radioSpeech.on || !_radioSpeech.all || !_radioSpeech.network || !call.isActive())
+        return;
+    vector<string> f(1);
+    for (char c : text) {
+        if (c == ' ' || c == ',')
+            f.push_back("");
+        else if (isalnum((unsigned char)c) || c == '-' || c == '*')
+            f.back() += c;
+        else
+            return;
+    }
+    const bool up = f.size() == 4 && f[1] == "CONNECTED";
+    if (!up && !(f.size() == 3 && f[1] == "REMDISC"))
+        return;
+    if (_farHeardLately.size() >= FAR_HEARD_MAX)
+        _farHeardLately.erase(_farHeardLately.begin());
+    _farHeardLately.push_back({ up ? f[3] : f[2], up ? f[2] : f[0], up, _clock.timeMs() });
+}
+
+/** The node that a node has connected to (empty: nobody has said so) */
+string Bridge::_farParent(const string& node, uint64_t now) const {
+    auto self = _farNodes.find(node);
+    string parent, with;
+    unsigned others = 0;
+    for (const FarHeard& h : _farHeardLately) {
+        if (!h.up || now >= h.ms + FAR_HEARD_MS || (h.a != node && h.b != node))
+            continue;
+        // One that was here before it. One that came with it can be linked to this one 
+        // instead, unless there is no other.
+        const string& other = h.a == node ? h.b : h.a;
+        auto f = _farNodes.find(other);
+        if (std::any_of(_farLinks.begin(), _farLinks.end(), [&](const auto& l) { return l.second.node == other; }) ||
+            (f != _farNodes.end() && self != _farNodes.end() && 
+                f->second.sinceMs + FAR_COLLECT_MS < self->second.sinceMs))
+            parent = other;
+        else if (f != _farNodes.end() && other != with) {
+            with = other;
+            others++;
+        }
+    }
+    return !parent.empty() ? parent : others == 1 ? with : "";
+}
+
+void Bridge::_farNodesTick() {
+    if (!_radioSpeech.on || !_radioSpeech.all || !_radioSpeech.network) {
+        _farLinks.clear();
+        _farNodes.clear();
+        _farCame.clear();
+        _farGone.clear();
+        _farHeardLately.clear();
+        return;
+    }
+    const uint64_t now = _clock.timeMs();
+
+    // The links, and what is behind each of them
+    set<string> direct;
+    map<string, FarLink> links;
+    map<string, set<string>> lists;
+    map<string, unsigned> count;
+    for (unsigned i = 0; i < _calls.size(); i++) {
+        const BridgeCall& c = _calls[i];
+        if (!c.isActive() || c.getLineId() != _networkDestLineId || c.isPermanent())
+            continue;
+        direct.insert(c.getRemoteNodeNumber());
+        if (!c.isNormal() || c.isTrunk() || c.isTrunkChannel() || c.isBackdoor() || c.isAppClient())
+            continue;
+        const string id = to_string(c._callId) + " " + c.getRemoteNodeNumber();
+        auto old = _farLinks.find(id);
+        FarLink& link = links[id];
+        if (old != _farLinks.end())
+            link = old->second;
+        else {
+            link.node = c.getRemoteNodeNumber();
+            link.startMs = now;
+        }
+        const string& list = c.getLinkReportOthers();
+        if (link.listMs == 0 && !list.empty())
+            link.listMs = now;
+        link.settled = link.settled || now >= link.startMs + FAR_NO_LIST_MS || 
+            (link.listMs != 0 && now >= link.listMs + FAR_SETTLE_MS);
+        visitLinkList(list, [&](char mode, const string& n) {
+            // (not those that are still connecting, and not EchoLink stations: 3 and 6 digits)
+            if (mode != 'C' && !(n.size() == 7 && n[0] == '3') && lists[n].insert(id).second)
+                count[id]++;
+        });
+    }
+    _farLinks = links;
+    std::erase_if(_farHeardLately, [now](const auto& h) { return now >= h.ms + FAR_HEARD_MS; });
+
+    if (_farCame.empty() && _farGone.empty())
+        _farSayMs = now;
+    for (const auto& [node, via] : lists) {
+        const bool known = _farNodes.count(node) != 0;
+        FarNode& f = _farNodes[node];
+        if (!known)
+            f.sinceMs = now;
+        // It was away for a moment: it can be somewhere else now
+        else if (now > f.seenMs + 1500)
+            f.parent = _farParent(node, now);
+        f.seenMs = now;
+        f.links = via;
+        if (known || direct.count(node))
+            continue;
+        for (const string& id : via)
+            if (links[id].settled) {
+                // The only one behind this link: there is nothing else it can be linked to
+                if (count[id] == 1)
+                    f.parent = links[id].node;
+                _farCame.push_back({ node, links[id].node, f.parent });
+                break;
+            }
+    }
+    for (auto it = _farNodes.begin(); it != _farNodes.end(); ) {
+        const FarNode& f = it->second;
+        // Our own link to it went away, which has been said, or it is connected here now
+        auto link = std::find_if(f.links.begin(), f.links.end(), 
+            [&](const string& id) { return links.count(id) != 0; });
+        const bool silent = direct.count(it->first) || link == f.links.end();
+        if (lists.count(it->first) || (!silent && now < f.seenMs + FAR_GONE_MS)) {
+            ++it;
+            continue;
+        }
+        if (!silent) {
+            string parent = f.parent;
+            for (const FarHeard& h : _farHeardLately)
+                if (!h.up && h.a == it->first)
+                    parent = h.b;
+            _farGone.push_back({ it->first, links[*link].node, parent });
+        }
+        it = _farNodes.erase(it);
+    }
+
+    if (now >= _farSayMs + FAR_COLLECT_MS) {
+        for (const bool came : { true, false }) {
+            vector<FarNews>& news = came ? _farCame : _farGone;
+            map<string, unsigned> perLink;
+            for (const FarNews& n : news)
+                perLink[n.link]++;
+            for (const auto& [link, n] : perLink)
+                if (n > FAR_NAMES)
+                    _farSay(to_string(n) + " nodes" + _farPlace("", link, came));
+            for (const FarNews& n : news) {
+                if (perLink[n.link] > FAR_NAMES)
+                    continue;
+                string parent = n.parent;
+                auto f = _farNodes.find(n.node);
+                if (came && parent.empty() && f != _farNodes.end())
+                    parent = f->second.parent = _farParent(n.node, now);
+                _farSay(_farName(n.node) + _farPlace(parent, n.link, came));
+            }
+            news.clear();
+        }
+    }
+}
+
+string Bridge::_farName(const string& node) const {
+    return sayNode(node, node.find_first_not_of("0123456789") == string::npos ? "Node " : "User ");
+}
+
+/** ex: " connected to node 2 0 0 0.", or " connected behind node 2 0 0 0." if parent isn't known */
+string Bridge::_farPlace(const string& parent, const string& link, bool came) const {
+    string at = sayNode(parent.empty() ? link : parent, "node ");
+    // (after a call sign and a number)
+    if (at.ends_with(","))
+        at.pop_back();
+    return string(came ? " connected " : " disconnected ") + 
+        (parent.empty() ? "behind " : came ? "to " : "from ") + at + ".";
+}
+
+void Bridge::_farSay(const string& text) {
+    _log.info("%s", text.c_str());
+    if (_linkAnnouncements)
+        for (unsigned i = 0; i < _calls.size(); i++)
+            if (_calls[i].isActive() && _calls[i].isNormal() && _calls[i]._isRadio())
+                _calls[i].requestTTS(text.c_str());
+}
+
 void Bridge::_loopCheckTick() {
     if (!_loopCheck)
         return;

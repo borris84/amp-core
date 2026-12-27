@@ -37,4 +37,24 @@ want 1 "R6001,T1002,T1003,T5001"
 want 2 "T1001,T1003,T5001,T5002"
 want 3 "R6001,T1001,T1002,T5001,T5002"
 grep -q "Text message from 5001: hello from 5001" $LOG/node.log && echo "  ok   a text message is taken" || { echo "  FAIL"; fail; }
+
+echo "==== Link telemetry: 1001 says that a link of its own came up and one went away"
+# (T texts; in the script _ is a space and + a comma)
+telemetry() {  # name [VAR=value]
+    local name=$1; shift
+    start_node $HUB AMP_LOOP_CHECK=OFF AMP_IAX_PORT=4570 AMP_CONTROL_SOCKET=$SOCK "$@"
+    STREAM_CALLERS_PRINT_TEXT=1 STREAM_CALLERS_ALLOW_END=1 \
+        STREAM_CALLERS_SCRIPT="0:1:talk=off,0:2:talk=off,3:1:text=T_5001_CONNECTED+5001+5002,3:1:text=T_5001_CONNECTED+5001+5002,5:1:text=T_5001_REMDISC+5002,6:1:text=T_5001_STATUS+5001+0+T1,8:1:hangup" \
+        $CALLERS 127.0.0.1:4570/999999 14 500,700 0.2 > $LOG/$name.log 2>&1
+    grep "^TEXT 2 T " $LOG/$name.log | sort | uniq -c | sed 's/^ */  /' | tee $LOG/$name.txt
+}
+telemetry telemetry AMP_LINK_TELEMETRY=ON
+for t in "T 5001 CONNECTED,5001,5002" "T 5001 REMDISC,5002" "T 999999 REMDISC,1001"; do
+    grep -qx "  1 TEXT 2 $t" $LOG/telemetry.txt && echo "  ok   1002 heard once: $t" || { echo "  FAIL $t"; fail; }
+done
+grep -q STATUS $LOG/telemetry.txt && { echo "  FAIL STATUS was passed on"; fail; }
+grep -q "^TEXT 1 T 5001" $LOG/telemetry.log && { echo "  FAIL it came back"; fail; }
+grep -q "^TEXT 1 T 999999 CONNECTED,999999,1002\|^TEXT 2 T 999999 CONNECTED,999999,1001" $LOG/telemetry.log && echo "  ok   the hub's own link" || { echo "  FAIL the hub's own link"; fail; }
+telemetry quiet
+[ -s $LOG/quiet.txt ] && { echo "  FAIL off, but sent"; fail; } || echo "  ok   nothing when it is off"
 finish

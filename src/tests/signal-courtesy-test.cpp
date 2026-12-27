@@ -325,6 +325,36 @@ static void courtesyTest(Log& log) {
     fresh(); cos(true); run(300); cos(false); run(60); play(1000); run(1500);
     CHECK(near(1000));
 
+    // One that says that it unkeyed: the tone is there with the next block. Without that 
+    // (above) it waits for the delay.
+    auto ended = [&](bool voice, bool unkeyed) {
+        PayloadPlayEnd p = { .voice = voice, .unkeyed = unkeyed };
+        radio.consume(MessageWrapper(Message::Type::SIGNAL, Message::SignalType::PLAY_END, 
+            sizeof(p), (const uint8_t*)&p, 0, clock.time()));
+    };
+    fresh(); play(1000); ended(true, true); run(20);
+    CHECK(radio.ms() == 20); run(1500); CHECK(near(1000)); CHECK(bus.take() == "Pp");
+    fresh(); play(1000); ended(true, false); run(160);
+    CHECK(radio.ms() == 0); run(1500); CHECK(near(1000)); CHECK(bus.take() == "Pp");
+    // The unkey comes late, before the tone or after it: one tone
+    fresh(); play(1000); ended(true, false); run(120); CHECK(radio.ms() == 0); ended(true, true); run(20);
+    CHECK(radio.ms() == 20); run(1500); CHECK(near(1000));
+    ended(true, true); run(500); CHECK(near(1000)); CHECK(bus.take() == "Pp");
+    // It goes on after all: one tone, at the end
+    fresh(); play(500); ended(true, false); run(40); play(500); ended(true, true); run(1500);
+    CHECK(near(1000)); CHECK(bus.take() == "Pp");
+    // Speech or a recording: no tone, and the next station has its own
+    fresh(); play(1000); ended(false, false); run(1500);
+    CHECK(radio.ms() == 0); CHECK(bus.take() == "Pp");
+    play(1000); ended(true, true); run(1500); CHECK(near(1000));
+    // Our own transmission still waits, and has its tone if speech was going on at its end
+    fresh(); cos(true); play(1000); cos(false); play(40); ended(true, true); run(80);
+    CHECK(radio.ms() == 0); run(1500); CHECK(near(500));
+    fresh(); cos(true); play(1000); cos(false); play(40); ended(false, false); run(1500);
+    CHECK(near(500));
+    fresh(); cos(true); play(1000); cos(false); play(1000); ended(false, false); run(1500);
+    CHECK(radio.ms() == 0);
+
     // Duplex: what is received is played too. One tone, for our own transmission
     fresh(); cos(true); play(1000); cos(false); play(40); run(1500);
     CHECK(near(500)); 

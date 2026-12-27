@@ -22,6 +22,7 @@
 #include <ctime>
 #include <deque>
 #include <map>
+#include <set>
 #include <memory>
 #include <string>
 #include <vector>
@@ -111,6 +112,8 @@ public:
         bool on = false;
         // Every node that comes and goes, not only after a command from the radio
         bool all = true;
+        // The nodes behind the links too, from the link lists (with all)
+        bool network = false;
         // Wait until nobody transmits
         bool hold = false;
         // Read text messages
@@ -627,6 +630,8 @@ private:
     float _echoLinkLimiterDb = -5.0f;
     bool _linkAnnouncements = true;
     RadioSpeech _radioSpeech;
+    // (only used in a tick)
+    std::vector<const BridgeCall*> _talkers;
     // When someone was transmitting last (the main channel, with the radio's own receiver)
     uint64_t _talkMs = 0;
     bool _speechMustWait() const;
@@ -741,6 +746,32 @@ private:
     bool _isOwnNode(const std::string& node) const;
     NoiseCheck _noise;
     void _loopCheckTick();
+    // Tells the radio about the nodes that come and go behind the links
+    void _farNodesTick();
+    void _farHeard(const BridgeCall& call, const std::string& text);
+    std::string _farParent(const std::string& node, uint64_t now) const;
+    std::string _farPlace(const std::string& parent, const std::string& link, bool came) const;
+    void _farSay(const std::string& text);
+    std::string _farName(const std::string& node) const;
+    struct FarLink { std::string node; uint64_t startMs = 0, listMs = 0; bool settled = false; };
+    struct FarNode { 
+        uint64_t sinceMs = 0, seenMs = 0; 
+        // The direct links that it is behind
+        std::set<std::string> links;
+        // The node that it is linked to (empty: not known)
+        std::string parent;
+    };
+    // One that is to be announced, the direct link that it is behind, and its parent
+    struct FarNews { std::string node, link, parent; };
+    std::map<std::string, FarLink> _farLinks;
+    std::map<std::string, FarNode> _farNodes;
+    // To be said together, and since when they wait
+    std::vector<FarNews> _farCame, _farGone;
+    // What the nodes said lately about links that came up (both nodes) and went away
+    // (the node that went, and the one that said so)
+    struct FarHeard { std::string a, b; bool up; uint64_t ms; };
+    std::vector<FarHeard> _farHeardLately;
+    uint64_t _farSayMs = 0;
     // The link that a node is already in the network behind (empty: it isn't)
     std::string _networkBehind(const std::string& node) const;
     // A node or call sign in a list (call signs in any case)

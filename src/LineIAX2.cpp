@@ -622,6 +622,41 @@ bool LineIAX2::sendText(unsigned localCallId, const char* text) {
     return false;
 }
 
+void LineIAX2::_sendTelemetry(const Call& from, const std::string& text) {
+    if (!_linkTelemetry || from.trunk || from.trunkChannel != 0 || from.backdoor || text.size() > 200 ||
+        std::any_of(text.begin(), text.end(), [](unsigned char c) { return c < ' ' || c > '~'; }))
+        return;
+    const uint32_t now = _clock.time();
+    std::erase_if(_telemetrySent, [now](const auto& s) { return now - s.second > 5000; });
+    if (_telemetrySent.size() >= 200 || !_telemetrySent.insert({ text, now }).second)
+        return;
+    // (nor to the node that said it first)
+    const size_t end = text.find(' ', 2);
+    const std::string origin = end == std::string::npos ? "" : text.substr(2, end - 2);
+    for (unsigned i = 0; i < _maxCalls; i++) {
+        const Call& c = _calls[i];
+        if (c.active && c.state == Call::State::STATE_UP && c.localCallId != from.localCallId && 
+            !c.trunk && c.trunkChannel == 0 && !c.backdoor && c.localNumber == from.localNumber &&
+            origin != c.remoteNumber.c_str())
+            sendText(c.localCallId, text.c_str());
+    }
+}
+
+void LineIAX2::_linkTold(Call& call, bool up) {
+    if (call.toldUp == up)
+        return;
+    call.toldUp = up;
+    const std::string me = call.localNumber.c_str(), node = call.remoteNumber.c_str();
+    // (as app_rpt: a link that has another call of the same node is still there)
+    if (!up)
+        for (unsigned i = 0; i < _maxCalls; i++)
+            if (_calls[i].active && &_calls[i] != &call && _calls[i].toldUp && 
+                _calls[i].localNumber == call.localNumber && _calls[i].remoteNumber == call.remoteNumber)
+                return;
+    if (!me.empty() && !node.empty())
+        _sendTelemetry(call, "T " + me + (up ? " CONNECTED," + me + "," : " REMDISC,") + node);
+}
+
 unsigned LineIAX2::_destLineForNumber(const char* localNumber) const {
     if (localNumber && !_nodeLines.empty()) {
         auto it = _nodeLines.find(localNumber);
@@ -2108,6 +2143,7 @@ void LineIAX2::_processFullFrameInCall(const IAX2FrameFull& frame, Call& call,
         msg.setSource(_busId, call.localCallId);
         msg.setDest(_destLineFor(call), Message::UNKNOWN_CALL_ID);
         _bus.consume(msg);
+        _linkTold(call, true);
     }
     // ANSWER
     else if (frame.getType() == FrameType::IAX2_TYPE_CONTROL && 
@@ -2378,6 +2414,15 @@ void LineIAX2::_processFullFrameInCall(const IAX2FrameFull& frame, Call& call,
                 msg.setSource(_busId, call.localCallId);
                 msg.setDest(_destLineFor(call), Message::UNKNOWN_CALL_ID);
                 _bus.consume(msg);
+            }
+            else if (strcmp(cmd, "CONNECTED") == 0 || strcmp(cmd, "REMDISC") == 0) {
+                const char* news = textMessage + 2;
+                MessageWrapper msg(Message::Type::SIGNAL, Message::SignalType::LINK_NEWS, 
+                    strlen(news) + 1, (const uint8_t*)news, 0, _clock.time());
+                msg.setSource(_busId, call.localCallId);
+                msg.setDest(_destLineFor(call), Message::UNKNOWN_CALL_ID);
+                _bus.consume(msg);
+                _sendTelemetry(call, textMessage);
             }
             else {
                 //_log.infoDump("Telemetry", frame.buf(), frame.size());
@@ -2768,6 +2813,7 @@ void LineIAX2::_progressCall(Call& call) {
         msg.setSource(_busId, call.localCallId);
         msg.setDest(_destLineFor(call), Message::UNKNOWN_CALL_ID);
         _bus.consume(msg);
+        _linkTold(call, false);
 
         call.setState(Call::State::STATE_TERMINATE_WAIT, 1000, Call::State::STATE_TERMINATED);
     }
@@ -3141,6 +3187,7 @@ void LineIAX2::_progressCallee(Call& call) {
         msg.setSource(_busId, call.localCallId);
         msg.setDest(_destLineFor(call), Message::UNKNOWN_CALL_ID);
         _bus.consume(msg);
+        _linkTold(call, true);
     }
 
     // In the ACCEPTED state we let the caller know 
@@ -3980,6 +4027,7 @@ void LineIAX2::Call::reset() {
     lookupHost.clear();
     linkList.clear();
     linkListSent.clear();
+    toldUp = false;
     callUser.clear();
     password.clear();
     calltoken.clear();

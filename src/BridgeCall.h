@@ -138,6 +138,14 @@ public:
     bool isListenJoined() const { return isListen() && _listenJoined; }
 
     bool isPermanent() const { return _permanent; }
+    bool isRadio() const { return _isRadio(); }
+    bool isUnkeyed() const { return _bridgeIn.isUnkeyed(); }
+    /** The stations that this radio hears in this tick */
+    void setTalkers(const std::vector<const BridgeCall*>& t) {
+        _talking = !t.empty();
+        if (_talking)
+            _talkers = t;
+    }
 
     /**
      * @returns The channel that this call is in: 0 is the main channel, and 
@@ -540,6 +548,14 @@ private:
     // Used to identify the trailing edge of output generation so that we 
     // can make an UNKEY at the right time.
     bool _lastCycleGeneratedOutput = false;
+    // For the node's own radio: whether what it plays ends with a station that was 
+    // talking, which decides about its courtesy tone (see PLAY_END)
+    void _playEndTick(bool output, bool voice);
+    bool _talking = false;
+    // The last ones that were
+    std::vector<const BridgeCall*> _talkers;
+    bool _outputVoice = false;
+    bool _awaitUnkey = false;
     // Frames sent in the current transmission (GSM calls send whole packets of 4)
     unsigned _outFramesInSpurt = 0;
 

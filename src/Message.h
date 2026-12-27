@@ -91,7 +91,12 @@ public:
         CALL_TEXT,
         // A text message from a station, for people to read: "<from> <to> <text>", with the
         // null (to: a node, or 0 for everyone)
-        CALL_MESSAGE
+        CALL_MESSAGE,
+        // A node far away says that a link came up or went away, as app_rpt does: 
+        // "<from> CONNECTED,<from>,<node>" or "<from> REMDISC,<node>"
+        LINK_NEWS,
+        // To a radio: what it was playing has ended (see PayloadPlayEnd)
+        PLAY_END
     };
 
     // Message needs to be large enough for 20ms of PCM16 at 48K 
@@ -289,6 +294,14 @@ struct PayloadTTS {
     char language[8] = {};
     char tag[64] = {};
     char fallback[256] = {};
+};
+
+struct PayloadPlayEnd {
+    // It ended with a station that was talking, and not with speech or a recording
+    bool voice;
+    // Every station that was talking has said that it unkeyed. (If that comes late, there
+    // is a second one of these.)
+    bool unkeyed;
 };
 
 struct PayloadTone {

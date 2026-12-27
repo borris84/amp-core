@@ -190,6 +190,8 @@ void LineRadio::consume(const Message& msg) {
         if (_playState == PlayState::STATE_TONE_PLAYING)
             return;
 
+        _playEndedNoVoice = false;
+
         // Detect transitions from silence to playing
         if (_playState == PlayState::STATE_IDLE)
             _playSpurtStart();
@@ -229,6 +231,22 @@ void LineRadio::consume(const Message& msg) {
             _log.error("Play buffer overflow");
 
         _lastPlayedFrameMs = _clock.time();
+    }
+    // What was being played has ended. Without this, it is taken to be a station that 
+    // stopped with no unkey.
+    else if (msg.isSignal(Message::SignalType::PLAY_END)) {
+        PayloadPlayEnd payload;
+        assert(msg.size() == sizeof(payload));
+        memcpy(&payload, msg.body(), sizeof(payload));
+        if (!payload.voice)
+            _playEndedNoVoice = true;
+        else if (payload.unkeyed) {
+            if (_playState == PlayState::STATE_PLAYING)
+                _courtesyAfterPlay(true);
+            // (the unkey came after the end of the audio)
+            else if (_playState == PlayState::STATE_COURTESY_WAIT && _courtesyTone == COURTESY_REMOTE)
+                _courtesyNow();
+        }
     }
     else if (msg.isSignal(Message::SignalType::TONE)) {
 
@@ -760,10 +778,19 @@ void LineRadio::_courtesyStart(CourtesyTone which) {
         PlayState::STATE_COURTESY_START);
 }
 
+/** The tone starts with the next block. */
+void LineRadio::_courtesyNow() {
+    _playState.setState(PlayState::STATE_COURTESY_START);
+    // (to the first step, and that to its tone)
+    _runPlayStateMachine();
+    _runPlayStateMachine();
+}
+
 /**
  * Something that was played has ended.
+ * @param unkeyed It was a station that says that it unkeyed: its tone doesn't wait
  */
-void LineRadio::_courtesyAfterPlay() {
+void LineRadio::_courtesyAfterPlay(bool unkeyed) {
     CourtesyTone which = COURTESY_REMOTE;
     // Did it end with our own transmission? Then it was that transmission (duplex: the
     // audio that is received is played too), or something that went on under it.
@@ -773,10 +800,13 @@ void LineRadio::_courtesyAfterPlay() {
     _cosEnded = false;
     // (With nothing linked it wasn't a station: an announcement, for example)
     if (!_courtesyEnabled || _courtesyTones[which].empty() || 
-        (which == COURTESY_REMOTE && !_isLinked()))
+        (which == COURTESY_REMOTE && (!_isLinked() || _playEndedNoVoice)))
         _playState.setState(PlayState::STATE_HANG_START);
-    else 
+    else {
         _courtesyStart(which);
+        if (unkeyed && which == COURTESY_REMOTE)
+            _courtesyNow();
+    }
 }
 
 /**

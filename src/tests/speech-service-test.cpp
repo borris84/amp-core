@@ -164,9 +164,11 @@ int main(int, const char**) {
     {
         const S::Settings d = S::parse({ { "speechEngine", "dectalk" } }), e = S::parse(json::object());
         CHECK(d.rate == 300 && d.pitch == 35 && e.rate == 220 && e.pitch == 50);
-        CHECK(e.duck == 9 && !e.hold && !e.messages && e.all && e.names == "node" && !e.on);
+        CHECK(e.duck == 9 && !e.hold && !e.messages && e.all && !e.network && e.names == "node" && !e.on);
         const S::Settings f = S::parse({ { "speechDuck", "99" }, { "speechHold", "1" }, { "speechMessages", "1" }, 
             { "speechNames", "both" }, { "speechAnnounce", "commands" } });
+        const S::Settings g = S::parse({ { "speechAnnounce", "network" } });
+        CHECK(g.all && g.network && !f.network);
         CHECK(f.duck == 40 && f.hold && f.messages && !f.all && f.names == "both");
         CHECK(S::parse({ { "speechNames", "x" }, { "speechDuck", "x" } }).names == "node");
     }

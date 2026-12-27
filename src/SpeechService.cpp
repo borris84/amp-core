@@ -78,6 +78,7 @@ SpeechService::Settings SpeechService::parse(const json& cfg) {
     s.duck = num("speechDuck", s.duck, 0, 40);
     s.hold = str("speechHold") == "1";
     s.all = str("speechAnnounce") != "commands";
+    s.network = str("speechAnnounce") == "network";
     s.messages = str("speechMessages") == "1";
     if (str("speechNames") == "call" || str("speechNames") == "both")
         s.names = str("speechNames");

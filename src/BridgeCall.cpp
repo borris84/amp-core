@@ -431,6 +431,8 @@ void BridgeCall::reset() {
     _stageInSet = false;
     _lastOutputSet = false;
     _parrotLiveInSet = false;
+    _talking = _outputVoice = _awaitUnkey = false;
+    _talkers.clear();
     _lastCycleGeneratedOutput = false;
     _outFramesInSpurt = 0;
 
@@ -1374,6 +1376,28 @@ bool BridgeCall::_holdConference(uint64_t now) const {
     return (_ttsOutstanding > 0 || _scheduledAudio) && now < _holdDueMs + GREETING_MAX_WAIT_MS;
 }
 
+void BridgeCall::_playEndTick(bool output, bool voice) {
+    if (output) {
+        _outputVoice = voice;
+        _awaitUnkey = false;
+        return;
+    }
+    const bool ended = _lastCycleGeneratedOutput;
+    if (!ended && !_awaitUnkey)
+        return;
+    const bool unkeyed = _outputVoice && !_talkers.empty() && std::all_of(_talkers.begin(), _talkers.end(),
+        [](const BridgeCall* c) { return c->isActive() && c->isUnkeyed(); });
+    if (!ended && !unkeyed)
+        return;
+    _awaitUnkey = _outputVoice && !unkeyed;
+    PayloadPlayEnd payload = { .voice = _outputVoice, .unkeyed = unkeyed };
+    MessageWrapper msg(Message::Type::SIGNAL, Message::SignalType::PLAY_END, 
+        sizeof(payload), (const uint8_t*)&payload, 0, _clock->time());
+    msg.setSource(_bridgeLineId, _bridgeCallId);
+    msg.setDest(_lineId, _callId);
+    _sink->consume(msg);
+}
+
 void BridgeCall::setConferenceOutput(const int16_t* pcm48k, unsigned blockSize, uint32_t tickMs,
     unsigned mixCount) {
 
@@ -1474,6 +1498,9 @@ void BridgeCall::setConferenceOutput(const int16_t* pcm48k, unsigned blockSize, 
     if (sources == 0 && _lastCycleGeneratedOutput && (_outFramesInSpurt % 4) != 0 &&
         _bridgeIn.getCodec() == CODECType::IAX2_CODEC_GSM_FULL)
         sources = 1;
+
+    if (_bridge && _isRadio())
+        _playEndTick(sources > 0, _mode == Mode::NORMAL && _talking && mixCount > 0);
 
     // If there was any audio contributed then make a message and send it
     if (sources > 0) {
