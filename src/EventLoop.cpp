@@ -28,6 +28,7 @@
 #include "kc1fsz-tools/StdPollTimer.h"
 #include "kc1fsz-tools/linux/StdClock.h"
 
+#include "amp/TickAligner.h"
 #include "Runnable2.h"
 #include "EventLoop.h"
 
@@ -35,12 +36,27 @@ namespace kc1fsz {
 
 bool EventLoop::_statsLog = false;
 
+// The clock of the audio tick: it can be made later, to line the tick up with a sound card
+class TickClock : public Clock {
+public:
+    TickClock(Clock& c) : _clock(c) { }
+    uint32_t time() const override { return timeUs() / 1000; }
+    uint64_t timeUs() const override { return _clock.timeUs() - lateUs; }
+    int32_t lateUs = 0;
+private:
+    Clock& _clock;
+};
+
 void EventLoop::run(Log& log, Clock& clock, 
     Runnable** tasks1, unsigned task1Count,
     Runnable2** tasks, unsigned taskCount,
     std::function<bool(Log& log, Clock& clock)> cb, bool trace) {
 
-    StdPollTimer timer20ms(clock, 20000);
+    TickClock tickClock(clock);
+    amp::TickAligner aligner;
+    Runnable2* captureTask = nullptr;
+    uint64_t lastCaptureUs = 0;
+    StdPollTimer timer20ms(tickClock, 20000);
     StdPollTimer timer250ms(clock, 250000);
     StdPollTimer timer1s(clock, 1000000);
     StdPollTimer timer10s(clock, 10000000);
@@ -135,6 +151,22 @@ void EventLoop::run(Log& log, Clock& clock,
             usedUs[i] += (endUs - startUs);
         }
 
+        // A sound card that the tick is lined up with goes first, so that what it has just 
+        // captured is in this tick (also when this pass is late)
+        if (captureTask) {
+            captureTask->run2();
+            const uint64_t doneUs = captureTask->getCaptureTimeUs();
+            if (doneUs != 0 && doneUs != lastCaptureUs) {
+                const bool first = !aligner.isLocked();
+                aligner.add(doneUs, captureTask->isAudioIdle());
+                tickClock.lateUs = aligner.getPhaseUs();
+                if (first && aligner.isLocked())
+                    log.info("Audio tick lined up with the sound card (%d us later)", 
+                        (int)tickClock.lateUs);
+            }
+            lastCaptureUs = doneUs;
+        }
+
         // This timer has highest priority since the audio tick rate is time-critical
         uint64_t intervalUs = 0;
         if (timer20ms.poll(&intervalUs)) {
@@ -150,9 +182,12 @@ void EventLoop::run(Log& log, Clock& clock,
 
         for (unsigned i = 0; i < taskCount; i++) {
             uint64_t startUs = clock.timeUs();
-            tasks[i]->run2();             
+            if (tasks[i] != captureTask)
+                tasks[i]->run2();             
             uint64_t endUs = clock.timeUs();
             usedUs[i] += (endUs - startUs);
+            if (!captureTask && tasks[i]->getCaptureTimeUs() != 0)
+                captureTask = tasks[i];
         }
 
         if (timer250ms.poll()) {
@@ -202,6 +237,9 @@ void EventLoop::run(Log& log, Clock& clock,
                 100.0 * totalWorkUs / spanUs, 
                 loopCount ? totalWorkUs / 1000.0 / loopCount : 0.0,
                 slowestLoopUs / 1000.0, passesOver20Ms, maxLateUs / 1000.0);
+            if (aligner.isLocked())
+                log.info("Loop: the tick is %d us later for the sound card, whose blocks come within %d us",
+                    (int)aligner.getPhaseUs(), (int)aligner.getSpreadUs());
         }
 
         if ((trace || _statsLog) && showStats) {

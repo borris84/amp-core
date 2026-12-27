@@ -61,12 +61,26 @@ public:
         
     unsigned getUnderrunCount() const { return _underrunCount; }
 
+    /**
+     * The sound card is kept playing, silence when there is nothing else, and new audio goes 
+     * this far behind what it is playing (ms). Less is a shorter delay, but it runs out sooner 
+     * when the program is late. 0: it is started for each transmission, which takes it about
+     * 30 ms that then stay for all of it. Before open().
+     */
+    void setPlayDelayMs(unsigned ms) { _playDelayMs = ms; }
+
+    /** @param on Line up the audio tick with the capture (see Runnable2) */
+    void setTickAlign(bool on) { _tickAlign = on; }
+
     // ----- Runnable ---------------------------------------------------------
 
     virtual int getPolls(pollfd* fds, unsigned fdsCapacity);
     virtual bool run2();
     virtual void oneSecTick();
     virtual void audioRateTick(uint32_t tickMs);
+    uint64_t getCaptureTimeUs() const override { return _tickAlign ? _captureDoneUs : 0; }
+    bool isAudioIdle() const override { 
+        return !_clock.isInWindow(_lastSoundMs, 500) && !_cosActive; }
 
 protected:
 
@@ -122,6 +136,18 @@ private:
 
     // Indicates that a talkspurt is active
     bool _tsRunning = false;
+    // See setPlayDelayMs()
+    unsigned _playDelayMs = 0;
+    PlayStatus _playSteady(const int16_t* pcm48k, unsigned frames);
+    void _steadyTick();
+    bool _playedThisTick = false;
+    uint64_t _steadyStartMs = 0;
+    unsigned _ranOutCount = 0;
+    // When something other than silence was last played
+    uint64_t _lastSoundMs = 0;
+    bool _tickAlign = false;
+    // When the last block was captured
+    uint64_t _captureDoneUs = 0;
     // This flag is set when something unrecoverable happens. It will cause the 
     // sound system to re-initialize.
     bool _fatalError = false;

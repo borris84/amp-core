@@ -117,6 +117,7 @@ cc_test plc-tests itu-g711-codec/src/tests/plc-tests.cpp itu-g711-codec/src/Plc.
 cc_test bridge-in-gap-test $C/tests/bridge-in-gap-test.cpp -I$C/tests $C/BridgeIn.cpp $C/BridgeOut.cpp $C/KerchunkFilter.cpp $C/Message.cpp \
     $C/Resampler.cpp $C/IAX2Util.cpp itu-g711-codec/src/Plc.cpp itu-g711-codec/src/codec.cpp $TRANS $TOOLS $CMSIS
 cc_test jitter-buffer-test $C/tests/jitter-buffer-test.cpp $K/Common.cpp
+cc_test tick-aligner-test $C/tests/tick-aligner-test.cpp
 cc_test net-test kc1fsz-tools-cpp/tests/net-test-1.cpp kc1fsz-tools-cpp/src/NetUtils.cpp \
     kc1fsz-tools-cpp/src/Common.cpp
 echo "build ok"

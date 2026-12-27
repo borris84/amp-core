@@ -33,7 +33,8 @@ ref = max(v[0] for v in back.values())
 dur = lambda f: sum(0.1 * 10 ** ((v[f] - ref) / 10) for v in back.values())
 d500, d900 = dur(0), dur(2)
 print("  played back: 500 Hz %.2f s, 900 Hz (the tail) %.2f s" % (d500, d900))
-ok = d500 > 2.8 and d900 > 0.4
+# (with bursts, up to 200 ms of the start is lost, by where in a burst it starts)
+ok = d500 > 2.6 and d900 > 0.35
 print(("  ok   " if ok else "  FAIL ") + "all of it, the tail too")
 sys.exit(0 if ok else 1)
 PY

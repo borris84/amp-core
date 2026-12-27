@@ -367,7 +367,7 @@ public:
                     _inTalkspurt = false;
                     _talkSpurtCount++;
                     int32_t avgMargin = (_talkspurtFrameCount != 0) ? 
-                        _totalMargin / _talkspurtFrameCount : 0;
+                        _totalMargin / (int32_t)_talkspurtFrameCount : 0;
                     log.info("End TS, avgM: %d, shortM: %d, OC: %u, size: %d, interp: %u", 
                         avgMargin, 
                         _worstMargin,

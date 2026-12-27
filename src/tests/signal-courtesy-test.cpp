@@ -555,6 +555,54 @@ static void captureFilterTest(Log& log) {
     send(); CHECK(heard.count(1000) == 10);
 }
 
+/** What is sent on is never over the limiter's ceiling, and what is under it is only 1 ms later. */
+static void captureLimiterTest(Log& log) {
+    struct Audio : public MessageConsumer {
+        void consume(const Message& m) override {
+            if (m.getType() == Message::Type::AUDIO)
+                for (unsigned i = 0; i < m.size(); i += 2)
+                    pcm.push_back((int16_t)(m.body()[i] | m.body()[i + 1] << 8));
+        }
+        vector<int16_t> pcm;
+    } out;
+    FakeClock clock;
+    FakeRadio radio(log, clock, out);
+    radio.setCaptureLimiter(-2.0f);
+    const int ceiling = 26028;      // 32768 * 10^(-2/20)
+    auto send = [&](double amp, double hz, bool square) {
+        vector<int16_t> in;
+        out.pcm.clear();
+        radio.consume(MessageEmpty::signal(Message::SignalType::COS_ON));
+        for (int b = 0; b < 25; b++) {
+            int16_t block[960];
+            for (int i = 0; i < 960; i++) {
+                // Quiet, and loud all at once after 200 ms
+                const double s = sin(2 * M_PI * hz * (b * 960 + i) / 48000) * (b < 10 ? 3000 : amp);
+                block[i] = square ? (s >= 0 ? 32767 : -32768) : (int16_t)lround(s);
+                in.push_back(block[i]);
+            }
+            clock.us += 20000; radio.hearBlock(block); radio.audioRateTick(clock.time());
+        }
+        radio.consume(MessageEmpty::signal(Message::SignalType::COS_OFF));
+        for (int i = 0; i < 50; i++) { clock.us += 20000; radio.hear(0); radio.audioRateTick(clock.time()); }
+        return in;
+    };
+    auto peak = [&]() { int p = 0; for (int16_t v : out.pcm) p = max(p, abs((int)v)); return p; };
+    for (double hz : { 100.0, 1000.0, 7000.0 }) {
+        send(32767, hz, false); 
+        CHECK(out.pcm.size() == 25 * 960 && peak() <= ceiling && peak() > ceiling * 0.97);
+        send(32767, hz, true); 
+        CHECK(peak() <= ceiling);
+    }
+    // Under it nothing changes, and nothing is left of the loud one before
+    const vector<int16_t> in = send(25900, 1000, false);
+    CHECK(out.pcm.size() == in.size());
+    bool same = true;
+    for (size_t i = 0; i < out.pcm.size(); i++)
+        same = same && out.pcm[i] == (i < 48 ? 0 : in[i - 48]);
+    CHECK(same);
+}
+
 int main(int, const char**) {
     Log log([](const char*, const char*, const char*) { });
     signalInTest(log);
@@ -565,6 +613,7 @@ int main(int, const char**) {
     startTrimTest(log);
     dtmfMuteTest(log);
     captureFilterTest(log);
+    captureLimiterTest(log);
     cout << (failures ? "FAILED" : "signal and courtesy tests passed") << endl;
     return failures ? 1 : 0;
 }

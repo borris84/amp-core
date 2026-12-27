@@ -28,6 +28,7 @@
 #include "kc1fsz-tools/StateMachine.h"
 
 #include "AudioFilter.h"
+#include "BrickWallLimiter.h"
 #include "PCM16Frame.h"
 #include "amp/Ampersand.h"
 #include "amp/Resampler.h"
@@ -154,6 +155,15 @@ public:
 
     /** Something that all of the captured audio goes through (ex: noise reduction), or null. */
     void setCaptureFilter(std::unique_ptr<amp::AudioFilter> f) { _captureFilter = std::move(f); }
+
+    /**
+     * No sample of the received audio that is sent on is over this (dBFS). It is the last 
+     * thing that is done to the audio, with a look-ahead (and so a delay) of 1 ms. The level 
+     * meters and DTMF detection get the audio from before it.
+     */
+    void setCaptureLimiter(float ceilingDb) { 
+        _captureLimiter = std::make_unique<amp::BrickWallLimiter>(1, ceilingDb, 100.0f, 
+            AUDIO_RATE, AUDIO_RATE / 1000); }
 
     // ----- MessageConsumer -------------------------------------------------
     
@@ -392,6 +402,7 @@ private:
     // like DTMF mute and squelch tail elimination.
     std::queue<PCM16Frame> _captureDelayLine;
     std::unique_ptr<amp::AudioFilter> _captureFilter;
+    std::unique_ptr<amp::BrickWallLimiter> _captureLimiter;
     // This controls the minimum size of the capture delay line
     unsigned _captureDelayLineThreshold = 0;
 

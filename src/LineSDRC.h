@@ -22,6 +22,7 @@
 #include "DigitalAudioPortRxHandler.h"
 
 #include "amp/Ampersand.h"
+#include "BrickWallLimiter.h"
 #include "Line.h"
 #include "IAX2Util.h"
 #include "Message.h"
@@ -113,6 +114,10 @@ private:
     // Origin timestamp counter for audio packets received off 
     // the network. 
     uint32_t _originMsCounter = 100;
+
+    // The received audio is never over -2 dBFS (1 ms of look-ahead at 8K)
+    amp::BrickWallLimiter _rxLimiter { 1, -2.0f, 100.0f, 8000, 8 };
+    uint32_t _lastRxMs = 0;
 };
 
 }

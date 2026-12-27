@@ -176,11 +176,18 @@ bool LineSDRC::run2() {
             // from the network.
             [this](const uint8_t* frame, unsigned frameLen) {
                 assert(frameLen == BLOCK_SIZE_8K * 2);
+                // The end of the last transmission isn't for the start of this one
+                if (_clock.isPast(_lastRxMs + 100))
+                    _rxLimiter.reset();
+                _lastRxMs = _clock.time();
+                int16_t pcm[BLOCK_SIZE_8K];
+                memcpy(pcm, frame, sizeof(pcm));
+                _rxLimiter.process(pcm, BLOCK_SIZE_8K);
                 // Make an audio message and send it to the listeners for 
                 // processing. This is convenient because the audio comes in 
                 // from the SDRC in 16-bit linear format LE already.
                 MessageWrapper msg(Message::Type::AUDIO, CODECType::IAX2_CODEC_SLIN_8K,
-                    frameLen, frame, _originMsCounter, _clock.time());
+                    frameLen, (const uint8_t*)pcm, _originMsCounter, _clock.time());
                 msg.setSource(_lineId, _callId);
                 msg.setDest(_destLineId, Message::BROADCAST);
                 _bus.consume(msg);

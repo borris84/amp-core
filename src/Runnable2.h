@@ -60,6 +60,15 @@ public:
      */
     virtual void audioRateTick(uint32_t tickTimeMs) { }
 
+    /**
+     * @returns When the last whole block of captured audio was complete (us), if the audio tick 
+     * should be lined up with it, or 0. At most one task of a loop should have this.
+     */
+    virtual uint64_t getCaptureTimeUs() const { return 0; }
+
+    /** @returns True if nobody would hear a tick more or less (only asked of that task) */
+    virtual bool isAudioIdle() const { return true; }
+
     virtual void quarterSecTick() { }
 
     virtual void oneSecTick() { }

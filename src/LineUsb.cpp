@@ -141,8 +141,10 @@ Command to get details about the USB Audio driver:
 #define USB_PLAY_BUFFER_SIZE_FRAMES (960 * 16)
 // This sets the initial delay between the arrival of audio frames and the playout of 
 // audio frames. A smaller number means less latency, but a greater possibility of 
-// underruns.
+// underruns. (Not when the sound card is kept playing, see setPlayDelayMs().)
 #define USB_PLAY_START_THRESHOLD_FRAMES (960 * 2)
+// The sound card needs this long to get going, before the delay can be set
+#define USB_PLAY_SETTLE_MS (300)
 // How many play/capture errors can happen before essentially rebooting the line
 #define ERROR_COUNT_THRESHOLD (5)
 
@@ -252,7 +254,8 @@ int LineUsb::_open() {
     snd_pcm_sw_params_t* play_sw_params;
     snd_pcm_sw_params_alloca(&play_sw_params);
     snd_pcm_sw_params_current(playH, play_sw_params);
-    const snd_pcm_uframes_t startThreshold = USB_PLAY_START_THRESHOLD_FRAMES;
+    const snd_pcm_uframes_t startThreshold = _playDelayMs ? USB_PLAY_PERIOD_SIZE_FRAMES :
+        USB_PLAY_START_THRESHOLD_FRAMES;
     snd_pcm_sw_params_set_start_threshold(playH, play_sw_params, startThreshold);
     //const snd_pcm_uframes_t stopThreshold = USB_PLAY_BUFFER_SIZE_FRAMES - USB_PLAY_PERIOD_SIZE_FRAMES;
     //snd_pcm_sw_params_set_stop_threshold(playH, play_sw_params, stopThreshold);
@@ -397,6 +400,7 @@ int LineUsb::_open() {
     _fastRecoveryAttempted = false;
     _lastWriteMs = 0;
     _lastWriteOverrunMs = 0;
+    _steadyStartMs = 0;
 
     return 0;
 }
@@ -474,6 +478,8 @@ void LineUsb::audioRateTick(uint32_t tickMs) {
     
     // Let the base class do its thing
     LineRadio::audioRateTick(tickMs);
+    // (after it, and after the Bridge: whatever there is to play in this tick has been)
+    _steadyTick();
 
     // Check to see if an automatic reset of the line is required
     if (_fatalError && !_fastRecoveryAttempted) {
@@ -543,6 +549,7 @@ void LineUsb::_captureIfPossible() {
                 // Left side audio only
                 _captureAccumulator[_captureAccumulatorSize++] = unpack_int16_le(srcPtr);
 
+            _captureDoneUs = _clock.timeUs();
             _processCapturedAudio(pcm48k_1, BLOCK_SIZE_48K);
         }
         // If we don't have a complete block yet then just keep storing
@@ -588,6 +595,12 @@ LineRadio::PlayStatus LineUsb::_playPCM48k(int16_t* pcm48k_2, unsigned blockSize
     if (!_isOpen || _fatalError)
         return PlayStatus::STATUS_ERROR;
 
+    _lastSoundMs = _clock.timeMs();
+    if (_playDelayMs) {
+        _playedThisTick = true;
+        return _playSteady(pcm48k_2, blockSize);
+    }
+
     // Check to make sure we actually have room in the accumulator
     if (_playAccumulatorSize + BLOCK_SIZE_48K > PLAY_ACCUMULATOR_CAPACITY)
         return PlayStatus::STATUS_FULL;
@@ -605,6 +618,76 @@ LineRadio::PlayStatus LineUsb::_playPCM48k(int16_t* pcm48k_2, unsigned blockSize
 
     // At this point at least the frame has been accepted into the _playAccumulator.
     // As far as the base class is concerned we are done.
+    return PlayStatus::STATUS_OK;
+}
+
+/**
+ * Called on every tick when the sound card is kept playing: it gets silence if there was nothing 
+ * else, a bit more or less of it when the delay isn't what it should be. Nothing is changed while
+ * there is audio.
+ */
+void LineUsb::_steadyTick() {
+
+    const bool played = _playedThisTick;
+    _playedThisTick = false;
+    if (_playDelayMs == 0 || played || !_isOpen || _fatalError || 
+        _clock.isInWindow(_lastWriteOverrunMs, 500))
+        return;
+
+    int frames = USB_PLAY_PERIOD_SIZE_FRAMES;
+    snd_pcm_sframes_t delay = 0;
+    if (_steadyStartMs != 0 && _clock.isPastWindow(_steadyStartMs, USB_PLAY_SETTLE_MS) &&
+        snd_pcm_delay(_playH, &delay) == 0) {
+        const int perMs = AUDIO_RATE / 1000;
+        const int over = (int)delay - (int)_playDelayMs * perMs;
+        // (it is only known to 1 ms)
+        if (std::abs(over) > 2 * perMs)
+            frames = std::clamp(frames - over, 0, 2 * USB_PLAY_PERIOD_SIZE_FRAMES);
+    }
+    if (frames > 0)
+        _playSteady(nullptr, frames);
+}
+
+/** @param pcm48k Null for silence */
+LineRadio::PlayStatus LineUsb::_playSteady(const int16_t* pcm48k, unsigned frames) {
+
+    uint8_t usbBuffer[2 * USB_PLAY_PERIOD_SIZE_FRAMES * 2 * sizeof(int16_t)] = { 0 };
+    assert(frames <= 2 * USB_PLAY_PERIOD_SIZE_FRAMES);
+    if (pcm48k)
+        for (unsigned i = 0; i < frames; i++) {
+            pack_int16_le(pcm48k[i], usbBuffer + i * 4);
+            pack_int16_le(pcm48k[i], usbBuffer + i * 4 + 2);
+        }
+
+    int rc = snd_pcm_writei(_playH, usbBuffer, frames);
+    if (rc == -EPIPE) {
+        // It ran out: start again with this (nobody hears it in silence)
+        _ranOutCount++;
+        _log.info("The sound card ran out of %s (%u times)", pcm48k ? "audio" : "silence", _ranOutCount);
+        _steadyStartMs = 0;
+        rc = snd_pcm_recover(_playH, rc, 1);
+        if (rc == 0)
+            rc = snd_pcm_writei(_playH, usbBuffer, frames);
+    }
+    if (rc > 0) {
+        _tsRunning = true;
+        if (_steadyStartMs == 0)
+            _steadyStartMs = _clock.timeMs();
+        // (there is room for 320 ms, so this is a sound card that has stopped)
+        return (unsigned)rc == frames ? PlayStatus::STATUS_OK : PlayStatus::STATUS_FULL;
+    }
+    _playErrorCount++;
+    _steadyStartMs = 0;
+    if (rc == -EAGAIN) {
+        _log.error("snd_pcm_writei overrun");
+        _lastWriteOverrunMs = _clock.timeMs();
+        snd_pcm_drop(_playH);
+        snd_pcm_prepare(_playH);
+    } 
+    else {
+        _log.error("snd_pcm_writei failed %d", rc);
+        snd_pcm_recover(_playH, rc, 1);
+    }
     return PlayStatus::STATUS_OK;
 }
 
