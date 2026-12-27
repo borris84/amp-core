@@ -477,6 +477,8 @@ void LineRadio::_processCapturedAudio(const int16_t* pcm48k_1, unsigned frameLen
             _captureStart();
             if (_captureFilter)
                 _captureFilter->reset();
+            if (_captureLimiter)
+                _captureLimiter->reset();
         }
         _lastCapturedFrameMs = _clock.time();
 
@@ -616,6 +618,8 @@ void LineRadio::_distributeCapturedAudio(const int16_t* block, unsigned blockLen
     uint8_t outBuffer[BLOCK_SIZE_48K * 2];
     Transcoder_SLIN_48K transcoder;
 
+    int16_t limited[BLOCK_SIZE_48K];
+
     if (_injectToneActive) {
         int16_t toneBlock[BLOCK_SIZE_48K];
         for (unsigned i = 0; i < BLOCK_SIZE_48K; i++) {
@@ -625,6 +629,11 @@ void LineRadio::_distributeCapturedAudio(const int16_t* block, unsigned blockLen
         _injectTonePhi = std::fmod(_injectTonePhi, 2.0f * 3.1415926f);
         transcoder.encode(toneBlock, blockLen, outBuffer, BLOCK_SIZE_48K * 2);
     } else {
+        if (_captureLimiter) {
+            memcpy(limited, block, sizeof(limited));
+            _captureLimiter->process(limited, BLOCK_SIZE_48K);
+            block = limited;
+        }
         transcoder.encode(block, blockLen, outBuffer, BLOCK_SIZE_48K * 2);
     }
 
