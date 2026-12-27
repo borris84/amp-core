@@ -68,6 +68,8 @@ public:
         bool hold = false, all = true, messages = false;
         // "node", "call" or "both"
         std::string names = "node";
+        // DECtalk's own commands, before everything it says (see cleanInit())
+        std::string init;
     };
 
     /** @param out Gets the speech, from another thread (ex: a QueueConsumer) */
@@ -93,6 +95,13 @@ public:
 
     /** What is left out: anything that an engine could take for a command, ex: DECtalk's [:...] */
     static std::string cleanText(const std::string& text);
+    /** 
+     * DECtalk commands for its voice, ex: "[:np][:dv ap 90 pr 180]". Only the ones that 
+     * change how it speaks are kept (others could write files, or never end).
+     */
+    static std::string cleanInit(const std::string& init) { std::string err; return _init(init, err); }
+    /** @returns What is wrong with them, empty if nothing is */
+    static std::string checkInit(const std::string& init) { std::string err; _init(init, err); return err; }
     /** Call signs that are written as one word, spelled: "de W6EK" is "de W 6 E K" */
     static std::string spellCalls(const std::string& text);
     /** 
@@ -110,6 +119,7 @@ public:
 
 private:
 
+    static std::string _init(const std::string& init, std::string& err);
     void _loop();
     void _end(const Message& req);
 

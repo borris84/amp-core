@@ -69,6 +69,10 @@
 .login-group {
     display: contents;
 }
+#speech-init-group {
+    display: contents;
+}
+#speech-init-group[hidden],
 .login-group[hidden] {
     display: none;
 }
@@ -370,6 +374,15 @@
 
                     <label for="config_speechLevel">Volume (dB, -20 to 12, 0 is normal):</label>
                     <input type="number" id="config_speechLevel" name="speechLevel" min="-20" max="12"/>
+
+                    <div id="speech-init-group" hidden>
+                        <label for="config_speechInit">DECtalk Initialization String:</label>
+                        <input type="text" id="config_speechInit" name="speechInit" maxlength="500" 
+                            autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="speech-init-note"/>
+                        <p class="section-note" id="speech-init-note">Commands for a voice of your own, for
+                        example [:np][:dv ap 90 pr 180 hs 110]. They come after the voice, speed and pitch
+                        above, and win over them.</p>
+                    </div>
 
                     <p class="section-note" id="speech-try-note">Listen plays this text in your browser, 
                     with the settings above. Nothing is transmitted, and nothing is saved.</p>
@@ -1013,6 +1026,7 @@ function speechEngineShow() {
         speechEngineBefore = e;
         speechFill(document.getElementById('config_speechAccent'), e.accents);
         speechFill(document.getElementById('config_speechVoice'), e.voices);
+        document.getElementById('speech-init-group').hidden = !e.init;
     }
 }
 
@@ -1038,7 +1052,7 @@ let speechAudio = null;
 async function speechListen() {
     const status = document.getElementById('speech-status');
     const data = { text: document.getElementById('speech-text').value };
-    for (const n of ["Engine", "Accent", "Voice", "Rate", "Pitch", "Level"])
+    for (const n of ["Engine", "Accent", "Voice", "Rate", "Pitch", "Level", "Init"])
         data["speech" + n] = document.getElementById('config_speech' + n).value;
     status.textContent = "";
     if (speechAudio)

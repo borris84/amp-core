@@ -144,6 +144,7 @@ void ConfigPoller::_populateDefaults(json& j) {
     setDefault(j, "speechRate", "220");
     setDefault(j, "speechPitch", "50");
     setDefault(j, "speechLevel", "0");
+    setDefault(j, "speechInit", "");
     setDefault(j, "aslAudioDevice", "");
     setDefault(j, "aslCosDevice", "");
     setDefault(j, "aslPttDevice", "");

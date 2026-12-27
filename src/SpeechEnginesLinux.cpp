@@ -56,7 +56,7 @@ vector<SpeechEngine> engineList() {
             { { "en-us", "American" } },
             { { "p", "Perfect Paul" }, { "h", "Huge Harry" }, { "f", "Frail Frank" }, { "d", "Doctor Dennis" }, 
               { "b", "Beautiful Betty" }, { "u", "Uppity Ursula" }, { "r", "Rough Rita" }, { "w", "Whispering Wendy" }, 
-              { "k", "Kit the Kid" } }, 300, 35 }
+              { "k", "Kit the Kid" } }, 300, 35, true }
     };
     return list;
 }
@@ -214,6 +214,8 @@ bool engineSpeak(const SpeechService::Settings& s, const string& say, vector<int
         if (s.pitch != 50)
             input += "[:dv ap " + to_string(clamp((int)lround(PITCH.at(v) * pow(2.0, (s.pitch - 50) / 50.0)), 
                 50, 350)) + "]";
+        // (after the settings of the page, so that these win)
+        input += s.init;
         input += "[:phoneme arpabet speak on]" + SpeechService::spellLetters(say, SpeechService::Letters::DECTALK);
     }
 

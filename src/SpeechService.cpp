@@ -40,7 +40,7 @@ namespace kc1fsz {
 
 // A radio that is keyed by the speech has this long to come up
 static const unsigned LEAD_MS = 300;
-static const size_t MAX_TEXT = 1000, MAX_QUEUED = 10;
+static const size_t MAX_TEXT = 1000, MAX_QUEUED = 10, MAX_INIT = 500;
 static const double TARGET_LUFS = -23.0;
 
 static bool has(const SpeechEngine::Choices& c, const string& v) {
@@ -82,6 +82,7 @@ SpeechService::Settings SpeechService::parse(const json& cfg) {
     if (str("speechNames") == "call" || str("speechNames") == "both")
         s.names = str("speechNames");
     s.level = num("speechLevel", s.level, -20, 12);
+    s.init = cleanInit(str("speechInit"));
     return s;
 }
 
@@ -96,6 +97,7 @@ json SpeechService::engines() {
         o["voices"] = e.voices;
         o["rate"] = to_string(e.rate);
         o["pitch"] = to_string(e.pitch);
+        o["init"] = e.init;
         a.push_back(o);
     }
     return a;
@@ -145,6 +147,54 @@ string SpeechService::spellLetters(const string& text, Letters letters) {
             r += "eh";
         else
             r += c;
+    }
+    return r;
+}
+
+string SpeechService::_init(const string& init, string& err) {
+    // (they can be shortened, as DECtalk allows, but are written out here, so that
+    // it can't take one for another)
+    static const char* ALLOWED[] = { "np", "nb", "nh", "nf", "nd", "nk", "nu", "nr", "nw", "nv", "name", 
+        "rate", "volume", "pitch", "dv", "define_voice", "gender", "comma", "cp", "period", "pp", "punctuation" };
+    auto wrong = [&err](const string& e) { if (err.empty()) err = e; };
+    if (init.size() > MAX_INIT) {
+        wrong("the initialization string is too long");
+        return "";
+    }
+    string r;
+    size_t at = 0;
+    while ((at = init.find_first_not_of(" \t\r\n", at)) != string::npos) {
+        const size_t end = init.find(']', at);
+        if (init[at] != '[' || end == string::npos) {
+            wrong("DECtalk commands are written in brackets, for example [:dv ap 90]");
+            break;
+        }
+        // There can be several in one pair of brackets: [:np :dv ap 90]
+        const string inside = init.substr(at + 1, end - at - 1);
+        at = end + 1;
+        size_t c = inside.find_first_not_of(' ');
+        if (c == string::npos || inside[c] != ':') {
+            wrong("a DECtalk command starts with a colon, for example [:dv ap 90]");
+            continue;
+        }
+        while (c != string::npos) {
+            const size_t next = inside.find(':', c + 1);
+            string one = inside.substr(c + 1, next == string::npos ? next : next - c - 1);
+            c = next;
+            one.erase(one.find_last_not_of(' ') + 1);
+            for (char& k : one)
+                k = tolower((unsigned char)k);
+            const size_t n = min(one.find_first_of(" ,"), one.size());
+            const string name = one.substr(0, n), rest = one.substr(n);
+            const char* full = nullptr;
+            for (const char* a : ALLOWED)
+                if (name == a || (!full && name.size() >= 2 && string(a).starts_with(name)))
+                    full = a;
+            if (!full || rest.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789 ,.+-_") != string::npos) 
+                wrong("[:" + cleanText(one) + "] can't be used here");
+            else
+                r += string("[:") + full + rest + "]";
+        }
     }
     return r;
 }

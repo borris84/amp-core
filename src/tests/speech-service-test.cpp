@@ -56,6 +56,30 @@ int main(int, const char**) {
     CHECK(d.on && d.engine == "tgsb" && d.accent == "en-gb" && d.voice == "" && d.rate == 500 && d.pitch == 50 && d.level == -20);
 
     CHECK(S::cleanText("[:rate 600]a\nb<c>") == " :rate 600 a b c ");
+    // DECtalk's own commands: only those for the voice, written out
+    CHECK(S::cleanInit("[:np][:dv ap 90 pr 180] [:RA 200 :vol set 50]") == "[:np][:dv ap 90 pr 180][:rate 200][:volume set 50]");
+    CHECK(S::checkInit("[:np][:dv ap 90, pr 180]") == "" && S::checkInit("  ") == "" && S::checkInit("") == "");
+    for (const char* bad : { "[:log text on]", "[:lo text on]", "[:np :log text on]", "[:debug ffff]", "[:d ffff]", "[:error x]", 
+        "[:dial 5551212]", "[:phoneme on]", "[:]", "[: np]", "[]", "[np]", "hello", "[:np", "[:dv ap [90]", "[:dv ap `90`]" }) {
+        CHECK(S::checkInit(bad) != "");
+        CHECK(S::cleanInit(bad) == "" || S::cleanInit(bad) == "[:np]");
+    }
+    CHECK(S::cleanInit("[:log text on][:nh]") == "[:nh]");
+    CHECK(S::cleanInit(string(501, ' ')) == "" && S::checkInit(string(501, ' ')) != "");
+    CHECK(S::parse(json{ { "speechInit", "[:nh][:log text on]" } }).init == "[:nh]" && S::parse(json::object()).init == "");
+    // What DECtalk is given (a stand-in that keeps it)
+    {
+        mkdir("/tmp/speech-test-dectalk", 0755);
+        script("/tmp/speech-test-dectalk/say", "cat > /tmp/speech-test-dectalk/in");
+        setenv("AMP_DECTALK_DIR", "/tmp/speech-test-dectalk", 1);
+        vector<int16_t> p;
+        S::speak(S::parse(json{ { "speechEngine", "dectalk" }, { "speechPitch", "50" }, { "speechInit", "[:dv ap 90]" } }), "Hello", p, err);
+        ifstream f("/tmp/speech-test-dectalk/in");
+        string in;
+        getline(f, in);
+        CHECK(in == "[:np][:rate 300][:dv ap 90][:phoneme arpabet speak on]Hello");
+        unsetenv("AMP_DECTALK_DIR");
+    }
     string longText(999, 'a');
     CHECK(S::cleanText(longText + "\u00e9\u00e9") == longText);
 

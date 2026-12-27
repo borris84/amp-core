@@ -37,6 +37,8 @@ struct SpeechEngine {
     Choices accents, voices;
     // Where its speed and pitch start
     int rate = 220, pitch = 50;
+    // Whether it takes commands of its own (Settings::init)
+    bool init = false;
 };
 
 /** At least one; the first one is the default */

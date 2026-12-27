@@ -204,9 +204,16 @@ async def main():
                 check(await p.js("document.getElementById('config_speechVoice').selectedOptions[0].text") == "Perfect Paul", "another engine has its own voices")
                 rp = "document.getElementById('config_speechRate').value + ' ' + document.getElementById('config_speechPitch').value"
                 check(await p.js(rp) == "300 35", "and its own speed and pitch: " + await p.js(rp))
+                init = "document.getElementById('config_speechInit')"
+                check(await p.js(f"{init}.offsetParent !== null && {init}.labels.length === 1"), "DECtalk has a box for its commands, with a label")
+                await p.js(f"{init}.value = '[:log text on]'")
+                r = await p.js("speechListen().then(() => document.getElementById('speech-status').textContent)")
+                check(r == "Can't play it: [:log text on] can't be used here", "a command that isn't for the voice: " + r)
+                await p.js(f"{init}.value = '[:dv ap 90]'")
                 r = await p.js("speechListen().then(() => document.getElementById('speech-status').textContent)")
                 check(r == "Can't play it: DECtalk isn't installed", "one that isn't there says so: " + r)
                 await p.js("(() => { const e = document.getElementById('config_speechEngine'); e.value = 'tgsb'; e.dispatchEvent(new Event('change')); document.getElementById('config_speechVoice').value = 'Beth'; document.getElementById('config_speechEnable').click(); document.getElementById('config_speechNames').value = 'both'; document.getElementById('config_speechMessages').click(); document.getElementById('config_speechDuck').value = '12'; document.getElementById('config_speechHold').click(); })()")
+                check(await p.js(f"{init}.offsetParent === null"), "the other engines don't have it")
                 # EchoLink can be filled in on a node that never had it
                 el = "[...document.querySelectorAll('[name^=echolink]')]"
                 check(await p.js(f"{el}.length === 9 && {el}.every(e => !e.disabled && e.labels.length === 1)"),
@@ -229,8 +236,8 @@ async def main():
                 got = await p.js("fetch('/config-load').then(r => r.json()).then(j => [j.courtesyEnable, j.courtesyToneLocal, j.courtesyToneRemote, j.courtesyToneMonitor, j.echolinkEnable, j.echolinkCall, j.rxDenoise, j.rxStartTrim].join(' '))")
                 check(got == "1 (440,0,100,2048) (660,0,100,2048) (330,0,100,2048) OFF N0CALL-L 1 15", "saved with it: " + got)
 
-                got = await p.js("fetch('/config-load').then(r => r.json()).then(j => [j.speechEnable, j.speechEngine, j.speechAccent, j.speechVoice].join(' '))")
-                check(got == "1 tgsb en-gb Beth", "and the speech settings: " + got)
+                got = await p.js("fetch('/config-load').then(r => r.json()).then(j => [j.speechEnable, j.speechEngine, j.speechAccent, j.speechVoice, j.speechInit].join(' '))")
+                check(got == "1 tgsb en-gb Beth [:dv ap 90]", "and the speech settings: " + got)
 
                 # Reloaded, the page shows the saved order
                 await p.call("Page.navigate", url=BASE + "/config")
