@@ -623,7 +623,9 @@ bool LineIAX2::sendText(unsigned localCallId, const char* text) {
 }
 
 void LineIAX2::_sendTelemetry(const Call& from, const std::string& text) {
-    if (!_linkTelemetry || from.trunk || from.trunkChannel != 0 || from.backdoor || text.size() > 200 ||
+    // (the trunks between hubs too, or nobody hears which hub a node is on, but only once 
+    // each: not on the calls that carry a channel)
+    if (!_linkTelemetry || from.trunkChannel != 0 || from.backdoor || text.size() > 200 ||
         std::any_of(text.begin(), text.end(), [](unsigned char c) { return c < ' ' || c > '~'; }))
         return;
     const uint32_t now = _clock.time();
@@ -636,7 +638,7 @@ void LineIAX2::_sendTelemetry(const Call& from, const std::string& text) {
     for (unsigned i = 0; i < _maxCalls; i++) {
         const Call& c = _calls[i];
         if (c.active && c.state == Call::State::STATE_UP && c.localCallId != from.localCallId && 
-            !c.trunk && c.trunkChannel == 0 && !c.backdoor && c.localNumber == from.localNumber &&
+            c.trunkChannel == 0 && !c.backdoor && c.localNumber == from.localNumber &&
             origin != c.remoteNumber.c_str())
             sendText(c.localCallId, text.c_str());
     }

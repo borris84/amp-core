@@ -57,4 +57,41 @@ grep -q "^TEXT 1 T 5001" $LOG/telemetry.log && { echo "  FAIL it came back"; fai
 grep -q "^TEXT 1 T 999999 CONNECTED,999999,1002\|^TEXT 2 T 999999 CONNECTED,999999,1001" $LOG/telemetry.log && echo "  ok   the hub's own link" || { echo "  FAIL the hub's own link"; fail; }
 telemetry quiet
 [ -s $LOG/quiet.txt ] && { echo "  FAIL off, but sent"; fail; } || echo "  ok   nothing when it is off"
+
+if [ -d /server ]; then
+echo "==== amp-server on a core hub: a node connects to a spoke, over the trunk between the hubs"
+# amp-server 999996 -> core 999999 <- trunk - spoke 999998 <- 1001. It says which hub.
+T=/tmp/e2e/tel; rm -rf $T; mkdir -p $T
+cat > $T/spoke-links.json <<JSON
+{"links": [{"node": "999999", "mode": "T", "trunk": true, "target": "iax:amptrunk@127.0.0.1:4570/999999,trunk-s3cret"}]}
+JSON
+cat > $T/server-links.json <<JSON
+{"links": [{"node": "999999", "mode": "T", "target": "iax:radio@127.0.0.1:4570/999999,NONE"}]}
+JSON
+cat > $T/server.json <<JSON
+{"node": "999996", "password": "xxx", "iaxPort": "4573", "aslRegUrl": "http://127.0.0.1:9/", "aslStatUrl": "http://127.0.0.1:9/",
+ "speechEnable": "1", "speechAnnounce": "network"}
+JSON
+start_node $HUB AMP_LINK_TELEMETRY=ON AMP_IAX_PORT=4570 AMP_CONTROL_SOCKET=$SOCK AMP_TRUNK_SPOKES=999998 AMP_TRUNK_SECRET=trunk-s3cret \
+    AMP_LINKS_FILE=$T/core-links.json
+env AMP_LINK_TELEMETRY=ON AMP_IAX_PORT=4571 AMP_NODE0_NUMBER=999998 AMP_CONTROL_SOCKET=$T/spoke.sock AMP_TRUNK_SECRET=trunk-s3cret \
+    AMP_LINKS_FILE=$T/spoke-links.json $HUB > $LOG/tel-spoke.log 2>&1 &
+SPOKE_PID=$!
+(cd $T; AMP_LINKS_FILE=$T/server-links.json exec $W/server-build/amp-server --config $T/server.json --httpport 0 --iaxport 4573 \
+    --controlsocket $T/server.sock > $LOG/tel-server.log 2>&1) &
+SERVER_PID=$!
+linked() { $RX calls | grep -E "^$1 " | grep -vq connecting; }
+for i in $(seq 1 40); do linked 999998 && linked 999996 && break; sleep 0.5; done
+$RX calls | sed 's/^/  /'
+$RX calls | grep -E "^999998 " | grep -q trunk && linked 999996 && echo "  ok   the trunk and amp-server are up" || { echo "  FAIL not up"; fail; }
+# (what a link leads to when it comes up isn't said: 10 s after its first list)
+sleep 24
+STREAM_CALLERS_ALLOW_END=1 STREAM_CALLERS_SCRIPT="0:1:talk=off,18:1:hangup" $CALLERS 127.0.0.1:4571/999998 20 500 0.2 > $LOG/tel-caller.log 2>&1
+# (each hub's list comes every 10 s, and a node has to be missing for 10 s)
+for i in $(seq 1 45); do grep -q "Node 1 0 0 1 disconnected" $LOG/tel-server.log && break; sleep 1; done
+grep -E "connected (to|from|behind)|disconnected" $LOG/tel-server.log | sed 's/^/  /'
+grep -q "Node 1 0 0 1 connected to node 9 9 9 9 9 8\." $LOG/tel-server.log && echo "  ok   1001 connected to the spoke" || { echo "  FAIL which node it connected to"; fail; }
+grep -q "Node 1 0 0 1 disconnected from node 9 9 9 9 9 8\." $LOG/tel-server.log && echo "  ok   and disconnected from it" || { echo "  FAIL which node it disconnected from"; fail; }
+kill $SPOKE_PID $SERVER_PID 2>/dev/null
+fi
 finish
