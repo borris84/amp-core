@@ -86,6 +86,12 @@ public:
     /** For the web page: [ { id, name, available, accents: [[value, name]...], voices: ... } ] */
     static nlohmann::json engines();
 
+    /** 
+     * What to speak with on the radio: these settings, or if their engine isn't installed, the first 
+     * one that is, with its own accent, voice, speed and pitch (another engine's don't fit it).
+     */
+    static Settings usable(const Settings& s);
+
     /**
      * Speaks now, and waits for it (safe from any thread).
      * @param pcm48 48 kHz mono, at its loudness, without silence around it

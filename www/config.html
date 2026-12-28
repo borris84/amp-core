@@ -76,6 +76,13 @@
 .login-group[hidden] {
     display: none;
 }
+#speech-engine-note:empty {
+    margin: 0;
+}
+#speech-engine-note code {
+    overflow-wrap: anywhere;
+    user-select: all;
+}
 .field-help {
     grid-column: 2;
     margin: -0.3em 0 0.3em 0;
@@ -357,7 +364,8 @@
                     <span><input type="checkbox" id="config_speechHold" name="speechHold"/></span>
 
                     <label for="config_speechEngine">Speech Engine:</label>
-                    <select id="config_speechEngine" name="speechEngine"></select>
+                    <select id="config_speechEngine" name="speechEngine" aria-describedby="speech-engine-note"></select>
+                    <p class="section-note" id="speech-engine-note" role="status"></p>
 
                     <div class="linux-only">
                         <label for="config_speechAccent">Accent:</label>
@@ -1015,6 +1023,24 @@ function speechFill(select, choices) {
     select.value = choices.some(c => c[0] == wanted) ? wanted : choices[0][0];
 }
 
+// How to install the engine that is chosen, if it isn't there
+function speechEngineNote(e) {
+    const note = document.getElementById('speech-engine-note');
+    note.replaceChildren();
+    if (e.available)
+        return;
+    const other = speechEngines.find(o => o.available);
+    note.append(e.name + " isn't installed. " + 
+        (other ? "Until it is, " + other.name + " is used on the radio." : "Nothing is said until it is."));
+    if (e.id == 'dectalk') {
+        const command = document.createElement('code');
+        command.textContent = "curl -fsSL https://borris84.github.io/ampersand/install.sh | " + 
+            "sudo bash -s -- --install amp-server --with-dectalk";
+        note.append(" To install it, run this command on the computer that amp-server is on, " + 
+            "then load this page again: ", command);
+    }
+}
+
 function speechEngineShow() {
     const e = speechEngines.find(e => e.id == document.getElementById('config_speechEngine').value);
     if (e) {
@@ -1025,6 +1051,7 @@ function speechEngineShow() {
                 input.value = e[n];
         }
         speechEngineBefore = e;
+        speechEngineNote(e);
         speechFill(document.getElementById('config_speechAccent'), e.accents);
         speechFill(document.getElementById('config_speechVoice'), e.voices);
         document.getElementById('speech-init-group').hidden = !e.init;

@@ -87,6 +87,24 @@ SpeechService::Settings SpeechService::parse(const json& cfg) {
     return s;
 }
 
+SpeechService::Settings SpeechService::usable(const Settings& s) {
+    if (engineAvailable(s.engine))
+        return s;
+    for (const SpeechEngine& e : engineList()) {
+        if (!engineAvailable(e.id))
+            continue;
+        Settings r = s;
+        r.engine = e.id;
+        r.accent = e.accents[0].first;
+        r.voice = e.voices[0].first;
+        r.rate = e.rate;
+        r.pitch = e.pitch;
+        r.init.clear();
+        return r;
+    }
+    return s;
+}
+
 json SpeechService::engines() {
     json a = json::array();
     for (const SpeechEngine& e : engineList()) {
@@ -349,8 +367,11 @@ void SpeechService::_loop() {
             return;
         const MessageCarrier req = _queue.front();
         _queue.pop_front();
-        const Settings s = _settings;
+        const Settings wanted = _settings;
         lock.unlock();
+        const Settings s = wanted.on ? usable(wanted) : wanted;
+        if (s.engine != wanted.engine)
+            _log.info("Speech: %s isn't installed, using %s", wanted.engine.c_str(), s.engine.c_str());
 
         PayloadTTS payload;
         memcpy((void*)&payload, req.body(), sizeof(payload));

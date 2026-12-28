@@ -208,8 +208,18 @@ int main(int, const char**) {
         s.engine = "dectalk";
         service.setSettings(s);
         const int before = bus.frames;
+        // (another engine speaks if this one isn't installed)
+        CHECK(S::usable(s).engine == "espeak" && S::usable(s).rate == 220 && S::usable(s).pitch == 50 && 
+            S::usable(s).accent == "en-gb" && S::usable(s).on);
         ask(9, "Hello");
-        CHECK(ends(33) && bus.frames == before);
+        CHECK(ends(33) && bus.frames > before);
+        // (and nothing is said if there is none)
+        setenv("AMP_ESPEAK", "/nonexistent", 1);
+        setenv("AMP_TGSB", "/nonexistent", 1);
+        const int then = bus.frames;
+        CHECK(S::usable(s).engine == "dectalk");
+        ask(9, "Hello");
+        CHECK(ends(34) && bus.frames == then);
     }
 
     cout << (failures ? "FAILED" : "Speech service tests passed") << endl;
