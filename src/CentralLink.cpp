@@ -85,6 +85,11 @@ string CentralLink::statusJson(const string& node, const StatsCounters::NodeStat
         c["trunkChannel"] = l.trunkChannel;
         c["timedOut"] = l.timedOut;
         c["bridging"] = l.bridging;
+        c["dtmfMuted"] = l.dtmfMuted;
+        c["noiseMuted"] = l.noiseMuted;
+        c["broadcastMuted"] = l.broadcastMuted;
+        // The nodes behind it ("T2000,R2001")
+        c["behind"] = l.report;
         j["calls"].push_back(c);
     }
     j["channels"] = json::array();
@@ -219,6 +224,8 @@ bool CentralLink::_session() {
         hello["version"] = _version;
         hello["uptime"] = (long long)(time(nullptr) - _startTime);
         hello["allowChanges"] = _allowChanges;
+        for (const auto& p : _helloParts)
+            hello[p.first] = json::parse(p.second, nullptr, false);
         send(hello.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace));
     }
 

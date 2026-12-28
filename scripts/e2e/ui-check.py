@@ -194,6 +194,43 @@ async def main():
                       "and says it is on")
                 await p.shot("7-archive")
                 await audit(p, "archive")
+                # Settings: what is there, and turning noise reduction on and off
+                await p.js("document.querySelector('nav button[data-view=settings]').click()")
+                await p.js("{ const s = document.querySelector('#settings-hub'); s.value = '999999'; s.dispatchEvent(new Event('change')); }")
+                check(await p.wait_js("document.querySelector('#settings').textContent.includes('Noise check')"
+                                      " && !!document.querySelector('[data-key=\"denoise-1001\"]')"
+                                      " && !!document.querySelector('[data-key=\"trim-1001\"]')"
+                                      " && !!document.querySelector('[data-key=\"link-1888\"]')"),
+                      "the settings view: switches, noise reduction, trims and permanent links")
+                await p.js("""(() => { document.querySelector('[data-key="trim-node"]').value = '55';
+                    const i = document.querySelector('[data-key="denoise-node"]'); i.value = '1002'; i.focus(); i.form.requestSubmit(); })()""")
+                check(await p.wait_js("!!document.querySelector('[data-key=\"denoise-1002\"]')"), "a node is added to noise reduction")
+                check(await p.js("document.activeElement.dataset.key === 'denoise-node'"
+                                 " && document.activeElement.value === ''"
+                                 " && document.querySelector('[data-key=\"trim-node\"]').value === '55'"),
+                      "the focus and what was typed in the other form stay")
+                await p.js("document.querySelector('[data-key=\"private-show\"]').click()")
+                check(await p.wait_js("(document.querySelector('[data-key=\"private-out\"]') || {}).textContent?.includes('1777')"),
+                      "the private nodes are shown to an admin")
+                await p.shot("8-settings")
+                await audit(p, "settings")
+                await p.js("document.querySelector('[data-key=\"denoise-1002\"]').click()")
+                check(await p.wait_js("!document.querySelector('[data-key=\"denoise-1002\"]')"), "and taken off again")
+                # A hub that is read only, and one that is older than this page
+                pick = "{ const s = document.querySelector('#settings-hub'); s.value = '%s'; s.dispatchEvent(new Event('change')); }"
+                await p.js(pick % "999998")
+                check(await p.wait_js("document.querySelector('#settings-note').textContent.includes('read only')"
+                                      " && !document.querySelector('#settings form')"), "a read-only hub says so, with nothing to change")
+                await p.js("{ const h = state.hubs.find(h => h.node === '999998'); h.settings = null; h.features = null; h.allowChanges = true;"
+                           " for (const k of ['denoise', 'trims', 'links', 'positions']) delete h.status[k]; drawHubs(); drawSettings(); }")
+                check(await p.js("document.querySelector('#settings-note').textContent.includes('older amp-hub')"
+                                 " && document.querySelector('#settings').children.length === 0"), "an older hub says so")
+                await audit(p, "settings of an older hub")
+                await p.js("document.querySelector('nav button[data-view=hubs]').click()")
+                check(await p.wait_js("[...document.querySelectorAll('.tag.plain')].some(t => t.textContent === 'noise reduction')"
+                                      " && !!document.querySelector('button[aria-label^=\"Denoise off for 1001\"]')"),
+                      "a call with noise reduction says so, with a button")
+                await audit(p, "hubs with noise reduction")
                 await p.js("document.querySelector('nav button[data-view=log]').click()")
                 check(await p.wait_js("document.querySelectorAll('#log tr').length > 1"), "the log view lists changes")
                 await p.shot("7-log")

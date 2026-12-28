@@ -9,6 +9,7 @@ Steps (each prints ok/FAIL lines and exits 1 on a failure):
   offline     hub A is shown offline (argument: expected state)
   online-a    hub A is back
   readonly    hub B (AMP_CENTRAL_WRITE=OFF) refuses changes
+  settings    hub A's noise reduction, trims, permanent links and switches in the status; by role
   archive     hub A's archive: the list, on/off, downloads (by role, a big file in
               parts, bad names), delete; hub B (read only) doesn't send files
 """
@@ -183,6 +184,42 @@ async def step_readonly():
     await s.close()
 
 
+async def step_settings():
+    adm = await login("admin", "admin-pass-1")
+    op = await login("net", "net-pass-12")
+    st = await state(adm)
+    on = {s["key"]: s for s in st[A]["settings"] or []}
+    check(on.get("AMP_NOISE_CHECK", {}).get("on") is True and on.get("AMP_DTMF_MUTE", {}).get("on") is False,
+          "what is turned on: " + "; ".join("%s: %s" % (s["name"], s["value"]) for s in on.values()))
+    check("private" in (st[A]["features"] or []) and "echolink" not in st[A]["features"], "what the hub has")
+    c = calls(st, A)["1001"]
+    check(all(c.get(k) is False for k in ("dtmfMuted", "noiseMuted", "broadcastMuted")) and "behind" in c,
+          "each call says whether it is muted, and what is behind it")
+
+    def part(st, k):
+        return st[A]["status"].get(k)
+    code, text = await cmd(op, A, "denoise 1001 on")
+    check(code == 403, "an operator can't change noise reduction")
+    code, text = await cmd(adm, A, "denoise 1001 on")
+    st = await wait_status(adm, lambda st: part(st, "denoise") == ["1001"])
+    check(code == 200 and part(st, "denoise") == ["1001"], "an admin can, and the status shows it")
+    check(part(st, "trims") == {"1001": 300}, "the squelch trims: %s" % part(st, "trims"))
+    code, text = await cmd(op, A, f"rpt cmd {A} ilink 13 iax:radio@127.0.0.1:4599/1888,s3cret")
+    st = await wait_status(adm, lambda st: part(st, "links"))
+    check(part(st, "links") == [{"mode": "T", "node": "1888", "trunk": False}], "permanent links, without the address: %s" % part(st, "links"))
+    code, text = await cmd(op, A, "private")
+    check(code == 403, "an operator can't see the private nodes")
+    code, text = await cmd(adm, A, "private put 1777 radio@192.0.2.5:4569/1777,s3cret")
+    check(code == 200, "an admin adds one: " + text.strip())
+    code, text = await cmd(adm, A, "private")
+    check("1777" in text, "and sees it")
+    r = await op.get(BASE + "/api/audit")
+    log = await r.text()
+    check("1888,***" in log and "1777,***" in log and "s3cret" not in log, "the secrets aren't in the log")
+    for s in (adm, op):
+        await s.close()
+
+
 ARCH = "/tmp/e2e/central-arch"
 
 
@@ -316,6 +353,8 @@ async def main():
         await step_offline("offline" if STEP == "offline" else "online")
     elif STEP == "readonly":
         await step_readonly()
+    elif STEP == "settings":
+        await step_settings()
     elif STEP == "archive":
         await step_archive()
     elif STEP == "lists":

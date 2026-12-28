@@ -45,7 +45,7 @@ class Log;
  * server for it): "Authorization: Bearer <token>", "X-Amp-Node: <node>".
  *
  * Messages are JSON text:
- *   node -> server  {"type": "hello", "node", "version", "uptime"}
+ *   node -> server  {"type": "hello", "node", "version", "uptime", ...}
  *                   {"type": "status", ...}  (when anything changes, at most
  *                     every 100 ms: who is connected, keyed, channels, ...)
  *                   {"type": "result", "id", "text"}
@@ -92,6 +92,14 @@ public:
         _statusParts.push_back({ key, std::move(f) });
     }
 
+    /** 
+     * Something more in the hello, for what doesn't change while the program runs: 
+     * key: the JSON. Before start().
+     */
+    void addHello(const std::string& key, const std::string& json) { 
+        _helloParts.push_back({ key, json }); 
+    }
+
     /** The status message (also for tests). */
     static std::string statusJson(const std::string& node, const StatsCounters::NodeStatus& st,
         time_t now);
@@ -112,6 +120,7 @@ private:
     const NodeLists* _lists = nullptr;
     FileReader _fileReader;
     std::vector<std::pair<std::string, std::function<std::string()>>> _statusParts;
+    std::vector<std::pair<std::string, std::string>> _helloParts;
 
     std::atomic<bool> _running { false };
     std::atomic<bool> _connected { false };
