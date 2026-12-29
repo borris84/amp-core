@@ -173,6 +173,13 @@ void Bridge::_bridgeCheckTick() {
 static const char* DEFAULT_NOISE_WARNING = "Attention, node $node $call. You are sending noise to $our_node, "
     "which is potentially harmful interference to the network. This is what we hear from you. $clip "
     "Please check your equipment. You are now being disconnected.";
+static const char* DEFAULT_NOISE_HUB_WARNING = "Attention, node $node $call. Your hub is sending noise to "
+    "$our_node, which is potentially harmful interference to the network. It may come from one of the $count "
+    "nodes that are connected to you. Please find it, and disconnect it. If this goes on, your hub will be "
+    "disconnected.";
+static const char* DEFAULT_NOISE_HUB_DROP_WARNING = "Attention, node $node $call. Your hub is still sending "
+    "noise to $our_node. This is what we hear from you. $clip Please check the nodes that are connected to "
+    "you. Your hub is now being disconnected.";
 // All of it can't take longer than this
 #define NOISE_TELLING_MAX_MS (120 * 1000)
 
@@ -181,6 +188,10 @@ void Bridge::setNoiseCheck(const NoiseCheck& check, const NodeDatabase* nodeDb,
     _noise = check;
     if (_noise.warning.empty())
         _noise.warning = DEFAULT_NOISE_WARNING;
+    if (_noise.hubWarning.empty())
+        _noise.hubWarning = DEFAULT_NOISE_HUB_WARNING;
+    if (_noise.hubDropWarning.empty())
+        _noise.hubDropWarning = DEFAULT_NOISE_HUB_DROP_WARNING;
     _nodeDb = nodeDb;
     _localNodes = localNodes;
 }
@@ -205,38 +216,61 @@ deque<string> Bridge::noiseWarningSteps(const string& text, const string& node, 
     return steps;
 }
 
+bool Bridge::_noiseIsHub(BridgeCall& c) const {
+    unsigned behind = 0;
+    // (not those that it is only trying to connect to)
+    visitLinkList(c.getLinkReportOthers(), [&behind](char mode, const string&) { behind += mode != 'C'; });
+    c._noiseBehind = std::max(c._noiseBehind, behind);
+    return _noise.hubNodes > 0 && c._noiseBehind >= _noise.hubNodes;
+}
+
 // A transmission was muted for noise (once for each)
 void Bridge::_noiseHeard(BridgeCall& c, bool buzz) {
     const uint64_t now = _clock.timeMs();
     if (c._noiseStrikes && now - c._noiseMs > _noise.forgetMs)
         c._noiseStrikes = 0;
+    if (c._noiseStrikes == 0)
+        c._noiseBehind = c._noiseWarned = 0;
     c._noiseStrikes++;
     c._noiseMs = now;
-    _log.info("Noise: %s sends nothing but %s, muted until it stops transmitting (%u of %u)",
-        c.getRemoteNodeNumber().c_str(), buzz ? "mains buzz" : "noise", c._noiseStrikes, _noise.strikes);
+    const bool hub = _noiseIsHub(c);
+    _log.info("Noise: %s sends nothing but %s, muted until it stops transmitting (%u of %u%s)",
+        c.getRemoteNodeNumber().c_str(), buzz ? "mains buzz" : "noise", c._noiseStrikes, 
+        hub ? _noise.hubStrikes : _noise.strikes, 
+        hub ? (", a hub with " + to_string(c._noiseBehind) + " behind it").c_str() : "");
 }
 
 void Bridge::_noiseCheckTick() {
-    if (!_noise.on || _noise.strikes == 0)
+    if (!_noise.on)
         return;
     const uint64_t now = _clock.timeMs();
     for (unsigned i = 0; i < _calls.size(); i++) {
         BridgeCall& c = _calls[i];
-        if (!c.isActive() || c._noiseStrikes < _noise.strikes)
+        if (!c.isActive() || c._noiseStrikes == 0)
             continue;
         const string node = c.getRemoteNodeNumber();
         if (c._noiseTelling) {
             const bool over = c._noiseSteps.empty() && !c.isPlayingMessage();
             // (a second more, for the end of it to get there)
             if ((over && c._noiseTold) || now - c._noiseTellingMs > NOISE_TELLING_MAX_MS) {
-                _log.info("Noise: %s has been told, dropped", node.c_str());
-                _dropCallOf(c);
-                c._noiseTelling = false;
-                c._noiseStrikes = 0;
+                if (c._noiseDropping) {
+                    _log.info("Noise: %s has been told, dropped", node.c_str());
+                    _dropCallOf(c);
+                    c._noiseStrikes = 0;
+                }
+                c._noiseSteps.clear();
+                c._noiseTelling = c._noiseDropping = c._noiseUnkeyed = false;
             }
             c._noiseTold = over;
             continue;
         }
+        const bool hub = _noiseIsHub(c);
+        const unsigned limit = hub ? _noise.hubStrikes : _noise.strikes;
+        const bool drop = limit > 0 && c._noiseStrikes >= limit;
+        const bool warn = hub && _noise.hubWarnFrom > 0 && c._noiseStrikes >= _noise.hubWarnFrom &&
+            c._noiseStrikes > c._noiseWarned;
+        if (!drop && !warn)
+            continue;
         if (_isOwnNode(node) || _isPermanentLink(node) || !c.isNormal())
             continue;
         // It has to have stopped (and not just for a moment) to hear anything
@@ -250,15 +284,23 @@ void Bridge::_noiseCheckTick() {
         }
         NodeDatabase::Info info;
         const string call = _nodeDb && _nodeDb->find(node, info) ? info.call : "";
-        c._noiseSteps = noiseWarningSteps(_noise.warning, node, call, _nodeNumber);
+        string say = !hub ? _noise.warning : drop ? _noise.hubDropWarning : _noise.hubWarning;
+        if (hub) 
+            for (const auto& v : { pair<string, unsigned>("$count", c._noiseBehind), 
+                    pair<string, unsigned>("$left", limit > c._noiseStrikes ? limit - c._noiseStrikes : 0) })
+                for (size_t at = 0; (at = say.find(v.first, at)) != string::npos; )
+                    say.replace(at, v.first.size(), to_string(v.second));
+        c._noiseSteps = noiseWarningSteps(say, node, call, _nodeNumber);
         c._noiseTelling = true;
+        c._noiseDropping = drop;
+        c._noiseWarned = c._noiseStrikes;
         c._noiseTold = false;
         c._noiseTellingMs = now;
         string text;
         for (const string& s : c._noiseSteps)
             text += (text.empty() ? "" : " ") + (s.empty() ? string("(the noise)") : s);
-        _log.info("Noise: %s has been muted for it %u time%s, warned and then dropped", node.c_str(), 
-            c._noiseStrikes, c._noiseStrikes == 1 ? "" : "s");
+        _log.info("Noise: %s has been muted for it %u time%s, warned%s", node.c_str(), 
+            c._noiseStrikes, c._noiseStrikes == 1 ? "" : "s", drop ? " and then dropped" : ", it stays");
         _log.info("Noise warning to %s: %s", node.c_str(), text.c_str());
     }
 }

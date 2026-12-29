@@ -388,7 +388,8 @@ void BridgeCall::reset() {
     _rxTimeoutMs = 0;
     _noiseStrikes = 0;
     _noiseMs = 0;
-    _noiseUnkeyed = _noiseTelling = _noiseTold = false;
+    _noiseUnkeyed = _noiseTelling = _noiseDropping = _noiseTold = false;
+    _noiseBehind = _noiseWarned = 0;
     _noiseTellingMs = 0;
     _noiseSteps.clear();
     _bridgeWarnedMs = 0;
@@ -1498,8 +1499,8 @@ void BridgeCall::setConferenceOutput(const int16_t* pcm48k, unsigned blockSize, 
 
     // A call muted for an RX timeout hears nothing from the conference (only
     // what is played to it, ex: the timeout message)
-    // (nor does one that is being told that it sends noise)
-    if (_rxMuted || _noiseTelling)
+    // (nor does one that is being told that it sends noise, before it is dropped)
+    if (_rxMuted || _noiseDropping)
         mixCount = 0;
 
     // If we are in conference mode then mix in the conference output

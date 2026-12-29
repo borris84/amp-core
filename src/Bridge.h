@@ -373,6 +373,11 @@ public:
      * before, is the last: when it stops it is told so (only it hears that) and dropped. 
      * Links that we keep up ourselves are muted, but not dropped. Not checked: trunks, 
      * and the nodes and call signs in `ignore`.
+     * 
+     * A hub (a caller that has at least hubNodes nodes and stations linked behind it) gets
+     * more time, as somebody behind it makes the noise: from transmission hubWarnFrom on it 
+     * is told so each time and stays, and is still heard meanwhile. The one that makes it 
+     * hubStrikes is the last.
      */
     struct NoiseCheck {
         bool on = false;
@@ -388,6 +393,15 @@ public:
         // Empty: the default.
         std::string warning;
         std::vector<std::string> ignore;
+        // 0: hubs are like all others
+        unsigned hubNodes = 0;
+        // 0: not told before the last time
+        unsigned hubWarnFrom = 3;
+        // 0: never dropped
+        unsigned hubStrikes = 5;
+        // As `warning`, and $count is how many there are behind it, $left how many times more 
+        // until it is dropped. The first is for those that stay, the second for the last.
+        std::string hubWarning, hubDropWarning;
     };
     void setNoiseCheck(const NoiseCheck& check, const NodeDatabase* nodeDb, 
         const std::vector<std::string>& localNodes);
@@ -766,6 +780,8 @@ private:
     void _bridgeCheckTick();
     void _noiseCheckTick();
     void _noiseHeard(BridgeCall& call, bool buzz);
+    // Is it a hub to the noise check? (Once it was, it is until its noise is forgotten.)
+    bool _noiseIsHub(BridgeCall& call) const;
     bool _isOwnNode(const std::string& node) const;
     NoiseCheck _noise;
     void _loopCheckTick();

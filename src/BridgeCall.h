@@ -165,8 +165,8 @@ public:
     bool isTransmitting() const { return _statsKeyed; }
     /** Its transmission is muted because it sent DTMF (see Bridge::setDtmfMute()) */
     bool isDtmfMuted() const { return _bridgeIn.isDtmfMuted(); }
-    /** The same, because it sends noise, or it is being told so (see Bridge::setNoiseCheck()) */
-    bool isNoiseMuted() const { return _bridgeIn.isNoiseMuted() || _noiseTelling; }
+    /** The same, because it sends noise, or it is being told so before it is dropped (see Bridge::setNoiseCheck()) */
+    bool isNoiseMuted() const { return _bridgeIn.isNoiseMuted() || _noiseDropping; }
 
     bool equals(const BridgeCall& other) const { 
         return _active && _lineId == other._lineId && _callId == other._callId; 
@@ -174,7 +174,7 @@ public:
 
     // (a call muted for an RX timeout isn't heard)
     // (nor is one that isn't heard during a broadcast)
-    bool hasInputAudio() const { return isNormal() && _stageInSet && !_rxMuted && !_bcMuted && !_noiseTelling; }
+    bool hasInputAudio() const { return isNormal() && _stageInSet && !_rxMuted && !_bcMuted && !_noiseDropping; }
     /** There is input audio, but it's a pause: nothing but zeros. It keeps those who
      * are listening keyed, but it isn't a voice in the mix (the others aren't turned
      * down for it). */
@@ -764,11 +764,16 @@ private:
     uint64_t _loopSinceMs = 0;
     uint64_t _loopToldMs = 0;
     // Noise check: the transmissions that were muted for noise, when the last one was, and
-    // what is left to say to it before it is dropped (an empty one: play the noise)
+    // what is left to say to it (an empty one: play the noise)
     unsigned _noiseStrikes = 0;
     uint64_t _noiseMs = 0;
     bool _noiseUnkeyed = false;
     bool _noiseTelling = false;
+    // It is dropped after that. (If not it is only a warning, and it can be heard and hears 
+    // the others as always.)
+    bool _noiseDropping = false;
+    // The most nodes that were behind it, and the strike that it was last warned for
+    unsigned _noiseBehind = 0, _noiseWarned = 0;
     bool _connectLogged = false;
     bool _noiseTold = false;
     uint64_t _noiseTellingMs = 0;
