@@ -21,7 +21,7 @@ STUB_PID=$!
 
 start_node $HUB AMP_IAX_PORT=4570 AMP_CONTROL_SOCKET=$SOCK \
     AMP_NODE1_NUMBER=999998 AMP_NODE1_PASSWORD=yyy AMP_NODE2_NUMBER=999997 \
-    AMP_NODE1_GREETING="Node 1" \
+    AMP_NODE1_GREETING="Node 1" AMP_NODE1_AMI_HIDE_KEYED=999999 \
     AMP_LINKS_FILE=/tmp/e2e/l0.json AMP_NODE1_LINKS_FILE=/tmp/e2e/l1.json AMP_NODE2_LINKS_FILE=/tmp/e2e/l2.json \
     AMP_ASL_STAT_URL=http://127.0.0.1:8099/uhandler.php AMP_ASL_STAT_INTERVAL_SEC=5 AMP_NODE2_ASL_STAT_URL=OFF \
     AMP_AMI_USERS_FILE=/tmp/e2e/ami.json AMP_AMI_BIND=127.0.0.1:5038
@@ -62,6 +62,34 @@ at 21
 $RX "node 999999 calls" | grep -E "^999998 " && echo "  ok   999999 has 999998" || { echo "  FAIL"; $RX calls; fail; }
 $RX "node 999998 calls" | grep -E "^999999 " && echo "  ok   999998 has 999999" || { echo "  FAIL"; fail; }
 $RX "node 999997 calls" | grep -qE "^99999[89] " && { echo "  FAIL 999997 got it"; fail; } || echo "  ok   999997 isn't part of it"
+echo "==== AMP_NODE1_AMI_HIDE_KEYED: 999998 never shows 999999 as transmitting"
+cat > /tmp/e2e/saw.py <<'PY'
+import socket, sys
+s = socket.create_connection(("127.0.0.1", 5038), timeout=5)
+s.recv(1024)
+def cmd(c):
+    s.sendall((c + " ActionID: x\r\n\r\n").encode())
+    r = ""
+    while not r.endswith("\r\n\r\n"):
+        r += s.recv(4096).decode()
+    return r
+cmd("ACTION: LOGIN\r\nUSERNAME: allmon\r\nSECRET: s3cret\r\nEVENTS: 0\r\n")
+failed = False
+# (node, connected node, transmitting)
+for a in sys.argv[1:]:
+    node, conn, want = a.split(",")
+    r = cmd(f"ACTION: RptStatus\r\nCOMMAND: SawStat\r\nNODE: {node}\r\n")
+    l = [x.split() for x in r.split("\r\n") if x.startswith(f"Conn: {conn} ")]
+    ok = len(l) == 1 and (l[0][2:] == ["0", "-1", "-1"] if want == "hidden" else l[0][2] == want)
+    failed |= not ok
+    print(("  ok   " if ok else "  FAIL ") + f"{node} shows {conn}: {want} {l}")
+sys.exit(1 if failed else 0)
+PY
+at 24.5
+python3 /tmp/e2e/saw.py 999999,1001,1 999998,999999,hidden || fail
+$RX "node 999998 calls" | grep -E "^999999 .* yes " && echo "  ok   the hub's own list still shows it" || { echo "  FAIL"; $RX "node 999998 calls"; fail; }
+at 29.5
+python3 /tmp/e2e/saw.py 999998,1001,1 999998,999999,hidden 999999,999998,1 || fail
 wait $P0 $P1 $P2
 
 python3 - $LOG/rx0.log $LOG/rx1.log $LOG/rx2.log <<'PY' || fail

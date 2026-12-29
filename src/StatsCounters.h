@@ -78,6 +78,8 @@ public:
         unsigned trunkChannel = 0;
         // Muted for an RX timeout
         bool timedOut = false;
+        // ASL's tools (the manager) aren't told that it transmits, nor when it last did
+        bool hideKeyed = false;
         // Not heard in the main channel during a broadcast
         bool broadcastMuted = false;
         // Not heard until it stops transmitting, because it sent DTMF
@@ -95,7 +97,7 @@ public:
                 app == o.app && permanent == o.permanent && talker == o.talker &&
                 trunk == o.trunk && trunkChannel == o.trunkChannel && timedOut == o.timedOut &&
                 broadcastMuted == o.broadcastMuted && dtmfMuted == o.dtmfMuted && noiseMuted == o.noiseMuted &&
-                bridging == o.bridging && report == o.report; }
+                bridging == o.bridging && report == o.report && hideKeyed == o.hideKeyed; }
     };
 
     /**

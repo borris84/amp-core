@@ -1053,6 +1053,7 @@ void Bridge::_publishStatus() {
             l.channel = c.getChannel();
             l.app = c.isAppClient();
             l.permanent = _isPermanentLink(l.name);
+            l.hideKeyed = std::find(_hideKeyed.begin(), _hideKeyed.end(), l.name) != _hideKeyed.end();
             l.talker = c.getInputTalkerId();
             l.trunk = c.isTrunk();
             l.trunkChannel = c.getTrunkChannel();

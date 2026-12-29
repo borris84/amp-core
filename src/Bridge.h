@@ -435,6 +435,17 @@ public:
     void setDtmfLinkNodes(const std::vector<std::string>& nodes) { _dtmfLinkNodes = nodes; }
 
     /**
+     * Connected nodes (or call signs) that never show as transmitting in the manager (AMI) and
+     * the "rpt" commands, ex: a node that only links others together. They are heard as usual.
+     */
+    void setHideKeyed(const std::vector<std::string>& nodes) { 
+        _hideKeyed = nodes; 
+        for (auto& n : _hideKeyed)
+            for (char& c : n)
+                c = (char)toupper((unsigned char)c);
+    }
+
+    /**
      * Nodes (or call signs) that "disconnect all" (ilink 6, *71) leaves connected,
      * though they aren't permanent links: only ilink 1 (or 11) drops them.
      */
@@ -845,6 +856,7 @@ private:
     NodeLists* _lists = nullptr;
     HubActions* _actions = nullptr;
     std::vector<std::string> _dtmfLinkNodes;
+    std::vector<std::string> _hideKeyed;
     std::vector<std::string> _disconnectAllKeep;
     std::vector<std::string> _loopKeep;
     std::function<std::string(bool)> _dtmfArchive;

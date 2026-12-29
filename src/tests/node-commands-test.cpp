@@ -131,6 +131,27 @@ int main(int, const char**) {
         CHECK(r.find("   RPT_TXKEYED=1\n") != string::npos);
     }
 
+    // One that never shows as transmitting to ASL's tools (the hub's own "calls" still says so)
+    {
+        const time_t now = time(nullptr);
+        StatsCounters::NodeStatus s;
+        s.rxKeyed = true;
+        StatsCounters::Link a, b;
+        a.name = "2000"; a.keyed = true; a.keyAt = now - 5; a.unkeyAt = now - 9; a.hideKeyed = true;
+        b.name = "1999"; b.keyed = true; b.keyAt = now - 5; b.unkeyAt = now - 9;
+        s.links = { a, b };
+        const string saw = NodeCommands::formatSawStat("61057", s, now);
+        CHECK(saw.find("Conn: 2000 0 -1 -1\n") != string::npos);
+        CHECK(saw.find("Conn: 1999 1 5 9\n") != string::npos);
+        const string x = NodeCommands::formatXStat("61057", s, now);
+        CHECK(x.find("Conn: 2000 ") != string::npos);
+        CHECK(x.find("RPT_ALINKS=2,2000TU,1999TK\n") != string::npos);
+        CHECK(x.find("RPT_RXKEYED=1\n") != string::npos);
+        const string calls = NodeCommands::formatCalls(s, now);
+        const size_t at = calls.find("\n2000 ");
+        CHECK(at != string::npos && calls.substr(at + 1, calls.find('\n', at + 1) - at).find(" yes ") != string::npos);
+    }
+
     // LINKS has the nodes behind the links as well (each once), ALINKS doesn't
     {
         StatsCounters::NodeStatus s;

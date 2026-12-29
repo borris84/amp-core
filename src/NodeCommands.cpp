@@ -396,6 +396,11 @@ static StatsCounters::NodeStatus aslView(const StatsCounters::NodeStatus& in) {
     StatsCounters::NodeStatus st = in;
     st.links.erase(std::remove_if(st.links.begin(), st.links.end(), 
         [](const StatsCounters::Link& l) { return l.trunkChannel > 0; }), st.links.end());
+    for (auto& l : st.links)
+        if (l.hideKeyed) {
+            l.keyed = false;
+            l.keyAt = l.unkeyAt = 0;
+        }
     return st;
 }
 
