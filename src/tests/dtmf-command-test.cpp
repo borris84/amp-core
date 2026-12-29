@@ -52,7 +52,7 @@ struct Bus : public MessageConsumer {
             memcpy(heard.data(), m.body(), m.size());
         }
         else if (m.getType() == Message::Type::TTS_REQ)
-            said += to_string(m.getSourceCallId()) + ":" + ((const PayloadTTS*)m.body())->req + "|", said_n++, lastSaid = said;
+            said += to_string(m.getSourceCallId()) + ":" + ((const PayloadTTS*)m.body())->req + "|", said_n++, asked++, lastSaid = said;
         else if (m.isSignal(Message::SignalType::CALL_NODE))
             called += string(((const PayloadCall*)m.body())->targetNumber) + " ";
         else if (m.isSignal(Message::SignalType::DROP_CALL))
@@ -60,7 +60,7 @@ struct Bus : public MessageConsumer {
     }
     string digits, tones, called, dropped, said;
     string ends;
-    int said_n = 0;
+    int said_n = 0, asked = 0;
     // What the radio transmits in this tick
     vector<int16_t> heard;
 };
@@ -118,8 +118,18 @@ int main(int, const char**) {
         }
     };
     auto tick = [&]() { clock.us += 20000; bridge.audioRateTick(clock.time()); };
+    // The speech for the radio (its call came up first) is there in the next second, if that is on
+    bool answer = false;
     auto wait = [&](int sec) {
-        for (int i = 0; i < sec; i++) { tick(); clock.us += 980000; bridge.oneSecTick(); }
+        for (int i = 0; i < sec; i++) { 
+            tick(); clock.us += 980000; bridge.oneSecTick(); 
+            for (; answer && bus.asked > 0; bus.asked--) {
+                MessageEmpty m(Message::Type::TTS_END, 0, 0, clock.time());
+                m.setSource(20, 1);
+                m.setDest(BRIDGE, 0x10000);
+                bridge.consume(m);
+            }
+        }
     };
     auto next = [&]() { bus.digits = bus.tones = bus.called = bus.dropped = ""; };
 
@@ -384,6 +394,7 @@ int main(int, const char**) {
             bridge.consume(m);
         };
         bridge.setRadioSpeech({ .on = true });
+        answer = true;
         start(NET, 24, "506317", true);
         list(24, "T506311"); wait(60); quiet();
         list(24, "T506311,T523790"); wait(20);
@@ -480,7 +491,37 @@ int main(int, const char**) {
         news("47000 CONNECTED,47000,49005"); news("47000 CONNECTED,47000"); news("47000"); news(""); 
         news("47000 CONNECTED,47000,<b>"); wait(20);
         CHECK(bus.said_n == 0);
+        // A link comes up or goes away: what still waits to be said isn't said any more
+        for (const bool hold : { false, true })
+            for (const bool up : { true, false }) {
+                bridge.setRadioSpeech({ .on = true, .network = true, .hold = hold });
+                list(27, "T47000"); wait(40); quiet();
+                // (three at a time, or they are only counted)
+                answer = false;
+                list(27, "T47000,T50001,T50002,T50003"); wait(4);
+                list(27, "T47000,T50001,T50002,T50003,T50004,T50005"); wait(4);
+                CHECK(bus.said_n == 1 && said("5 0 0 0 1 connected"));
+                // (and one that isn't said yet)
+                list(27, "T47000,T50001,T50002,T50003,T50004,T50005,T50006"); wait(1);
+                if (up)
+                    start(NET, 28, "46500", false);
+                else
+                    end(28, "46500");
+                answer = true;
+                wait(20);
+                CHECK(bus.said_n == 2 && said(up ? "Node 4 6 5 0 0 connected." : "Node 4 6 5 0 0 disconnected."));
+                // What comes after it is said
+                list(27, "T47000,T50001,T50002,T50003,T50004,T50005,T50006,T50007"); wait(6);
+                CHECK(bus.said_n == 3 && said("5 0 0 0 7 connected"));
+            }
+        bridge.setRadioSpeech({ .on = true, .network = true });
+        list(27, "T47000"); wait(40); quiet();
+        // All of them are said, one after the other, if no link changes
+        list(27, "T47000,T50001,T50002,T50003"); wait(4);
+        list(27, "T47000,T50001,T50002,T50003,T50004,T50005"); wait(12);
+        CHECK(bus.said_n == 5);
         end(27, "46000"); wait(20); quiet();
+        answer = false;
         bridge.setRadioSpeech({ .on = true, .all = false });
     }
 
@@ -615,6 +656,23 @@ int main(int, const char**) {
         bus.ends.clear(); speak(10); ticks(60, { TALKER }); unkey(TALKER); ticks(100, {});
         CHECK(bus.ends == "unkeyed ");
         end(35, "44100"); ticks(200, {}); speak(0); ticks(100, {});
+    }
+
+    // News: the next is asked for just before the one that is played ends, not sooner
+    {
+        for (int i = 0; i < 60; i++) speak(0);
+        settle(); quiet();
+        for (unsigned i = 0; i < CALLS; i++)
+            for (const char* text : { "One.", "Two." })
+                if (space[i].isActive())
+                    space[i].sayNews(text);
+        run(2, false);
+        CHECK(bus.said_n == 1 && said("One."));
+        speak(60); run(20, false);
+        CHECK(bus.said_n == 1);
+        run(25, false);
+        CHECK(bus.said_n == 2 && said("Two.") && speechHigh > 5000);
+        speak(0); settle(); quiet();
     }
 
     // (nothing that was asked for before is on its way any more)

@@ -752,6 +752,7 @@ private:
     std::string _farParent(const std::string& node, uint64_t now) const;
     std::string _farPlace(const std::string& parent, const std::string& link, bool came) const;
     void _farSay(const std::string& text);
+    void _farDrop();
     std::string _farName(const std::string& node) const;
     struct FarLink { std::string node; uint64_t startMs = 0, listMs = 0; bool settled = false; };
     struct FarNode { 

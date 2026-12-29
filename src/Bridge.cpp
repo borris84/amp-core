@@ -646,6 +646,8 @@ void Bridge::consume(const Message& msg) {
             // who may have commanded this connection (if announcements are on)
             const bool forRadio = _radioSpeech.on && _radioSpeech.all && msg.getSourceBusId() == _networkDestLineId &&
                 !payload.backdoor && !payload.trunk;
+            if (forRadio)
+                _farDrop();
             string prompt = sayNode(payload.remoteNumber, payload.appClient ? "User " : "Node ");
             prompt += " connected.";
             
@@ -703,6 +705,8 @@ void Bridge::consume(const Message& msg) {
 
         // Announce the dropped connection to all of the *other* active calls
         // (if announcements are on)
+        if (forRadio)
+            _farDrop();
         string prompt = sayNode(payload.remoteNumber, "Node ");
         prompt += " disconnected.";
         

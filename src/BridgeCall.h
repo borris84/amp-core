@@ -284,6 +284,14 @@ public:
      */
     void sayMessage(const std::string& text);
 
+    /**
+     * News about the nodes behind the links, for this node's own radio. It waits as text until 
+     * what is before it has been said, so that what waits can still be dropped.
+     */
+    void sayNews(const std::string& text);
+    /** Drops the news that waits (not what is being said). @returns How many */
+    unsigned dropNews();
+
     void requestTTS(const char* prompt, unsigned preSilenceMs = 0, 
         unsigned postSilenceMs = 0);
 
@@ -471,7 +479,9 @@ private:
     unsigned _commandToneHz = 0;
     // The radio speaks: what waits to be said, and how loud what is said now is (it is 
     // ducked while someone talks)
-    std::deque<std::string> _sayWaiting;
+    struct Waiting { std::string text; bool news = false; };
+    std::deque<Waiting> _sayWaiting;
+    void _sayLater(const std::string& text, bool news);
     // When speech was asked for last
     uint64_t _ttsAskedMs = 0;
     unsigned _messagesWaiting() const;

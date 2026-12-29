@@ -498,7 +498,28 @@ void Bridge::_farSay(const string& text) {
     if (_linkAnnouncements)
         for (unsigned i = 0; i < _calls.size(); i++)
             if (_calls[i].isActive() && _calls[i].isNormal() && _calls[i]._isRadio())
-                _calls[i].requestTTS(text.c_str());
+                _calls[i].sayNews(text);
+}
+
+/** 
+ * One of our own links came up or went away: what waits to be said about the nodes behind 
+ * the links is old news. On a busy network it could go on for minutes.
+ */
+void Bridge::_farDrop() {
+    unsigned n = _farCame.size() + _farGone.size();
+    // (where they are is still wanted, for when they leave)
+    for (const FarNews& c : _farCame) {
+        auto f = _farNodes.find(c.node);
+        if (f != _farNodes.end() && f->second.parent.empty())
+            f->second.parent = _farParent(c.node, _clock.timeMs());
+    }
+    _farCame.clear();
+    _farGone.clear();
+    for (unsigned i = 0; i < _calls.size(); i++)
+        if (_calls[i].isActive())
+            n += _calls[i].dropNews();
+    if (n > 0)
+        _log.info("Speech: %u announcement%s about nodes behind the links dropped", n, n == 1 ? "" : "s");
 }
 
 void Bridge::_loopCheckTick() {

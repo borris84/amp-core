@@ -1034,12 +1034,17 @@ bool BridgeCall::_isSpeakingRadio() const {
 // The most that waits to be said (the oldest goes first), and how many of them can be
 // text messages
 #define MAX_SAY_WAITING (10)
+// The same for news, if speech doesn't wait until nobody transmits
+#define MAX_NEWS_WAITING (100)
+// The next is asked for when this much is left of the one before, so that the radio 
+// doesn't unkey between them (20 ms each)
+#define SAY_NEXT_FRAMES (25)
 #define MAX_MESSAGES_WAITING (3)
 #define MESSAGE_START "Message from "
 
 unsigned BridgeCall::_messagesWaiting() const {
     return std::count_if(_sayWaiting.begin(), _sayWaiting.end(), 
-        [](const string& s) { return s.starts_with(MESSAGE_START); });
+        [](const Waiting& w) { return w.text.starts_with(MESSAGE_START); });
 }
 
 void BridgeCall::sayMessage(const string& text) {
@@ -1049,7 +1054,22 @@ void BridgeCall::sayMessage(const string& text) {
         _log->info("Too many text messages at once: this one isn't read");
         return;
     }
-    _sayWaiting.push_back(text);
+    _sayWaiting.push_back({ text });
+}
+
+void BridgeCall::_sayLater(const string& text, bool news) {
+    if (_sayWaiting.size() >= (_bridge->_radioSpeech.hold ? MAX_SAY_WAITING : MAX_NEWS_WAITING))
+        _sayWaiting.pop_front();
+    _sayWaiting.push_back({ text, news });
+}
+
+void BridgeCall::sayNews(const string& text) {
+    if (_isSpeakingRadio())
+        _sayLater(text, true);
+}
+
+unsigned BridgeCall::dropNews() {
+    return std::erase_if(_sayWaiting, [](const Waiting& w) { return w.news; });
 }
 
 void BridgeCall::_sayTick() {
@@ -1063,9 +1083,10 @@ void BridgeCall::_sayTick() {
     if (_ttsOutstanding > 0 && _clock->timeMs() > _ttsAskedMs + SAY_MAX_WAIT_MS)
         _ttsOutstanding = _ttsDiscard = 0;
     // One at a time, so that the ones after it wait again if someone transmits
-    if (_ttsOutstanding > 0 || !_playQueue.empty() || _bridge->_speechMustWait())
+    if (_ttsOutstanding > 0 || _playQueue.size() > (_bridge->_radioSpeech.hold ? 0 : SAY_NEXT_FRAMES) || 
+        _bridge->_speechMustWait())
         return;
-    const string text = _sayWaiting.front();
+    const string text = _sayWaiting.front().text;
     _sayWaiting.pop_front();
     _requestTTS(Message::Type::TTS_REQ, text.c_str(), 0, 0);
 }
@@ -2329,9 +2350,7 @@ void BridgeCall::requestTTS(const char* prompt,
         preSilenceMs = std::max(preSilenceMs, _bridge->_parrotSpeakDelayMs);
     // The radio's speech can wait until nobody transmits
     if (_isSpeakingRadio() && _bridge->_radioSpeech.hold) {
-        if (_sayWaiting.size() >= MAX_SAY_WAITING)
-            _sayWaiting.pop_front();
-        _sayWaiting.push_back(prompt);
+        _sayLater(prompt, false);
         return;
     }
     _requestTTS(Message::Type::TTS_REQ, prompt, preSilenceMs, postSilenceMs);
