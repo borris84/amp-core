@@ -1783,6 +1783,25 @@ void LineIAX2::_processFullFrame(const uint8_t* potentiallyDangerousBuf,
     }
 }
 
+// The reason that a peer gives with a HANGUP or a REJECT, for the log: 
+// " (Call ended, code 16)", or nothing when there is none.
+static std::string causeOf(const IAX2FrameFull& frame) {
+    char cause[256] = { 0 };
+    uint8_t code = 0;
+    const bool haveCause = frame.getIE_str(IEType::IAX2_IE_CAUSE, cause, sizeof(cause)) &&
+        cause[0] != 0;
+    const bool haveCode = frame.getIE_raw(IEType::IAX2_IE_CAUSECODE, &code, 1) == 1;
+    if (!haveCause && !haveCode)
+        return "";
+    std::string text = " (";
+    // (it comes from outside: only plain text, and not too long)
+    for (const char* c = cause; haveCause && *c != 0 && text.size() < 82; c++)
+        text += *c >= 32 && *c < 127 ? *c : '?';
+    if (haveCode)
+        text += (haveCause ? ", code " : "code ") + std::to_string(code);
+    return text + ")";
+}
+
 void LineIAX2::_processFullFrameInCall(const IAX2FrameFull& frame, Call& call, 
     uint32_t rxStampMs) {
 
@@ -1914,23 +1933,16 @@ void LineIAX2::_processFullFrameInCall(const IAX2FrameFull& frame, Call& call,
 
         // A re-transmit is a legit reason to have a low sequence number
         if (frame.isRetransmit()) {
-            // Apparently it's normal for a CALLTOKEN to have the retransmit flag on.
-            if (!frame.isTypeClass(IAX2_TYPE_IAX, IAX2_SUBCLASS_IAX_CALLTOKEN)) {
-                // Do nothing
-            } else {
-                // ACK again with the same timestamp and no change to expected sequence number.
-                // Hopefully this satisfies the peer. 
-                if (frame.isNoACKRequired()) {
-                    // Do nothing
-                } else {
-                    // Being more aggressive and sending an ACK unless we are sure 
-                    // it's not needed.
-                    _sendACK(frame.getTimeStamp(), call);   
-                    // Display to help improve the list of ack/noack cases
-                    if (!frame.isACKRequired()) {
-                        _log.info("Sent ACK, but not sure if required: %d/%d",
-                            (int)frame.getType(), (int)frame.getSubclass());
-                    }
+            // The peer didn't get our ACK: ACK again with the same timestamp and 
+            // no change to the expected sequence number. (Apparently it's normal 
+            // for a CALLTOKEN to have the retransmit flag on.)
+            if (!frame.isTypeClass(IAX2_TYPE_IAX, IAX2_SUBCLASS_IAX_CALLTOKEN) &&
+                !frame.isNoACKRequired()) {
+                _sendACK(frame.getTimeStamp(), call);   
+                // Display to help improve the list of ack/noack cases
+                if (!frame.isACKRequired()) {
+                    _log.info("Sent ACK, but not sure if required: %d/%d",
+                        (int)frame.getType(), (int)frame.getSubclass());
                 }
             }
         }
@@ -2074,7 +2086,7 @@ void LineIAX2::_processFullFrameInCall(const IAX2FrameFull& frame, Call& call,
     } 
     // REJECT
     else if (frame.getType() == 6 && frame.getSubclass() == 6) {
-        _log.info("Call %u got REJECT", call.localCallId);
+        _log.info("Call %u got REJECT%s", call.localCallId, causeOf(frame).c_str());
         _hangupCall(call);
     } 
     // ACCEPT (i.e. we are the caller)
@@ -2479,7 +2491,7 @@ void LineIAX2::_processFullFrameInCall(const IAX2FrameFull& frame, Call& call,
     }
     // HANGUP
     else if (frame.isTypeClass(FrameType::IAX2_TYPE_IAX, IAXSubclass::IAX2_SUBCLASS_IAX_HANGUP)) {
-        _log.info("Call %u got HANGUP", call.localCallId); 
+        _log.info("Call %u got HANGUP%s", call.localCallId, causeOf(frame).c_str()); 
         call.setState(Call::State::STATE_TERMINATE_REQUESTED);
     }
     // COMFORT NOISE
@@ -3150,6 +3162,25 @@ void LineIAX2::_progressCallee(Call& call) {
                     (c.state == Call::State::STATE_LINKED || c.state == Call::State::STATE_UP) &&
                     who == c.remoteNumber.c_str() && node == c.localNumber.c_str();
             });
+        }
+
+        // The same for a node that calls again without having hung up (ex: a SharkRF
+        // M1KE that gave up on its call). Only from the same address, so that 
+        // nobody else can end a node's call by using its number. Not for apps: one 
+        // person can have two of them on the same network.
+        else if (call.side == Call::Side::SIDE_CALLED && !call.appClient && !call.trunk) {
+            const Call& now = call;
+            const unsigned dropped = _dropIf([&now](const Call& c) {
+                return c.localCallId != now.localCallId && c.side == Call::Side::SIDE_CALLED &&
+                    !c.appClient && !c.localUser && !c.trunk &&
+                    (c.state == Call::State::STATE_LINKED || c.state == Call::State::STATE_UP) &&
+                    c.remoteNumber == now.remoteNumber.c_str() && 
+                    c.localNumber == now.localNumber.c_str() &&
+                    c.isPeerAddr((const sockaddr&)now.peerAddr);
+            });
+            if (dropped)
+                _log.info("Node %s called %s again, its earlier call was still up", 
+                    call.remoteNumber.c_str(), call.localNumber.c_str());
         }
 
         // Send the ACCEPT message

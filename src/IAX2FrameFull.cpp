@@ -67,42 +67,32 @@ bool IAX2FrameFull::isNoACKRequired() const {
 /**
     When the following messages are received, an ACK MUST be sent in
     return: NEW, HANGUP, REJECT, ACCEPT, PONG, AUTHREP, REGREL, REGACK,
-    REGREJ, TXREL.  ACKs SHOULD not be expected by any peer and their
-    purpose is purely to force the transport layer to be up to date.
+    REGREJ, TXREL.  
+
+    Everything that isn't an IAX control message (text, key/unkey, answer, 
+    DTMF, full voice frames, ...) has no reply that would confirm it, so it
+    gets an ACK too, as Asterisk does. Without one, the peer only hears that
+    it arrived when we happen to send something else. A SharkRF M1KE sends its
+    link list ("L ...") again every 500 ms and, after 5 s, calls again.
 */
 bool IAX2FrameFull::isACKRequired() const {
+    if (getType() != FrameType::IAX2_TYPE_IAX)
+        return true;
     return 
         // NEW
-        (getType() == 6 && getSubclass() == 1) ||
-        // HANGUP
-        (getType() == 6 && getSubclass() == 5) ||
-        // REJECT
-        (getType() == 6 && getSubclass() == 6) ||
-        // ACCEPT
-        (getType() == 6 && getSubclass() == 7) ||
-        // LAGRP
-        (getType() == 6 && getSubclass() == 12) ||
+        getSubclass() == 1 ||
         // PONG
-        (getType() == 6 && getSubclass() == 3) ||
+        getSubclass() == 3 ||
+        // HANGUP
+        getSubclass() == 5 ||
+        // REJECT
+        getSubclass() == 6 ||
+        // ACCEPT
+        getSubclass() == 7 ||
         // AUTHREP
-        (getType() == 6 && getSubclass() == 9);
-        // ANSWER
-        //(getType() == 4 && getSubclass() == 4) ||
-        // KEY
-        //(getType() == 4 && getSubclass() == 12) ||
-        // UNKEY
-        //(getType() == 4 && getSubclass() == 13) ||
-        // STOP_SOUNDS
-        //(getType() == 4 && getSubclass() == 255) ||
-        // TEXT
-        //(getType() == 7 && getSubclass() == 0) ||
-        // COMFORT
-        //(getType() == 10 ) ||
-        // VOICE
-        //(getType() == 2) ||
-        // DTMF
-        //(getType() == 1) ||
-        //(getType() == 12);
+        getSubclass() == 9 ||
+        // LAGRP
+        getSubclass() == 12;
 }
 
 // See RFC Section 7
