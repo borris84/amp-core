@@ -229,7 +229,9 @@ string SpeechService::cleanText(const string& text) {
         if (first)
             break;
     }
-    return r;
+    // A comma right before the end of a sentence (ex: "node 2 0 0 0,."): DECtalk says "comma"
+    static const regex COMMA(",+([.:;!?])");
+    return regex_replace(r, COMMA, "$1");
 }
 
 /** 

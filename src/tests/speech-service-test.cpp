@@ -56,6 +56,9 @@ int main(int, const char**) {
     CHECK(d.on && d.engine == "tgsb" && d.accent == "en-gb" && d.voice == "" && d.rate == 500 && d.pitch == 50 && d.level == -20);
 
     CHECK(S::cleanText("[:rate 600]a\nb<c>") == " :rate 600 a b c ");
+    // DECtalk would say "comma"
+    CHECK(S::cleanText("Command mode, W 6 E K, node 2 0 0 0,.") == "Command mode, W 6 E K, node 2 0 0 0.");
+    CHECK(S::cleanText("from A, node 2,: hi, you") == "from A, node 2: hi, you");
     // DECtalk's own commands: only those for the voice, written out
     CHECK(S::cleanInit("[:np][:dv ap 90 pr 180] [:RA 200 :vol set 50]") == "[:np][:dv ap 90 pr 180][:rate 200][:volume set 50]");
     CHECK(S::checkInit("[:np][:dv ap 90, pr 180]") == "" && S::checkInit("  ") == "" && S::checkInit("") == "");
