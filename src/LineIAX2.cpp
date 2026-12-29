@@ -1468,39 +1468,44 @@ void LineIAX2::_processFullFrame(const uint8_t* potentiallyDangerousBuf,
             // and send it back to the peer.
             else {
 
-                // Respond back per the specification
+                // Only a POKE that was forwarded to us (it has a "target address 2")
+                // gets the extensions below.
+                char target2[129];
+                const bool forwarded = 
+                    frame.getIE_str(IEType::IAX2_IE_TARGET_ADDR2, target2, 129);
+
+                // Respond back per the specification, the same as Asterisk: the 
+                // caller's call ID comes back to it and there is nothing after the
+                // header. (Transceive, the Mac app, only takes a PONG of exactly 12
+                // bytes. With anything else a node can't be called.)
                 IAX2FrameFull pong;
                 pong.setHeader(
-                    // Call IDs unused
-                    0, 0,
+                    forwarded ? 0 : 1, forwarded ? 0 : frame.getSourceCallId(),
                     // Echo back time 
                     frame.getTimeStamp(), 
-                    // SEQ UNUSED
-                    0, 0, 
+                    0, forwarded ? 0 : 1, 
                     FrameType::IAX2_TYPE_IAX, 
                     IAXSubclass::IAX2_SUBCLASS_IAX_PONG);
                 
-                // Send back the "apparent address" to help the peer figure 
-                // out how they are perceived to the outside world.
-                //
-                // We're not using the RFC-defined format for this IE.
-                // See https://datatracker.ietf.org/doc/html/rfc5456#section-8.6.17 for
-                // notes on the format of the APPARENT ADDR information element.
-                // Instead, we are doing ADDR:PORT as a string.
-                //
-                // NOTE: The use of this IE in the PONG message is not in the RFC but
-                // we are adding it as part of the firewall/CGNAT mitigation strategy.
-                char sourceAddrAndPort[128];
-                formatIPAddrAndPort(peerAddr, sourceAddrAndPort, 128);
-                pong.addIE_str(IEType::IAX2_IE_APPARENT_ADDR, sourceAddrAndPort);
+                if (forwarded) {
+                    // Send back the "apparent address" to help the peer figure 
+                    // out how they are perceived to the outside world.
+                    //
+                    // We're not using the RFC-defined format for this IE.
+                    // See https://datatracker.ietf.org/doc/html/rfc5456#section-8.6.17 for
+                    // notes on the format of the APPARENT ADDR information element.
+                    // Instead, we are doing ADDR:PORT as a string.
+                    //
+                    // NOTE: The use of this IE in the PONG message is not in the RFC but
+                    // we are adding it as part of the firewall/CGNAT mitigation strategy.
+                    char sourceAddrAndPort[128];
+                    formatIPAddrAndPort(peerAddr, sourceAddrAndPort, 128);
+                    pong.addIE_str(IEType::IAX2_IE_APPARENT_ADDR, sourceAddrAndPort);
 
-                // If the POKE request has a "target address 2" in it then 
-                // we use that to set the target address on the PONG. This has 
-                // the effect of forwarding the PONG another hop.
-                char target2[129];
-                if (frame.getIE_str(IEType::IAX2_IE_TARGET_ADDR2, target2, 129)) {
+                    // The "target address 2" becomes the target address of the 
+                    // PONG: the address of the original POKE requestor. This has 
+                    // the effect of forwarding the PONG another hop.
                     //_log.info("POKE had target address 2 [%s]", target2);
-                    // Include the address of the original POKE requestor
                     pong.addIE_str(IEType::IAX2_IE_TARGET_ADDR, target2);
                 }
 
