@@ -253,6 +253,13 @@ public:
     void setParrotListenStream(bool on) { _parrotListenStream = on; }
 
     /**
+     * Does this call have anything to do with the others? Not a parrot caller (unless it's a
+     * conference parrot) or one in a program: they are alone. (See 
+     * LineIAX2::setLinkListAllowed().)
+     */
+    bool isWithOthers(unsigned lineId, unsigned callId) const;
+
+    /**
      * What the parrot says after a successful network test. {ms} is replaced by
      * the ping time in milliseconds. Empty: the default
      * ("Network test succeeded. Ping time {ms} milliseconds.").

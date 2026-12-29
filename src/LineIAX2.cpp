@@ -3748,7 +3748,9 @@ void LineIAX2::oneSecTick() {
         size_t h = 0;
         auto mix = [&h](const std::string& s) { h = h * 1000003 + std::hash<std::string>()(s); };
         _visitActiveCallsIf(
-            [&mix](const Call& call) {
+            [this, &mix](const Call& call) {
+                if (_linkListAllowed)
+                    mix(_linkListAllowed(call.localCallId) ? "+" : "-");
                 mix(call.remoteNumber.c_str());
                 mix(call.localNumber.c_str());
                 mix(call.linkList);
@@ -4263,6 +4265,7 @@ void LineIAX2::Call::sendLinkList(Clock& clock, LineIAX2& line, bool onlyIfChang
     // goes to, or this node, and each node once.
     LinkListBuilder list({ remoteNumber.c_str(), localNumber.c_str() });
     std::vector<const Call*> links;
+    const bool allowed = !line._linkListAllowed || line._linkListAllowed(localCallId);
     line._visitActiveCallsIf(
         // Visitor
         [&list, &links](const Call& call) {
@@ -4274,8 +4277,8 @@ void LineIAX2::Call::sendLinkList(Clock& clock, LineIAX2& line, bool onlyIfChang
         // port, and not the channel calls between hubs). A call to a back door
         // number only hears of the others on that number; the node's other
         // calls hear of those as their own links.
-        [this, &line](const Call& call) {
-            if (call.localCallId == localCallId || call.trunkChannel != 0)
+        [this, &line, allowed](const Call& call) {
+            if (!allowed || call.localCallId == localCallId || call.trunkChannel != 0)
                 return false;
             if (backdoor)
                 return call.localNumber == localNumber;

@@ -26,7 +26,15 @@ lead = 0
 while runs and runs[0][0] == "_":
     lead += runs.pop(0)[1]
 # A blip of under 100 ms (a frame or so that looks like the other thing) is nothing
-runs = [("_" if k in "ST" and ms < 100 else k, ms) for k, ms in runs]
+joined = []
+for k, ms in runs:
+    k = "_" if k in "ST" and ms < 100 else k
+    # (a few in a row are one quiet moment)
+    if joined and joined[-1][0] == k == "_":
+        joined[-1] = (k, joined[-1][1] + ms)
+    else:
+        joined.append((k, ms))
+runs = joined
 # Quiet shorter than 600 ms between two bits of speech is part of the speech
 merged = []
 for i, (k, ms) in enumerate(runs):

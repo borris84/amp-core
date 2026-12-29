@@ -1431,6 +1431,16 @@ void Bridge::_channelsOneSecTick() {
     }
 }
 
+bool Bridge::isWithOthers(unsigned lineId, unsigned callId) const {
+    for (unsigned i = 0; i < _calls.size(); i++) {
+        const BridgeCall& c = _calls[i];
+        if (c.isActive() && c._lineId == lineId && c._callId == callId)
+            return c.isNormal() || c.isListen() || 
+                (_parrotConference && c._mode != BridgeCall::Mode::PROGRAM);
+    }
+    return false;
+}
+
 void Bridge::tenSecTick() {
 
     // #### TODO: REVIEW getConnectedNodes() and eliminate some redundancy

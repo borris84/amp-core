@@ -356,6 +356,11 @@ public:
      * themselves turn it off.
      */
     void setLinkReports(bool on) { _linkReports = on; }
+    /**
+     * Which calls are told of the others (by local call ID, asked each time). The rest get an 
+     * empty list. Not set: all of them.
+     */
+    void setLinkListAllowed(std::function<bool(unsigned)> allowed) { _linkListAllowed = std::move(allowed); }
     /** 
      * Tell the links about the ones that come and go, and pass on what they say about theirs, 
      * as app_rpt does ("T" texts: CONNECTED and REMDISC). Off by default. 
@@ -775,6 +780,7 @@ private:
     std::string _regSalt;
     static bool _isLoopback(const sockaddr& a);
     bool _linkReports = true;
+    std::function<bool(unsigned)> _linkListAllowed;
     bool _linkTelemetry = false;
     // Those that were sent lately, so none goes round in a loop
     std::map<std::string, uint32_t> _telemetrySent;
