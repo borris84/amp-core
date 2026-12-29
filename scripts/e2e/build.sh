@@ -31,7 +31,7 @@ build() {  # name dir builddir target [extra cmake args]
 }
 build hub $W/hub $W/hub-build "amp-hub piper_voice"
 build parrot $W/parrot $W/parrot-build asl-parrot
-[ -d /server ] && build server $W/server $W/server-build "amp-server amp-server-rx amp-server-tgsb"
+[ -d /server ] && build server $W/server $W/server-build "amp-server amp-server-rx amp-server-tgsb amp-server-kanti"
 # A hub without the Opus FEC branch, for the opus-fec suite
 build hub-nofec $W/hub $W/hub-build-nofec amp-hub -DCMAKE_CXX_FLAGS=-DAMP_DISABLE_OPUS_FEC
 

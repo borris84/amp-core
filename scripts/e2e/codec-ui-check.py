@@ -195,7 +195,7 @@ async def main():
                 vals = f"{sp}.map(e => e.type == 'checkbox' ? e.checked : e.value).join(',')"
                 check(await p.js(vals) == "false,all,node,false,9,false,espeak,en-gb,,220,50,0", "speech: off, eSpeak, British: " + await p.js(vals))
                 names = "[...document.getElementById('config_speechEngine').options].map(o => o.text).join(',')"
-                check(await p.js(names) == "eSpeak NG,TGSpeechBox,DECtalk (not installed)", "the engines: " + await p.js(names))
+                check(await p.js(names) == "eSpeak NG,TGSpeechBox,Kanti Tiny,DECtalk (not installed)", "the engines: " + await p.js(names))
                 listen = "(async () => { await speechListen(); return [document.getElementById('speech-status').textContent, speechAudio ? speechAudio.duration > 0.5 : ''].join('|'); })()"
                 r = await p.js(listen)
                 # (the test's browser may not play without a real click)

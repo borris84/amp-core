@@ -348,12 +348,51 @@ static void courtesyTest(Log& log) {
     CHECK(radio.ms() == 0); CHECK(bus.take() == "Pp");
     play(1000); ended(true, true); run(1500); CHECK(near(1000));
     // Our own transmission still waits, and has its tone if speech was going on at its end
-    fresh(); cos(true); play(1000); cos(false); play(40); ended(true, true); run(80);
+    fresh(); cos(true); play(1000); cos(false); play(40); ended(true, true); run(40);
     CHECK(radio.ms() == 0); run(1500); CHECK(near(500));
     fresh(); cos(true); play(1000); cos(false); play(40); ended(false, false); run(1500);
     CHECK(near(500));
     fresh(); cos(true); play(1000); cos(false); play(1000); ended(false, false); run(1500);
     CHECK(radio.ms() == 0);
+
+    // Someone else goes on talking: our own tone is there all the same, over it, after the 
+    // delay (100 ms) and at its level. Theirs comes when they stop.
+    auto talk = [&](unsigned ms, int16_t value) {
+        vector<int16_t> pcm(960, value);
+        for (unsigned i = 0; i < ms; i += 20) {
+            radio.consume(MessageWrapper(Message::Type::AUDIO, CODECType::IAX2_CODEC_PCM_48K, 1920, 
+                (const uint8_t*)pcm.data(), 0, clock.time()));
+            run(20);
+        }
+    };
+    fresh(); cos(true); talk(1000, 100); radio.clear(); cos(false); talk(1000, 100);
+    CHECK(radio.ms() == 1000);
+    CHECK(radio.level(500, 0, 80) < 20 && radio.level(500, 320, 1000) < 20);
+    CHECK(fabs(radio.level(500, 120, 280) - 2048) < 60);
+    CHECK(radio.pcmOut[48 * 50] == 100 && radio.pcmOut[48 * 500] == 100);
+    radio.clear(); ended(true, true); run(1500); CHECK(near(1000)); CHECK(bus.take() == "Pp");
+    // They start to talk while it waits, or while it plays: it stays, once
+    for (unsigned wait : { 40, 180 }) {
+        fresh(); cos(true); run(300); cos(false); run(wait); talk(1000, 0); 
+        CHECK(near(500) || abs(radio.level(500, 0, 2000) * radio.ms() / 2048 - 200) < 20);
+        radio.clear(); run(1500); CHECK(near(1000)); CHECK(bus.take() == "Pp");
+    }
+    // They stop while it plays: the rest of it follows without a gap, and it's the only one
+    for (bool said : { false, true }) {
+        fresh(); cos(true); talk(300, 0); cos(false); radio.clear(); talk(180, 0); 
+        if (said) ended(true, true);
+        run(1500);
+        CHECK(abs(radio.ms() - 300) <= 20);
+        CHECK(fabs(radio.level(500, 120, 280) - 2048) < 60);
+        CHECK(radio.level(1000, 0, 2000) < 60);
+        CHECK(bus.take() == "Pp");
+    }
+    // Over speech too; and keyed again while it waits, there is only the one after that
+    fresh(); cos(true); talk(300, 0); radio.clear(); cos(false); talk(1000, 0); ended(false, false); run(1500);
+    CHECK(fabs(radio.level(500, 120, 280) - 2048) < 60 && radio.ms() == 1000);
+    fresh(); cos(true); talk(300, 0); radio.clear(); cos(false); talk(60, 0); cos(true); talk(400, 0);
+    CHECK(radio.peak(0, 2000) == 0);
+    cos(false); talk(400, 0); CHECK(fabs(radio.level(500, 580, 740) - 2048) < 60);
 
     // Duplex: what is received is played too. One tone, for our own transmission
     fresh(); cos(true); play(1000); cos(false); play(40); run(1500);

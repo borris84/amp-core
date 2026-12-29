@@ -270,6 +270,7 @@ protected:
     void _signalClose();
 
     bool _isPlaying() const { return _playState == PlayState::STATE_COURTESY_PLAYING || 
+        (_playState == PlayState::STATE_OWN_TONE && _ownToneSounds()) ||
         _playState == PlayState::STATE_TONE_PLAYING ||
         _playState == PlayState::STATE_PLAYING; }
 
@@ -367,9 +368,15 @@ private:
         return !_isLinked() ? COURTESY_UNLINKED : 
             _listenerCounter && _listenerCounter() == 0 ? COURTESY_MONITOR : COURTESY_LOCAL;
     }
-    bool _isCourtesyPending() const;
     void _courtesyAfterPlay(bool unkeyed = false);
     void _courtesyAfterCos();
+    /** The own tone is due (or was started and isn't finished) */
+    bool _ownToneSounds() const { return _ownTone && (int32_t)(_clock.time() - _ownToneDueMs) >= 0; }
+    /** Adds the next part of the own tone to a block. */
+    void _addOwnTone(int16_t* pcm48k, unsigned frameLen);
+    float _toneSample();
+    /** Plays a block of tone that was made here. */
+    void _playGenerated(int16_t* pcm48k);
     void _courtesyStart(CourtesyTone which);
     void _courtesyNow();
 
@@ -382,6 +389,8 @@ private:
         STATE_COURTESY_START,
         STATE_COURTESY_SEQ,
         STATE_COURTESY_PLAYING,
+        // Nothing is being played but our own tone, or the wait for it
+        STATE_OWN_TONE,
         STATE_HANG_START,
         STATE_HANG_WAIT,
         STATE_HANG_END,
@@ -404,6 +413,16 @@ private:
     bool _playEndedNoVoice = false;
     uint32_t _cosEndMs = 0;
     unsigned _courtesyToneStepPtr = 0;
+    // The tone for the end of our own transmission always comes, over whatever is being 
+    // played then. (Only while the state is STATE_PLAYING or STATE_OWN_TONE.)
+    bool _ownTone = false;
+    CourtesyTone _ownToneWhich = COURTESY_LOCAL;
+    uint32_t _ownToneDueMs = 0;
+    unsigned _ownToneStepPtr = 0;
+    // What is left of its step
+    unsigned _ownToneSamples = 0;
+    // Whether there was audio to play since the last tick
+    bool _playedSinceTick = false;
 
     // All captured audio packets get passed through this delay. This enables features
     // like DTMF mute and squelch tail elimination.

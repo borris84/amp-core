@@ -17,6 +17,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -39,6 +40,16 @@ struct SpeechEngine {
     int rate = 220, pitch = 50;
     // Whether it takes commands of its own (Settings::init)
     bool init = false;
+    /** 
+     * For an engine that is slow on a small computer: gives the speech while it goes on making 
+     * the rest (nullptr: it can't).
+     * @param rate Set before the first audio, with
+     * @param lufs how loud this engine is by itself (it has to be about the same for any text)
+     * @param sink Gets the audio, and about how many samples there will be in all. False stops it.
+     */
+    typedef std::function<bool(const int16_t* pcm, size_t n, size_t total)> Sink;
+    bool (*stream)(const SpeechService::Settings& s, const std::string& say, unsigned& rate, 
+        double& lufs, const Sink& sink, std::string& err) = nullptr;
 };
 
 /** At least one; the first one is the default */

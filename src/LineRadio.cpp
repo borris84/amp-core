@@ -216,6 +216,10 @@ void LineRadio::consume(const Message& msg) {
         }
         else assert(false);
 
+        _playedSinceTick = true;
+        if (_ownToneSounds())
+            _addOwnTone(pcm48k_2, BLOCK_SIZE_48K);
+
         // Here is where statistical analysis and/or local recording can take 
         // place for diagnostic purposes.
         _analyzePlayedAudio(pcm48k_2, BLOCK_SIZE_48K);
@@ -258,6 +262,7 @@ void LineRadio::consume(const Message& msg) {
         setToneFreq(payload.freq);
 
         // This takes priority over whatever the state machine was doing
+        _ownTone = false;
         if (_playState == PlayState::STATE_IDLE)
             _playSpurtStart();
 
@@ -319,6 +324,11 @@ void LineRadio::_generateToneFrame() {
     // creep in.
     for (unsigned t = 0; t < MAX_TONES; t++)
         _tonePhi[t] = std::fmod(_tonePhi[t], 2.0f * 3.1415926f);
+
+    _playGenerated(pcm48k_2);
+}
+
+void LineRadio::_playGenerated(int16_t* pcm48k_2) {
 
     // Here is where statistical analysis and/or local recording can take 
     // place for diagnostic purposes.
@@ -392,6 +402,12 @@ void LineRadio::audioRateTick(uint32_t tickMs) {
     if (_playState == PlayState::STATE_TONE_PLAYING || 
         _playState == PlayState::STATE_COURTESY_PLAYING)
         _generateToneFrame();
+    else if (_playState == PlayState::STATE_OWN_TONE && _ownToneSounds()) {
+        int16_t pcm48k[BLOCK_SIZE_48K] = { 0 };
+        _addOwnTone(pcm48k, BLOCK_SIZE_48K);
+        _playGenerated(pcm48k);
+    }
+    _playedSinceTick = false;
 }
 
 void LineRadio::_checkTimeouts() {
@@ -735,7 +751,8 @@ void LineRadio::_setCosStatus(bool cosActive) {
         }
 
         // Keyed again before our own courtesy tone finished: leave it out
-        if (_isCourtesyPending() && _courtesyTone != COURTESY_REMOTE)
+        _ownTone = false;
+        if (_playState == PlayState::STATE_OWN_TONE)
             _playState.setState(PlayState::STATE_HANG_END);
 
     } else if (!cosActive && _cosActive) {
@@ -765,13 +782,6 @@ void LineRadio::_silenceDelayLine() {
     }
 }
 
-bool LineRadio::_isCourtesyPending() const {
-    return _playState == PlayState::STATE_COURTESY_WAIT || 
-        _playState == PlayState::STATE_COURTESY_START ||
-        _playState == PlayState::STATE_COURTESY_SEQ || 
-        _playState == PlayState::STATE_COURTESY_PLAYING;
-}
-
 void LineRadio::_courtesyStart(CourtesyTone which) {
     _courtesyTone = which;
     _playState.setState(PlayState::STATE_COURTESY_WAIT, _courtesyDelayMs, 
@@ -791,41 +801,98 @@ void LineRadio::_courtesyNow() {
  * @param unkeyed It was a station that says that it unkeyed: its tone doesn't wait
  */
 void LineRadio::_courtesyAfterPlay(bool unkeyed) {
-    CourtesyTone which = COURTESY_REMOTE;
+    const CourtesyTone which = COURTESY_REMOTE;
+    // The tone for our own transmission is still to come, or isn't finished: one is enough
+    if (_ownTone) {
+        _cosEnded = false;
+        _playState.setState(PlayState::STATE_OWN_TONE);
+        return;
+    }
     // Did it end with our own transmission? Then it was that transmission (duplex: the
-    // audio that is received is played too), or something that went on under it.
+    // audio that is received is played too), or something that went on under it, and the 
+    // tone for that was there.
     const uint32_t tailMs = 300;
-    if (_cosEnded && !_cosActive && (int32_t)(_lastPlayedFrameMs - _cosEndMs) <= (int32_t)tailMs)
-        which = _ownCourtesyTone();
+    const bool own = _cosEnded && !_cosActive && (int32_t)(_lastPlayedFrameMs - _cosEndMs) <= (int32_t)tailMs;
     _cosEnded = false;
     // (With nothing linked it wasn't a station: an announcement, for example)
-    if (!_courtesyEnabled || _courtesyTones[which].empty() || 
-        (which == COURTESY_REMOTE && (!_isLinked() || _playEndedNoVoice)))
+    if (own || !_courtesyEnabled || _courtesyTones[which].empty() || !_isLinked() || _playEndedNoVoice)
         _playState.setState(PlayState::STATE_HANG_START);
     else {
         _courtesyStart(which);
-        if (unkeyed && which == COURTESY_REMOTE)
+        if (unkeyed)
             _courtesyNow();
     }
 }
 
 /**
- * Our own transmission has ended.
+ * Our own transmission has ended. Its tone always comes: if a linked station (or speech) is 
+ * being heard, over that.
  */
 void LineRadio::_courtesyAfterCos() {
-    // Something is being played: the tone comes after it
-    if (_playState == PlayState::STATE_PLAYING || _playState == PlayState::STATE_TONE_PLAYING)
+    if (_playState == PlayState::STATE_TONE_PLAYING)
         return;
-    _cosEnded = false;
+    const bool playing = _playState == PlayState::STATE_PLAYING;
+    if (!playing)
+        _cosEnded = false;
     const CourtesyTone which = _ownCourtesyTone();
     if (!_courtesyEnabled || _courtesyTones[which].empty())
         return;
     if (_playState == PlayState::STATE_IDLE)
         _playSpurtStart();
-    _courtesyStart(which);
+    _ownTone = true;
+    _ownToneWhich = which;
+    _ownToneDueMs = _clock.time() + _courtesyDelayMs;
+    _ownToneStepPtr = 0;
+    _ownToneSamples = 0;
+    _setToneFreqs(0, 0);
+    if (!playing)
+        _playState.setState(PlayState::STATE_OWN_TONE);
+}
+
+void LineRadio::_addOwnTone(int16_t* pcm48k, unsigned frameLen) {
+    const vector<ToneStep>& steps = _courtesyTones[_ownToneWhich];
+    for (unsigned i = 0; i < frameLen; i++) {
+        while (_ownToneSamples == 0) {
+            if (_ownToneStepPtr >= steps.size()) {
+                _ownTone = false;
+                _setToneFreqs(0, 0);
+                return;
+            }
+            const ToneStep& step = steps[_ownToneStepPtr++];
+            _setToneFreqs(step.freq, MAX_TONES);
+            _toneAmpTarget = (float)step.amp / 32767.0f;
+            _ownToneSamples = step.durMs * (AUDIO_RATE / 1000);
+        }
+        _ownToneSamples--;
+        pcm48k[i] = std::clamp((float)pcm48k[i] + _toneSample(), -32767.0f, 32767.0f);
+    }
+    // (it ended with this block)
+    if (_ownToneSamples == 0 && _ownToneStepPtr >= steps.size()) {
+        _ownTone = false;
+        _setToneFreqs(0, 0);
+    }
+}
+
+/** The next sample of the tones that are set */
+float LineRadio::_toneSample() {
+    unsigned count = 0;
+    float sum = 0;
+    for (unsigned t = 0; t < MAX_TONES; t++) {
+        if (_toneOmega[t] == 0)
+            continue;
+        count++;
+        sum += std::cos(_tonePhi[t]);
+        // IMPORTANT: Phase continuity at all times. (Kept small, for its precision.)
+        _tonePhi[t] += _toneOmega[t];
+        if (_tonePhi[t] > 2.0f * 3.1415926f)
+            _tonePhi[t] -= 2.0f * 3.1415926f;
+    }
+    // Each tone is at the level asked for, unless all of them together would clip
+    return count ? 32767.0f * std::min(_toneAmpTarget, 1.0f / (float)count) * sum : 0;
 }
 
 void LineRadio::setToneEnabled(bool b) {
+    _ownTone = false;
     if (b) {
         if (_playState == PlayState::STATE_IDLE)
             _playSpurtStart();
@@ -882,7 +949,14 @@ void LineRadio::_addPlTone(int16_t* pcm48k, unsigned blockSize) {
 
 void LineRadio::_runPlayStateMachine() {
 
-    if (_playState == PlayState::STATE_PLAYING) {
+    if (_playState == PlayState::STATE_PLAYING && _ownToneSounds() && !_playedSinceTick)
+        // What it was played over has stopped: the rest of it by itself, without a gap
+        _playState.setState(PlayState::STATE_OWN_TONE);
+    else if (_playState == PlayState::STATE_OWN_TONE) {
+        if (!_ownTone)
+            _playState.setState(PlayState::STATE_HANG_START);
+    }
+    else if (_playState == PlayState::STATE_PLAYING) {
         // Detect transitions from audio to silence
         if (_clock.isPast(_lastPlayedFrameMs + _playSilenceIntervalMs))
             _courtesyAfterPlay();

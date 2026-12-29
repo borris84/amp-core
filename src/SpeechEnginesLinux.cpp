@@ -35,8 +35,17 @@ using namespace std;
 namespace kc1fsz {
     namespace amp {
 
-// The longest that a piece of speech may take to make
-static const unsigned TIMEOUT_MS = 15000;
+// The longest that a piece of speech may take to make, in seconds. Kanti Tiny needs about half
+// as long as the speech lasts on a Raspberry Pi Zero 2 W: 20 s for a long, slow text.
+static const unsigned MOST_SECONDS = 15, MOST_SECONDS_KANTI = 40;
+// How fast Kanti Tiny speaks by itself (words a minute)
+static const int KANTI_RATE = 210;
+// ... how loud it is, whatever it says, and how many bytes come before its audio
+static const double KANTI_LUFS = -19.3;
+static const size_t KANTI_HEADER = 4;
+
+static bool kantiStream(const SpeechService::Settings& s, const string& say, unsigned& rate, 
+    double& lufs, const SpeechEngine::Sink& sink, string& err);
 
 vector<SpeechEngine> engineList() {
     static const vector<SpeechEngine> list = {
@@ -52,6 +61,7 @@ vector<SpeechEngine> engineList() {
             { { "en-gb", "British" }, { "en-us", "American" }, { "en-au", "Australian" }, { "en-ca", "Canadian" } },
             { { "", "Standard" }, { "Adam", "Adam" }, { "Benjamin", "Benjamin" }, { "Beth", "Beth" }, 
               { "Bobby", "Bobby" }, { "Caleb", "Caleb (whisper)" }, { "David", "David" }, { "Robert", "Robert" } } },
+        { "kanti", "Kanti Tiny", { { "en-us", "American" } }, { { "", "Standard" } }, KANTI_RATE, 50, false, kantiStream },
         { "dectalk", "DECtalk", 
             { { "en-us", "American" } },
             { { "p", "Perfect Paul" }, { "h", "Huge Harry" }, { "f", "Frail Frank" }, { "d", "Doctor Dennis" }, 
@@ -68,6 +78,7 @@ static string envOr(const char* name, const char* other) {
 static string espeakProgram() { return envOr("AMP_ESPEAK", "/usr/bin/espeak-ng"); }
 static string tgsbProgram() { return envOr("AMP_TGSB", "/usr/bin/amp-server-tgsb"); }
 static string tgsbPacks() { return envOr("AMP_TGSB_PACKS", "/usr/share/ampersand/amp-server/tgsb"); }
+static string kantiProgram() { return envOr("AMP_KANTI", "/usr/bin/amp-server-kanti"); }
 static string dectalkDir() { return envOr("AMP_DECTALK_DIR", "/usr/local/lib/ampersand-dectalk"); }
 
 bool engineAvailable(const string& engine) {
@@ -77,14 +88,17 @@ bool engineAvailable(const string& engine) {
     // (TGSpeechBox gets its pronunciation from eSpeak NG's library)
     if (engine == "tgsb")
         return runs(tgsbProgram()) && runs(tgsbPacks());
+    if (engine == "kanti")
+        return runs(kantiProgram());
     return runs(dectalkDir() + "/say");
 }
 
 /** 
  * Runs a program (no shell) with something to read, and gets what it writes.
+ * @param more Called with all of it so far whenever there is more. False stops the program.
  */
 static bool runProgram(const vector<string>& args, const string& dir, const string& input, 
-    string& output, string& err) {
+    unsigned seconds, string& output, string& err, const function<bool(const string&)>& more = nullptr) {
 
     int in[2], out[2];
     if (pipe2(in, O_CLOEXEC) != 0) {
@@ -118,7 +132,7 @@ static bool runProgram(const vector<string>& args, const string& dir, const stri
         sched_param normal = {};
         sched_setscheduler(0, SCHED_OTHER, &normal);
         if (nice(10) == -1) { }
-        const rlimit memory = { 256u << 20, 256u << 20 }, cpu = { 15, 15 }, core = { 0, 0 };
+        const rlimit memory = { 256u << 20, 256u << 20 }, cpu = { seconds, seconds }, core = { 0, 0 };
         setrlimit(RLIMIT_AS, &memory);
         setrlimit(RLIMIT_CPU, &cpu);
         setrlimit(RLIMIT_CORE, &core);
@@ -136,8 +150,8 @@ static bool runProgram(const vector<string>& args, const string& dir, const stri
 
     // (a minute of 22 kHz audio is under 3 MB)
     const size_t most = 8u << 20;
-    const auto due = chrono::steady_clock::now() + chrono::milliseconds(TIMEOUT_MS);
-    bool ok = false;
+    const auto due = chrono::steady_clock::now() + chrono::seconds(seconds);
+    bool ok = false, stopped = false;
     while (output.size() < most) {
         const auto left = chrono::duration_cast<chrono::milliseconds>(due - chrono::steady_clock::now()).count();
         if (left <= 0)
@@ -157,13 +171,19 @@ static bool runProgram(const vector<string>& args, const string& dir, const stri
             break;
         }
         output.append(buf, n);
+        if (more && !more(output)) {
+            stopped = true;
+            break;
+        }
     }
     close(out[0]);
     if (!ok)
         kill(pid, SIGKILL);
     int status = 0;
     while (waitpid(pid, &status, 0) < 0 && errno == EINTR) { }
-    if (!ok)
+    if (stopped)
+        err = "was stopped";
+    else if (!ok)
         err = "took too long, or said too much";
     else if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) {
         err = WIFEXITED(status) ? "failed (" + to_string(WEXITSTATUS(status)) + ")" : 
@@ -173,12 +193,42 @@ static bool runProgram(const vector<string>& args, const string& dir, const stri
     return ok;
 }
 
+/** Its speed and pitch in % of its own; the pitch from half to twice that */
+static vector<string> kantiArgs(const SpeechService::Settings& s) {
+    return { kantiProgram(), to_string(lround(100.0 * s.rate / KANTI_RATE)), 
+        to_string(lround(100.0 * pow(2.0, (s.pitch - 50) / 50.0))) };
+}
+
+static bool kantiStream(const SpeechService::Settings& s, const string& say, unsigned& rate, 
+    double& lufs, const SpeechEngine::Sink& sink, string& err) {
+    rate = 24000;
+    // (a little less at another pitch)
+    lufs = KANTI_LUFS - (s.pitch > 50 ? min(1.6, (s.pitch - 50) * 0.064) : min(0.5, (50 - s.pitch) * 0.02));
+    string data;
+    size_t from = KANTI_HEADER, total = 0;
+    return runProgram(kantiArgs(s), "", SpeechService::spellLetters(say, SpeechService::Letters::KANTI), 
+        MOST_SECONDS_KANTI, data, err, [&](const string& d) {
+            if (d.size() < KANTI_HEADER)
+                return true;
+            total = 0;
+            for (size_t i = 0; i < KANTI_HEADER; i++)
+                total |= (size_t)(unsigned char)d[i] << (8 * i);
+            vector<int16_t> pcm((d.size() - from) / 2);
+            if (pcm.empty())
+                return true;
+            memcpy(pcm.data(), d.data() + from, pcm.size() * 2);
+            from += pcm.size() * 2;
+            return sink(pcm.data(), pcm.size(), total);
+        });
+}
+
 bool engineSpeak(const SpeechService::Settings& s, const string& say, vector<int16_t>& pcm, 
     unsigned& rate, string& err) {
 
     vector<string> args;
     string dir, input;
     bool wav = true;
+    size_t from = 0;
     if (s.engine == "espeak") {
         args = { espeakProgram(), "-b", "1", "-v", s.accent + (s.voice.empty() ? "" : "+" + s.voice), 
             "-s", to_string(s.rate), "-p", to_string(min(s.pitch, 99)), "--stdin", "--stdout" };
@@ -203,6 +253,13 @@ bool engineSpeak(const SpeechService::Settings& s, const string& say, vector<int
         rate = 22050;
         wav = false;
     }
+    else if (s.engine == "kanti") {
+        args = kantiArgs(s);
+        input = SpeechService::spellLetters(say, SpeechService::Letters::KANTI);
+        rate = 24000;
+        wav = false;
+        from = KANTI_HEADER;
+    }
     else {
         // What its voices are pitched at (Hz)
         static const map<string, int> PITCH = { { "p", 122 }, { "h", 89 }, { "f", 155 }, { "d", 110 }, 
@@ -220,9 +277,8 @@ bool engineSpeak(const SpeechService::Settings& s, const string& say, vector<int
     }
 
     string data;
-    if (!runProgram(args, dir, input, data, err))
+    if (!runProgram(args, dir, input, s.engine == "kanti" ? MOST_SECONDS_KANTI : MOST_SECONDS, data, err))
         return false;
-    size_t from = 0;
     if (wav) {
         // (the sizes in the header aren't right in what is written to a pipe)
         const size_t d = data.compare(0, 4, "RIFF") == 0 ? data.find("data", 12) : string::npos;
@@ -232,6 +288,10 @@ bool engineSpeak(const SpeechService::Settings& s, const string& say, vector<int
         }
         rate = (unsigned char)data[24] | (unsigned char)data[25] << 8 | (unsigned char)data[26] << 16;
         from = d + 8;
+    }
+    if (data.size() < from) {
+        err = "didn't give any audio";
+        return false;
     }
     pcm.resize((data.size() - from) / 2);
     memcpy(pcm.data(), data.data() + from, pcm.size() * 2);

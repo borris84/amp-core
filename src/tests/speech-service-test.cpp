@@ -86,7 +86,7 @@ int main(int, const char**) {
     string longText(999, 'a');
     CHECK(S::cleanText(longText + "\u00e9\u00e9") == longText);
 
-    for (const string engine : { "espeak", "tgsb" }) {
+    for (const string engine : { "espeak", "tgsb", "kanti" }) {
         S::Settings s;
         s.on = true;
         s.engine = engine;
@@ -122,6 +122,85 @@ int main(int, const char**) {
             }
     }
 
+    // Kanti Tiny's pitch changes nothing else, and a long text is said to its end
+    {
+        S::Settings s;
+        s.engine = "kanti";
+        auto crossings = [](const vector<int16_t>& p) {
+            // (of the sound below about 400 Hz: its pitch, more or less)
+            double y = 0, z = 0, last = 0;
+            int n = 0;
+            for (int16_t v : p) {
+                y += 0.05 * (v - y);
+                z += 0.05 * (y - z);
+                n += last < 0 && z >= 0;
+                last = z;
+            }
+            return n / sec(p);
+        };
+        vector<int16_t> low, high, once, many;
+        s.pitch = 20;
+        CHECK(S::speak(s, TEXT, low, err));
+        s.pitch = 80;
+        CHECK(S::speak(s, TEXT, high, err));
+        CHECK(fabs(sec(low) - sec(high)) < 0.15 && crossings(high) > crossings(low) * 1.3);
+        const string one = "The net starts at eight this evening and all are welcome. ";
+        string text;
+        for (int i = 0; i < 12; i++)
+            text += one;
+        CHECK(S::speak(s, one, once, err) && S::speak(s, text, many, err));
+        cout << "kanti: " << crossings(low) << " and " << crossings(high) << " crossings a second at pitch 20 and 80, " 
+            << sec(once) << " s once, " << sec(many) << " s for 12 times" << endl;
+        CHECK(sec(many) > 11 * sec(once));
+    }
+
+    // Speech that is played while the rest is still being made: the same as when it's made
+    // first, at about the same loudness
+    {
+        S::Settings s;
+        s.engine = "kanti";
+        S::Timing t;
+        for (int pitch : { 0, 25, 50, 75, 100 }) 
+            for (const char* text : { TEXT, "Connected.", "Is anyone there tonight?" }) {
+                s.pitch = pitch;
+                vector<int16_t> whole, now;
+                CHECK(S::speak(s, text, whole, err));
+                CHECK(S::speakNow(s, text, 300, [&](const int16_t* p, size_t n) { now.insert(now.end(), p, p + n); return true; }, t, err));
+                const double l = Loudness::integrated48k(now.data(), now.size());
+                cout << "kanti, pitch " << pitch << ": " << l << " LUFS, started after " << t.startMs << " ms, all " 
+                    << t.allMs << " ms, late " << t.lateMs << " ms" << endl;
+                CHECK(fabs(l + 23) < 2.0 && t.lateMs == 0 && t.startMs >= 0 && t.startMs <= t.allMs);
+                CHECK(fabs(sec(now) - 0.3 - sec(whole)) < 0.03);
+                CHECK(count(now.begin(), now.begin() + 300 * 48, 0) == 300 * 48);
+            }
+        // Computers of all speeds (stand-ins): 3 s of tone, made at this many times the speed of speech. 
+        // Nothing is ever missing, and a slow one starts later.
+        const string real = getenv("AMP_KANTI") ? getenv("AMP_KANTI") : "";
+        const char* SLOW = "/tmp/speech-test-slow.py";
+        setenv("AMP_KANTI", SLOW, 1);
+        int last = 0;
+        for (const char* speed : { "4", "1.5", "0.8", "0.4" }) {
+            {
+                ofstream f(SLOW);
+                f << "#!/usr/bin/python3\nimport sys,time,struct,math\nsys.stdin.read()\no=sys.stdout.buffer\nN=72000\no.write(struct.pack('<I',N))\n"
+                    "for i in range(0,N,2400):\n"
+                    " o.write(b''.join(struct.pack('<h',int(3000*math.sin(j*0.1))) for j in range(i,i+2400)));o.flush();time.sleep(0.1/" << speed << ")\n";
+            }
+            chmod(SLOW, 0755);
+            vector<int16_t> now;
+            CHECK(S::speakNow(s, "Hello", 300, [&](const int16_t* p, size_t n) { now.insert(now.end(), p, p + n); return true; }, t, err));
+            cout << "made at " << speed << " times the speed: started after " << t.startMs << " ms of " << t.allMs << ", late " << t.lateMs << endl;
+            CHECK(t.lateMs == 0 && t.startMs > last && fabs(sec(now) - 3.3) < 0.02);
+            last = t.startMs;
+        }
+        // Stopped in the middle (the call has ended)
+        int calls = 0;
+        CHECK(!S::speakNow(s, "Hello", 300, [&](const int16_t*, size_t) { return ++calls < 3; }, t, err) && calls == 3 && err == "was stopped");
+        script(SLOW, "exit 3");
+        CHECK(!S::speakNow(s, "Hello", 300, [&](const int16_t*, size_t) { return true; }, t, err) && err == "failed (3)" && t.startMs < 0);
+        real.empty() ? unsetenv("AMP_KANTI") : setenv("AMP_KANTI", real.c_str(), 1);
+    }
+
     // What can go wrong with a program
     S::Settings s;
     s.on = true;
@@ -153,6 +232,7 @@ int main(int, const char**) {
     // What is spelled
     CHECK(S::spellLetters("K A 1 A B C, Node 4 5, connected.", S::Letters::ESPEAK) == "K eh 1 eh B C, Node 4 5, connected.");
     CHECK(S::spellLetters("W 1 A connected. A dog and A. B", S::Letters::ESPEAK) == "W 1 eh connected. A dog and A. B");
+    CHECK(S::spellLetters("N 5 W V A, 5 watts. A dog", S::Letters::KANTI) == "N 5 double you vee ay, 5 watts. A dog");
     CHECK(S::spellLetters("A", S::Letters::ESPEAK) == "A" && S::spellLetters("", S::Letters::DECTALK) == "" && 
         S::spellLetters("N 2 D Y A", S::Letters::ESPEAK) == "N 2 D Y eh");
     CHECK(S::spellLetters("W 6 E K connected. A dog, Node 4 5", S::Letters::DECTALK) == 
@@ -219,6 +299,7 @@ int main(int, const char**) {
         // (and nothing is said if there is none)
         setenv("AMP_ESPEAK", "/nonexistent", 1);
         setenv("AMP_TGSB", "/nonexistent", 1);
+        setenv("AMP_KANTI", "/nonexistent", 1);
         const int then = bus.frames;
         CHECK(S::usable(s).engine == "dectalk");
         ask(9, "Hello");
