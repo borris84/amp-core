@@ -330,6 +330,32 @@ int main(int, const char**) {
         assert(cmds.execute("playback") == "Nothing is playing.\n");
     }
 
+    // Speech for everybody: waits for the channel to be clear, is left out when that takes too
+    // long, and what is being said isn't cut off by that
+    {
+        PlaybackQueue q(log);
+        q.setLeadInMs(0);
+        q.setIdleMs(100);
+        int16_t out[BLOCK_SIZE_48K];
+        const vector<int16_t> a(BLOCK_SIZE_48K * 20 + 1, 1000), b(BLOCK_SIZE_48K, 2000);
+        assert(!q.addHeld("none", {}, 0));
+        assert(q.addHeld("a", a, 400) && q.addHeld("b", b, 1000));
+        for (int i = 0; i < 5; i++)
+            assert(!q.tick(true, out));
+        int n = 0, last = 0;
+        for (int i = 0; i < 40; i++)
+            if (q.tick(false, out)) {
+                n++;
+                last = out[0];
+            }
+        // (21 frames of a, 1 of b)
+        assert(n == 22 && last == 2000 && q.size() == 0);
+        assert(q.addHeld("c", b, 200));
+        for (int i = 0; i < 11; i++)
+            assert(!q.tick(true, out));
+        assert(q.size() == 0);
+    }
+
     cout << "All playback tests passed" << endl;
     return 0;
 }

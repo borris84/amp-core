@@ -91,6 +91,13 @@ public:
     bool add(const std::vector<Request>& files, std::string& reply);
 
     /**
+     * Queues sound that is made already (ex: speech), as a held file. (Any thread)
+     * @param pcm48 48K, mono
+     * @param maxWaitMs It is left out if the channel hasn't been clear for this long
+     */
+    bool addHeld(const std::string& name, const std::vector<int16_t>& pcm48, unsigned maxWaitMs);
+
+    /**
      * Stops what is playing and empties the queue. (Any thread)
      * @returns How many files were taken away.
      */
@@ -129,6 +136,8 @@ private:
         bool eof = false;
         unsigned played = 0;
         bool announced = false;
+        // How much longer it waits for the channel (0: as long as it takes)
+        unsigned waitMs = 0;
         Item();
         ~Item();
     };

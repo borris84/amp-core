@@ -21,6 +21,7 @@
 #include <functional>
 #include <ctime>
 #include <deque>
+#include <mutex>
 #include <map>
 #include <set>
 #include <memory>
@@ -40,6 +41,8 @@
 #include "Message.h"
 #include "BridgeCall.h"
 #include "BridgeTap.h"
+#include "CallAudio.h"
+#include "ConnectLog.h"
 #include "StatsCounters.h"
 #include "ParrotSummary.h"
 #include "WavArchive.h"
@@ -567,6 +570,15 @@ public:
      */
     void setTap(BridgeTap* tap) { 
         if (tap == nullptr) _taps.clear(); else addTap(tap); }
+    /**
+     * Says something to everybody in the main channel when nobody transmits, once (it needs the 
+     * playback, see setPlayback()). Left out if that takes more than maxWaitMs. (Any thread)
+     */
+    void sayWhenClear(const std::string& text, unsigned maxWaitMs);
+    /** What each call sends, by itself (ex: AprsDecoder). Null: none */
+    void setCallAudio(CallAudio* c) { _callAudio = c; }
+    /** Told about every connection that comes up or goes away (not a channel's trunk call) */
+    void setConnectTap(std::function<void(const ConnectEvent&)> tap) { _connectTap = tap; }
     void addTap(BridgeTap* tap) {
         if (tap && std::find(_taps.begin(), _taps.end(), tap) == _taps.end()) 
             _taps.push_back(tap); }
@@ -872,6 +884,19 @@ private:
     bool _lastStatusSet = false;
 
     std::vector<BridgeTap*> _taps;
+    CallAudio* _callAudio = nullptr;
+    // What sayWhenClear() was given. The first one is being made into speech if _sayAllAsked.
+    struct SayAll { std::string text; unsigned maxWaitMs; };
+    std::mutex _sayAllMutex;
+    std::deque<SayAll> _sayAll;
+    // (these only in the main thread)
+    bool _sayAllAsked = false;
+    uint64_t _sayAllAskedMs = 0;
+    std::vector<int16_t> _sayAllPcm;
+    void _sayAllTick();
+    void _sayAllSpeech(const Message& msg);
+    std::function<void(const ConnectEvent&)> _connectTap;
+    void _connectEvent(const BridgeCall& call, bool up);
     StatsCounters* _stats = nullptr;
     std::vector<std::string> _kerchunkFilterNodes;
     unsigned _kerchunkFilterDelayMs;

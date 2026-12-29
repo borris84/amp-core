@@ -97,6 +97,8 @@
 #include <sstream>
 #include <deque>
 #include <map>
+#include <fstream>
+#include <iterator>
 
 #include "kc1fsz-tools/linux/StdClock.h"
 #include "kc1fsz-tools/linux/MTLog.h"
@@ -264,6 +266,14 @@ public:
                 else if (e.action == "mute=off") _muted[e.call] = false;
                 else if (e.action.rfind("noise=", 0) == 0) 
                     _noise[e.call] = e.action == "noise=hash" ? 1 : e.action == "noise=buzz" ? 2 : 0;
+                // A sound file while it talks (48 kHz, 16 bit, no header), once, instead of the tone
+                else if (e.action.rfind("play=", 0) == 0) {
+                    ifstream f(e.action.substr(5), ios::binary);
+                    const string d((istreambuf_iterator<char>(f)), istreambuf_iterator<char>());
+                    _play[e.call].assign((const int16_t*)d.data(), (const int16_t*)d.data() + d.size() / 2);
+                    _playIx[e.call] = 0;
+                    _playing[e.call] = true;
+                }
                 else if (e.action == "dial=off") _dial[e.call] = 0;
                 else if (e.action.rfind("dial=", 0) == 0) _dial[e.call] = e.action[5];
                 else if (e.action.rfind("freq=", 0) == 0) _toneHz[e.call] = atof(e.action.c_str() + 5);
@@ -534,6 +544,8 @@ private:
                 for (int h = 1; h <= 40; h++)
                     v += _amp / 2 * sin(2.0 * M_PI * 60 * h * (s.sampleIx % 48000) / 48000.0 + h * h) / h;
             }
+            if (_playing[side])
+                v = _playIx[side] < _play[side].size() ? _play[side][_playIx[side]++] / 32768.0 : 0;
             if (_dial[side]) {
                 static const double LOW[4] = { 697, 770, 852, 941 }, HIGH[4] = { 1209, 1336, 1477, 1633 };
                 const size_t k = std::string("123A456B789C*0#D").find(_dial[side]);
@@ -601,6 +613,9 @@ private:
     bool _talkOn[MAX_SIDES] = { true, true, true, true, true, true, true, true };
     bool _muted[MAX_SIDES] = { false };
     char _dial[MAX_SIDES] = { 0 };
+    vector<int16_t> _play[MAX_SIDES];
+    size_t _playIx[MAX_SIDES] = { 0 };
+    bool _playing[MAX_SIDES] = { false };
     int _noise[MAX_SIDES] = { 0 };
     double _hash = 0;
     // The tone that each call is sending now (it can be changed by the script)

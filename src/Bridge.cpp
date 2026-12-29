@@ -30,6 +30,7 @@
 #include "NodeDatabase.h"
 #include "IAX2Util.h"
 #include "LinkList.h"
+#include "Utf8.h"
 
 using namespace std;
 
@@ -335,6 +336,74 @@ string Bridge::sayNode(const string& node, const char* kind) const {
     return _radioSpeech.names == RadioSpeech::Names::CALL ? call : call + ", " + number + ",";
 }
 
+// The speech for everybody is asked for with this instead of a call's number (they start at 2)
+#define SAY_ALL_CALL_ID (1)
+// More than this many aren't kept
+#define SAY_ALL_MAX (10)
+// The speech never came
+#define SAY_ALL_TIMEOUT_MS (60000)
+
+void Bridge::sayWhenClear(const string& text, unsigned maxWaitMs) {
+    lock_guard<mutex> l(_sayAllMutex);
+    if (_sayAll.size() < SAY_ALL_MAX)
+        _sayAll.push_back({ text, maxWaitMs });
+}
+
+void Bridge::_sayAllTick() {
+    if (_sayAllAsked && _clock.timeMs() < _sayAllAskedMs + SAY_ALL_TIMEOUT_MS)
+        return;
+    PayloadTTS payload;
+    {
+        lock_guard<mutex> l(_sayAllMutex);
+        if (_sayAllAsked && !_sayAll.empty())
+            _sayAll.pop_front();
+        _sayAllAsked = false;
+        if (_sayAll.empty() || !_playback)
+            return;
+        strcpyUtf8Limited(payload.req, _sayAll.front().text.c_str(), sizeof(payload.req));
+    }
+    _sayAllAsked = true;
+    _sayAllAskedMs = _clock.timeMs();
+    _sayAllPcm.clear();
+    MessageWrapper req(Message::Type::TTS_REQ, 0, sizeof(payload), (const uint8_t*)&payload, 0, 0);
+    req.setSource(_lineId, SAY_ALL_CALL_ID);
+    req.setDest(_ttsLineId, Message::BROADCAST);
+    _bus.consume(req);
+}
+
+void Bridge::_sayAllSpeech(const Message& msg) {
+    if (!_sayAllAsked)
+        return;
+    if (msg.getType() == Message::Type::TTS_AUDIO) {
+        const int16_t* pcm = (const int16_t*)msg.body();
+        _sayAllPcm.insert(_sayAllPcm.end(), pcm, pcm + msg.size() / 2);
+        return;
+    }
+    SayAll s;
+    {
+        lock_guard<mutex> l(_sayAllMutex);
+        s = _sayAll.front();
+        _sayAll.pop_front();
+    }
+    _sayAllAsked = false;
+    if (_playback)
+        _playback->addHeld("\"" + s.text + "\"", _sayAllPcm, s.maxWaitMs);
+    _sayAllPcm.clear();
+}
+
+void Bridge::_connectEvent(const BridgeCall& call, bool up) {
+    if (!_connectTap)
+        return;
+    ConnectEvent e;
+    e.up = up;
+    e.node = call.getRemoteNodeNumber();
+    e.ip = call.getPeerIp();
+    e.outbound = call.isOriginated();
+    e.app = call.isAppClient();
+    e.echoLink = _echoLinkLineId != 0 && call._lineId == _echoLinkLineId;
+    _connectTap(e);
+}
+
 // Nobody has transmitted for this long: speech that waits for that can start. (Longer
 // than a courtesy tone takes to come.)
 #define SPEECH_CLEAR_MS (1000)
@@ -619,6 +688,10 @@ void Bridge::consume(const Message& msg) {
                     call._channel = payload.trunkChannel;
             }
             _linkCallStarted(call);
+            if (_connectTap && !payload.permanent && !payload.trunkChannel) {
+                _connectEvent(call, true);
+                call.setConnectLogged(true);
+            }
 
             // Play the greeting to the new caller, but not for calls that 
             // we originated in the first place
@@ -729,6 +802,9 @@ void Bridge::consume(const Message& msg) {
             }
         );
     }
+    else if ((msg.getType() == Message::Type::TTS_AUDIO || msg.getType() == Message::Type::TTS_END) &&
+        msg.getDestCallId() == SAY_ALL_CALL_ID)
+        _sayAllSpeech(msg);
     // Everything else gets passed directly to the call.
     else {
         _calls.visitIf(
@@ -767,6 +843,7 @@ void Bridge::audioRateTick(uint32_t tickMs) {
         _actions->runPending();
     if (!_pendingGreetings.empty())
         _greetingsTick();
+    _sayAllTick();
     
     // Tick each call so that we have an input frame for each.
     _visitActiveCalls(

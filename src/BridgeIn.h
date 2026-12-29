@@ -136,6 +136,12 @@ public:
     void setNativeTap(NativeTap tap) { _nativeTap = tap; }
 
     /**
+     * Called with what the caller sends (BLOCK_SIZE_48K samples at 48K), before the mutes and 
+     * the noise reduction. Not for silence that isn't part of a transmission.
+     */
+    void setPlainTap(std::function<void(const int16_t* pcm48k)> tap) { _plainTap = tap; }
+
+    /**
      * A brick wall limiter on the audio at the CODEC's own rate, with a 2 ms 
      * look-ahead (the audio is that much later): no sample goes over ceilingDb 
      * (dBFS, peak). Used for EchoLink (AMP_ECHOLINK_LIMITER).
@@ -285,6 +291,7 @@ private:
     // Last time audio was processed 
     uint64_t _lastAudioMs = 0;
     NativeTap _nativeTap = nullptr;
+    std::function<void(const int16_t*)> _plainTap;
     // setLimiter(): made at the CODEC's rate when it is first needed
     bool _limiterOn = false;
     float _limiterDb = -5.0f;

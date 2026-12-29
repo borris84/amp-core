@@ -242,6 +242,9 @@ public:
         _peerIp = ip ? ip : ""; _peerPort = port; _originated = originated;
     }
     const std::string& getPeerIp() const { return _peerIp; }
+    /** It was given to the connection log (so its end is too) */
+    bool isConnectLogged() const { return _connectLogged; }
+    void setConnectLogged(bool l) { _connectLogged = l; }
     unsigned getPeerPort() const { return _peerPort; }
     bool isOriginated() const { return _originated; }
 
@@ -766,6 +769,7 @@ private:
     uint64_t _noiseMs = 0;
     bool _noiseUnkeyed = false;
     bool _noiseTelling = false;
+    bool _connectLogged = false;
     bool _noiseTold = false;
     uint64_t _noiseTellingMs = 0;
     std::deque<std::string> _noiseSteps;

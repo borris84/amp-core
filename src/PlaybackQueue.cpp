@@ -121,6 +121,29 @@ bool PlaybackQueue::add(const vector<Request>& files, string& reply) {
     return true;
 }
 
+bool PlaybackQueue::addHeld(const string& name, const vector<int16_t>& pcm48, unsigned maxWaitMs) {
+    if (pcm48.empty())
+        return false;
+    auto item = make_shared<Item>();
+    item->held = true;
+    item->name = item->path = name;
+    item->description = "speech";
+    item->waitMs = maxWaitMs;
+    item->eof = true;
+    for (size_t at = 0; at < pcm48.size(); at += BLOCK_SIZE_48K) {
+        vector<int16_t> f(BLOCK_SIZE_48K);
+        copy(pcm48.begin() + at, pcm48.begin() + min(pcm48.size(), at + BLOCK_SIZE_48K), f.begin());
+        item->frames.push_back(std::move(f));
+    }
+    item->frameCount = item->frames.size();
+    lock_guard<mutex> lock(_mutex);
+    if (_now.size() + _held.size() >= MAX_FILES)
+        return false;
+    item->request = _nextRequest++;
+    _held.push_back(item);
+    return true;
+}
+
 unsigned PlaybackQueue::clear() {
     lock_guard<mutex> lock(_mutex);
     const unsigned n = _now.size() + _held.size();
@@ -273,6 +296,20 @@ bool PlaybackQueue::tick(bool busy, int16_t* out) {
             _nowPlaying = false;
     } else {
         _nowPlaying = false;
+    }
+
+    // Those that have waited too long (not the one that is playing)
+    for (auto i = _held.begin(); i != _held.end(); ) {
+        Item& it = **i;
+        if (it.waitMs == 0 || (_heldPlaying && it.request == _heldRequest))
+            ++i;
+        else if (it.waitMs > 20) {
+            it.waitMs -= 20;
+            ++i;
+        } else {
+            _log.info("Playback: %s left out, the channel wasn't clear", it.path.c_str());
+            i = _held.erase(i);
+        }
     }
 
     // Held files

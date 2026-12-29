@@ -529,6 +529,9 @@ void BridgeIn::_handleJitBufOut(const Message& frame) {
         } else if (!_keepSilence(interpolated, now))
             return;
 
+        if (_plainTap)
+            _plainTap(pcm48k);
+
         // (before the noise reduction, which could change the tones)
         if (_dtmfMute || _noisePeriodMs) {
             int16_t pcm8k[BLOCK_SIZE_8K];

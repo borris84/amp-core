@@ -88,6 +88,7 @@ cc_test caller-languages-test $C/tests/caller-languages-test.cpp $C/CallCountrie
 cc_test poker-test $C/tests/poker-test.cpp $C/Poker.cpp $C/NodeStats.cpp $C/ThreadUtil.cpp $IAX $TRANS $TOOLS itu-g711-codec/src/codec.cpp $CMSIS
 cc_test wav-archive-test $C/tests/wav-archive-test.cpp $C/WavArchive.cpp $TOOLS
 cc_test node-archive-test $C/tests/node-archive-test.cpp $C/NodeArchive.cpp $C/WavArchive.cpp $C/StreamMixer.cpp $C/Resampler.cpp $TOOLS $CMSIS
+cc_test connect-log-test $C/tests/connect-log-test.cpp $C/ConnectLog.cpp $C/LogFile.cpp $C/AprsDecoder.cpp $C/ThreadUtil.cpp $C/NodeDatabase.cpp $C/FileRefresher.cpp $TOOLS
 cc_test dtmf-decoder-test $C/tests/dtmf-decoder-test.cpp
 cc_test dtmf-mute-test $C/tests/dtmf-mute-test.cpp -I$C/tests $C/BridgeIn.cpp $C/KerchunkFilter.cpp $C/Message.cpp \
     $C/Resampler.cpp $C/IAX2Util.cpp itu-g711-codec/src/Plc.cpp itu-g711-codec/src/codec.cpp $TRANS $TOOLS $CMSIS

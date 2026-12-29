@@ -166,6 +166,10 @@ void BridgeCall::init(Bridge* bridge, Log* log, Log* traceLog, Clock* clock,
     _bridgeIn.setNativeTap([this](const int16_t* pcm, unsigned n, unsigned rate, bool silent) {
         _archiveFrame(pcm, n, rate, silent);
     });
+    _bridgeIn.setPlainTap([this](const int16_t* pcm48k) {
+        if (_bridge->_callAudio)
+            _bridge->_callAudio->callAudio(this, _remoteNodeNumber.c_str(), pcm48k);
+    });
     _bridgeIn.setDtmfMutedTap([this](char digit) {
         _log->info("%s sent DTMF %c, muted until it stops transmitting", 
             _remoteNodeNumber.c_str(), digit);
@@ -341,6 +345,10 @@ void BridgeCall::reset() {
         TTSCancel::cancel(_sessionCallId);
 
     _archiveClose();
+
+    if (_connectLogged && _bridge)
+        _bridge->_connectEvent(*this, false);
+    _connectLogged = false;
 
     // A call that ends in mid-transmission still counts
     if (_statsKeyed) {
