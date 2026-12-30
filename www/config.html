@@ -103,6 +103,48 @@
     display: contents;
 }
 
+.audio-wide {
+    grid-column: 1 / -1;
+}
+.audio-wide details {
+    border: solid 1px #888;
+    margin: 0.4em 0;
+    padding: 0.3em 0.6em;
+}
+.audio-wide summary {
+    cursor: pointer;
+    font-weight: bold;
+}
+.audio-wide ol {
+    padding-left: 1.6em;
+    margin: 0;
+}
+.audio-grid {
+    display: grid;
+    grid-template-columns: 1fr 2fr;
+    gap: 8px 10px;
+    margin: 0.5em 0;
+}
+.audio-row {
+    display: contents;
+}
+.audio-row[hidden] {
+    display: none;
+}
+.audio-note {
+    grid-column: 1 / -1;
+    margin: 0.3em 0;
+    font-size: 0.9em;
+}
+.audio-wide caption {
+    text-align: left;
+}
+.audio-wide td, .audio-wide th {
+    text-align: left;
+    font-weight: normal;
+    padding: 0.1em 1.5em 0.1em 0;
+}
+
         </style>
     </head>
     <body>
@@ -255,6 +297,21 @@
                     <label for="config_dtmfMute">Stop Sending After DTMF:</label>
                     <span><input type="checkbox" id="config_dtmfMute" name="dtmfMute" aria-describedby="dtmfmute-note"/></span>
 
+                </div>
+                <!-- Audio processing: made by audioSetup() from the program's table of settings -->
+                <div class="form2" id="audio-section" hidden>
+                    <h2 class="section-heading">Audio Processing</h2>
+                    <p class="section-note">Equalizer, dynamics and filters, set up separately for what
+                    this node hears and for what you hear from it. Each part below opens to show its 
+                    settings. Everything is off until you turn it on.</p>
+                    <div id="audio-parts" class="audio-wide"></div>
+                    <div class="audio-wide">
+                        <button type="submit" form="audio-form" id="audio-apply" class="green-button" 
+                            aria-describedby="audio-apply-note">Apply Audio Settings</button>
+                        <span id="audio-status" role="status"></span>
+                        <p id="audio-apply-note" class="audio-note">Saves this section only. You hear it within a 
+                        second or two, without a break in the audio. Save at the end of the page saves it too.</p>
+                    </div>
                 </div>
                 <div class="form2">
                     <div>Advanced Settings:</div><div></div>
@@ -770,6 +827,8 @@
                 <span></span>
                 <input type="submit" name="action" value="Save" class="green-button save-button"/>
             </form>
+            <!-- (what is in the audio processing section belongs to this one) -->
+            <form id="audio-form" novalidate></form>
         </div> <!-- /content-row -->
         <div class="footer-row">
             <span><i><a href="https://www.qrz.com/db/KC1FSZ">Bruce MacKinnon KC1FSZ bruce@mackinnon.com</a></i></span><br/>
@@ -1100,6 +1159,431 @@ async function speechListen() {
     }
 }
 
+// ====== AUDIO PROCESSING ======================================================
+// The settings are made from the program's own table (/audio): the controls have no name,
+// and belong to a form of their own, so that the rest of the page leaves them alone.
+
+const AUDIO_CHAINS = [
+    { id: "rx", name: "Receive", title: "Receive: what this node hears", 
+      note: "For the audio from your radio or microphone, before it is sent to other nodes. Noise reduction, if it is on, comes before the equalizer and the dynamics." },
+    { id: "tx", name: "Transmit", title: "Transmit: what you hear from this node", 
+      note: "For the audio that comes from other nodes (and your own, with the sidetone on). Speech and tones that this node makes are not changed." }
+];
+const PL_TONES = [67.0, 69.3, 71.9, 74.4, 77.0, 79.7, 82.5, 85.4, 88.5, 91.5, 94.8, 97.4, 100.0, 103.5, 107.2, 
+    110.9, 114.8, 118.8, 123.0, 127.3, 131.8, 136.5, 141.3, 146.2, 150.0, 151.4, 156.7, 159.8, 162.2, 165.5, 167.9, 171.3, 
+    173.8, 177.3, 179.9, 183.5, 186.2, 189.9, 192.8, 196.6, 199.5, 203.5, 206.5, 210.7, 218.1, 225.7, 229.1, 233.6, 
+    241.8, 250.3, 254.1];
+// { table, settings: { rx, tx, radio }, presets }, when it is loaded
+let audio = null;
+
+function audioEl(tag, props, ...children) {
+    const el = Object.assign(document.createElement(tag), props || {});
+    el.append(...children);
+    return el;
+}
+
+function audioStatus(text) {
+    const status = document.getElementById('audio-status');
+    // (cleared first, so that the same words are announced again)
+    status.textContent = "";
+    setTimeout(() => { status.textContent = text; }, 50);
+}
+
+function audioControl(section, p) {
+    const id = "audio_" + section + "_" + p.key;
+    let el;
+    if (p.type == "B")
+        el = audioEl('input', { type: "checkbox" });
+    else if (p.type == "C") {
+        const parts = p.help.split("|");
+        el = audioEl('select');
+        for (let i = 0; i + 1 < parts.length; i += 2)
+            el.append(new Option(parts[i + 1], parts[i]));
+    }
+    else if (p.type == "T")
+        el = audioEl('select', {}, ...PL_TONES.map(t => new Option(t.toFixed(1) + " Hz", t)));
+    else
+        el = audioEl('input', { type: "number", min: p.min, max: p.max, step: p.step, required: true });
+    el.id = id;
+    el.setAttribute('form', 'audio-form');
+    el.addEventListener('change', () => {
+        const settings = audio.settings[section];
+        if (p.type == "B")
+            settings[p.key] = el.checked;
+        else {
+            let v = parseFloat(el.value);
+            if (isNaN(v))
+                v = settings[p.key];
+            v = Math.min(p.max, Math.max(p.min, v));
+            settings[p.key] = v;
+            el.value = v;
+        }
+        audioShow(section);
+    });
+    return el;
+}
+
+// The label, the control and what there is to say about it
+function audioRow(section, p) {
+    const el = audioControl(section, p);
+    const unit = p.unit ? " (" + p.unit + ")" : "";
+    const row = audioEl('div', { className: "audio-row" },
+        audioEl('label', { htmlFor: el.id, textContent: p.label + unit + ":" }), audioEl('span', {}, el));
+    if (p.when)
+        row.dataset.when = p.when;
+    if (p.help && p.type != "C") {
+        const help = audioEl('p', { className: "field-help", id: el.id + "_help", textContent: p.help });
+        el.setAttribute('aria-describedby', help.id);
+        row.append(help);
+    }
+    return row;
+}
+
+// A part that opens. Its name is in its summary, with what audioShow() adds.
+function audioPart(name, label, ...children) {
+    const summary = audioEl('summary', { textContent: name });
+    summary.dataset.name = name;
+    const body = audioEl('div', { className: "audio-grid" }, ...children);
+    body.setAttribute('role', 'group');
+    body.setAttribute('aria-label', label);
+    return audioEl('details', {}, summary, body);
+}
+
+function audioButton(text, action) {
+    const b = audioEl('button', { type: "button", textContent: text });
+    b.addEventListener('click', () => action(b));
+    return b;
+}
+
+function audioStage(chain, stage, name) {
+    const part = audioPart(name, chain.name + ", " + name, 
+        ...audio.table.chain.filter(p => p.stage == stage).map(p => audioRow(chain.id, p)));
+    part.dataset.stage = stage;
+    return part;
+}
+
+function audioChain(chain) {
+    const on = { key: "enabled", label: chain.name + " Processing", type: "B", unit: "", help: chain.note };
+    const select = audioEl('select', { id: "audio_" + chain.id + "_preset" });
+    select.setAttribute('form', 'audio-form');
+    select.className = "audio-preset-list";
+    const name = audioEl('input', { type: "text", id: "audio_" + chain.id + "_preset_name", maxLength: 60 });
+    name.setAttribute('form', 'audio-form');
+    const row = (label, el, ...more) => [
+        audioEl('label', { htmlFor: el.id, textContent: label }), audioEl('span', {}, el, " ", ...more)];
+
+    const list = audioEl('ol', {});
+    list.id = "audio_" + chain.id + "_order";
+    for (const s of audio.table.stages) {
+        const part = audioStage(chain, s.id, s.name);
+        const li = audioEl('li', {}, part);
+        li.dataset.stage = s.id;
+        const move = (text, step) => {
+            const b = audioButton(text, () => audioMove(chain, s, step));
+            b.setAttribute('aria-label', "Move " + s.name + (step < 0 ? " earlier" : " later"));
+            return b;
+        };
+        part.lastChild.append(audioEl('span', { textContent: "Order:" , style: "text-align: right" }), 
+            audioEl('span', {}, move("Move earlier", -1), " ", move("Move later", 1)));
+        list.append(li);
+    }
+    const bandpass = audioStage(chain, "bandpass", "Band-Pass Filter");
+    const peak = audioStage(chain, "peak", "Peak Limiter");
+    const levels = audio.table.chain.filter(p => p.stage == "levels").map(p => audioRow(chain.id, p));
+
+    const meters = audioPart("Measurements", chain.name + ", Measurements", 
+        audioEl('p', { className: "audio-note", textContent: "What it is doing now, brought up to date every second while this is open. Loudness is of the whole transmission." }),
+        audioEl('table', { id: "audio_" + chain.id + "_meters", className: "audio-wide" },
+            audioEl('caption', { textContent: chain.name + " measurements" })));
+    meters.addEventListener('toggle', () => { if (meters.open) audioMeters(chain, meters); });
+
+    const wide = (...e) => audioEl('div', { className: "audio-wide" }, ...e);
+    const steps = audioEl('p', { className: "audio-note", textContent: 
+        "The audio goes through these from the first to the last." });
+    const part = audioPart(chain.title, chain.name,
+        audioRow(chain.id, on),
+        ...row("Preset:", select, audioButton("Load Preset", () => audioLoadPreset(chain))),
+        ...row("Save These As:", name, audioButton("Save Preset", () => audioSavePreset(chain))),
+        ...levels, steps,
+        // (where the band-pass filter is, see AudioProcessing::Chain)
+        chain.id == "rx" ? wide(bandpass, list, peak) : wide(list, bandpass, peak), 
+        wide(meters));
+    part.id = "audio_" + chain.id;
+    return part;
+}
+
+function audioPresetsPart() {
+    const own = audioEl('select', { id: "audio_own_presets" });
+    own.setAttribute('form', 'audio-form');
+    const file = audioEl('input', { type: "file", id: "audio_import", accept: ".json,application/json" });
+    file.setAttribute('form', 'audio-form');
+    file.addEventListener('change', () => audioImport(file));
+    return audioPart("Your presets", "Your presets",
+        audioEl('p', { className: "audio-note", textContent: "Presets are for receive and for transmit. They have all settings of a chain, but not whether it is on, and not the emphasis and the PL filter. Export saves all of yours in one file, for another computer or to share." }),
+        audioEl('label', { htmlFor: own.id, textContent: "Your Presets:" }), 
+        audioEl('span', {}, own, " ", audioButton("Delete Preset", () => audioDelete(own))),
+        audioEl('span', { textContent: "" }), audioEl('span', {}, audioButton("Export Your Presets", audioExport)),
+        audioEl('label', { htmlFor: file.id, textContent: "Import Presets:" }), audioEl('span', {}, file));
+}
+
+// Puts the settings into the controls, and what is on into the names of the parts
+function audioShow(section) {
+    const settings = audio.settings[section];
+    const table = section == "radio" ? audio.table.radio : 
+        [ { key: "enabled", type: "B" }, ...audio.table.chain ];
+    for (const p of table) {
+        const el = document.getElementById("audio_" + section + "_" + p.key);
+        if (p.type == "B")
+            el.checked = settings[p.key];
+        else
+            el.value = settings[p.key];
+    }
+    const root = document.getElementById("audio_" + section);
+    for (const row of root.querySelectorAll('.audio-row[data-when]')) {
+        const [key, value] = row.dataset.when.split("=");
+        row.hidden = String(settings[key]) != value;
+    }
+    const say = (details, state) => {
+        const summary = details.querySelector('summary');
+        summary.textContent = summary.dataset.name + ": " + state;
+    };
+    if (section == "radio") {
+        const what = [];
+        if (settings.deemphasis_enabled) what.push("de-emphasis");
+        if (settings.preemphasis_enabled) what.push("pre-emphasis");
+        if (settings.pl_filter == 1) what.push("PL high-pass");
+        if (settings.pl_filter == 2) what.push("PL notch " + settings.pl_tone_hz + " Hz");
+        say(root, what.join(", ") || "off");
+        return;
+    }
+    say(root, settings.enabled ? "on" : "off");
+    for (const part of root.querySelectorAll('details[data-stage]')) {
+        const key = (part.dataset.stage == "peak" ? "lookahead_limiter" : part.dataset.stage) + "_enabled";
+        say(part, settings[key] ? "on" : "off");
+    }
+    // The stages in their order
+    const list = document.getElementById("audio_" + section + "_order");
+    settings.stage_order.split(",").forEach((id, i) => {
+        const li = list.querySelector('li[data-stage="' + id + '"]');
+        if (list.children[i] != li)
+            list.insertBefore(li, list.children[i]);
+    });
+}
+
+function audioMove(chain, stage, step) {
+    const settings = audio.settings[chain.id];
+    const order = settings.stage_order.split(",");
+    const from = order.indexOf(stage.id), to = from + step;
+    if (to < 0 || to >= order.length) {
+        audioStatus(stage.name + " is already " + (step < 0 ? "first" : "last"));
+        return;
+    }
+    const button = document.activeElement;
+    order.splice(from, 1);
+    order.splice(to, 0, stage.id);
+    settings.stage_order = order.join(",");
+    audioShow(chain.id);
+    button.focus();
+    audioStatus(stage.name + " is now " + (to + 1) + " of " + order.length);
+}
+
+function audioFillPresets() {
+    const own = Object.keys(audio.presets).sort((a, b) => a.localeCompare(b));
+    for (const select of document.querySelectorAll('.audio-preset-list')) {
+        const was = select.value;
+        select.replaceChildren(new Option("Choose a preset", ""));
+        select.append(audioEl('optgroup', { label: "Built in" }, ...audio.table.presets.map((p, i) => 
+            new Option(p.name + (p.description ? ": " + p.description : ""), "b" + i))));
+        if (own.length)
+            select.append(audioEl('optgroup', { label: "Yours" }, ...own.map(n => new Option(n, "o" + n))));
+        select.value = was;
+        if (select.selectedIndex < 0)
+            select.value = "";
+    }
+    document.getElementById('audio_own_presets').replaceChildren(
+        ...(own.length ? own.map(n => new Option(n, n)) : [ new Option("There are none yet", "") ]));
+}
+
+function audioLoadPreset(chain) {
+    const value = document.getElementById("audio_" + chain.id + "_preset").value;
+    if (!value) {
+        audioStatus("Choose a preset first.");
+        return;
+    }
+    const builtIn = value[0] == "b" ? audio.table.presets[parseInt(value.slice(1))] : null;
+    const name = builtIn ? builtIn.name : value.slice(1);
+    const settings = audio.settings[chain.id];
+    // (one that was changed by hand may not have all of them)
+    const start = {};
+    for (const p of audio.table.chain)
+        start[p.key] = p.type == "B" ? p.start != 0 : p.start;
+    audio.settings[chain.id] = { ...start, stage_order: audio.table.stages.map(s => s.id).join(","), 
+        ...(builtIn ? builtIn.settings : audio.presets[name]), enabled: settings.enabled };
+    audioShow(chain.id);
+    audioStatus(name + " is loaded for " + chain.name.toLowerCase() + ". Apply Audio Settings to use it." + 
+        (settings.enabled ? "" : " (" + chain.name + " Processing is off.)"));
+}
+
+async function audioPost(url, data) {
+    const response = await fetch(url, { method: 'POST', 
+        headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
+    if (!response.ok)
+        throw new Error("HTTP " + response.status);
+    return await response.json();
+}
+
+async function audioPresetPost(data, done) {
+    try {
+        const r = await audioPost('audio-presets', data);
+        if (r.presets) {
+            audio.presets = r.presets;
+            audioFillPresets();
+        }
+        audioStatus(r.ok ? done : r.message);
+        return r.ok;
+    } catch (error) {
+        audioStatus("That didn't work: " + error.message);
+        return false;
+    }
+}
+
+async function audioSavePreset(chain) {
+    const input = document.getElementById("audio_" + chain.id + "_preset_name");
+    const name = input.value.trim();
+    if (!name) {
+        audioStatus("Give the preset a name first.");
+        input.focus();
+        return;
+    }
+    if (name in audio.presets && !confirm("There is a preset " + name + " already. Replace it?"))
+        return;
+    const settings = { ...audio.settings[chain.id] };
+    delete settings.enabled;
+    if (await audioPresetPost({ action: "save", presets: { [name]: settings } }, "Preset " + name + " is saved."))
+        input.value = "";
+}
+
+function audioDelete(select) {
+    const name = select.value;
+    if (name && confirm("Delete the preset " + name + "?"))
+        audioPresetPost({ action: "delete", name: name }, "Preset " + name + " is deleted.");
+}
+
+// The same format as the presets that come with the program (amp-core/www/audio-presets.json)
+function audioExport() {
+    const presets = Object.entries(audio.presets).map(([name, settings]) => ({ name, description: "", settings }));
+    if (!presets.length) {
+        audioStatus("You have no presets yet.");
+        return;
+    }
+    const url = URL.createObjectURL(new Blob([JSON.stringify({ presets }, null, 2) + "\n"], { type: "application/json" }));
+    const a = audioEl('a', { href: url, download: "audio-presets.json" });
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+    audioStatus(presets.length + (presets.length == 1 ? " preset" : " presets") + " exported to audio-presets.json.");
+}
+
+async function audioImport(input) {
+    const file = input.files[0];
+    if (!file)
+        return;
+    try {
+        const data = JSON.parse(await file.text());
+        const presets = {};
+        for (const p of data.presets)
+            presets[p.name] = p.settings;
+        const names = Object.keys(presets);
+        const there = names.filter(n => n in audio.presets);
+        if (!there.length || confirm("This replaces your " + there.join(", ") + ". Go on?"))
+            await audioPresetPost({ action: "save", presets }, names.length + 
+                (names.length == 1 ? " preset" : " presets") + " imported.");
+    } catch (error) {
+        audioStatus("That isn't a file of audio presets.");
+    }
+    input.value = "";
+}
+
+async function audioApply() {
+    try {
+        const r = await audioPost('audio-save', audio.settings);
+        audioStatus(r.ok ? "Audio settings applied." : "The audio settings can't be saved.");
+    } catch (error) {
+        audioStatus("The audio settings can't be saved: " + error.message);
+    }
+}
+
+async function audioMeters(chain, part) {
+    const table = document.getElementById("audio_" + chain.id + "_meters");
+    let count = -1;
+    while (part.open) {
+        try {
+            const m = (await (await fetch('audio-meters')).json())[chain.id];
+            const level = (peak, lufs) => peak.toFixed(1) + " dBFS peak, " + 
+                (lufs < -100 ? "no loudness yet" : lufs.toFixed(1) + " LUFS");
+            const rows = !m.on ? [["State", "Off"]] : !m.count ? [["State", "No audio yet"]] : [
+                ["State", m.count == count ? "No audio now (this is the last there was)" : "Working"],
+                ["Level in", level(m.inPeak, m.inLufs)],
+                ["Expander", m.expander.toFixed(1) + " dB"],
+                ["AGC gain", (m.agc > 0 ? "+" : "") + m.agc.toFixed(1) + " dB"],
+                ["De-esser", m.deesser.toFixed(1) + " dB"],
+                ["Compressor", m.compressor.toFixed(1) + " dB"],
+                ["Band Limiter", m.limiter.toFixed(1) + " dB"],
+                ["Peak Limiter", m.peak.toFixed(1) + " dB"],
+                ["Level out", level(m.outPeak, m.outLufs)]];
+            count = m.on ? m.count : -1;
+            // (only the text changes, so that a screen reader keeps its place)
+            while (table.rows.length > rows.length)
+                table.deleteRow(-1);
+            rows.forEach(([name, value], i) => {
+                const row = table.rows[i] || table.insertRow();
+                if (!row.cells.length) {
+                    const th = audioEl('th', { scope: "row" });
+                    row.append(th, audioEl('td'));
+                }
+                if (row.cells[0].textContent != name) row.cells[0].textContent = name;
+                if (row.cells[1].textContent != value) row.cells[1].textContent = value;
+            });
+        } catch (error) {
+            // (it may be restarting)
+        }
+        await new Promise(resolve => setTimeout(resolve, 1000));
+    }
+}
+
+async function audioSetup() {
+    let data;
+    try {
+        data = await (await fetch('audio')).json();
+    } catch (error) {
+        console.error('Error fetching the audio settings:', error.message);
+        return;
+    }
+    if (!data.available)
+        return;
+    audio = data;
+    const parts = document.getElementById('audio-parts');
+    for (const chain of AUDIO_CHAINS)
+        parts.append(audioChain(chain));
+    if (audio.table.radio.length) {
+        const rows = stage => audio.table.radio.filter(p => p.stage == stage).map(p => audioRow("radio", p));
+        const radio = audioPart("Radio: emphasis and PL filter", "Radio", 
+            audioEl('p', { className: "audio-note", textContent: "Only for a radio that is connected to flat (discriminator and modulator) audio. These work by themselves, also with receive and transmit processing off. An SA818 has its own pre- and de-emphasis: use only one of them." }), 
+            ...rows("receive"), ...rows("transmit"));
+        radio.id = "audio_radio";
+        parts.append(radio);
+        audioShow("radio");
+    }
+    parts.append(audioPresetsPart());
+    for (const chain of AUDIO_CHAINS)
+        audioShow(chain.id);
+    audioFillPresets();
+    document.getElementById('audio-form').addEventListener('submit', event => {
+        event.preventDefault();
+        audioApply();
+    });
+    document.getElementById('audio-section').hidden = false;
+}
+
 async function configLoad() {
     try {
         const response = await fetch('config-load');
@@ -1139,6 +1623,8 @@ function configStore() {
     // Augment with whatever is in the screen
     const form = document.getElementById('config-form');
     getDataFromForm(form, fullConfig)
+    if (audio)
+        fullConfig["audio"] = audio.settings;
 
     // Push back to the server
     fetch('/config-save', {
@@ -1234,6 +1720,7 @@ document.addEventListener('DOMContentLoaded', async() => {
     await setupForm(form);
     await speechSetup();
     await configLoad();
+    await audioSetup();
 });
     </script>
     </body>

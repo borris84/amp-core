@@ -70,5 +70,11 @@ void NoiseReducer::process(int16_t* pcm48k, unsigned blockSize) {
     }
 }
 
+void NoiseReducer::process(float* x, unsigned blockSize) {
+    assert(blockSize % FRAME == 0);
+    for (unsigned b = 0; b < blockSize; b += FRAME)
+        amp_rnn_rnnoise_process_frame((DenoiseState*)_state, x + b, x + b);
+}
+
     }
 }

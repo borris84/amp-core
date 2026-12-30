@@ -59,7 +59,23 @@ void ConfigPoller::oneSecTick() {
                 json j = json::parse(ifstream(_fn));
                 _populateDefaults(j);
                 // Fire the callbacks
-                _cb(j);
+                json rest = j, audio;
+                for (const char* k : { "audio", "audioPresets" }) {
+                    audio[k] = j.contains(k) ? j[k] : json();
+                    rest.erase(k);
+                }
+                // (these change each time that it is saved)
+                rest.erase("lastUpdateMs");
+                rest.erase("version");
+                const bool onlyAudio = !_startup && _audioCb && rest == _lastRest && audio != _lastAudio;
+                _lastRest = rest;
+                _lastAudio = audio;
+                if (_audioCb)
+                    _audioCb(j);
+                if (onlyAudio)
+                    _log.info("Audio processing settings changed");
+                else
+                    _cb(j);
                 if (_startup && _startupCb)
                     _startupCb(j);
             } catch(json::exception& ex) {

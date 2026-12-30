@@ -50,6 +50,7 @@ extern "C" {
 #include "ThreadUtil.h"
 #include "TraceLog.h"
 #include "SerialUtil.h"
+#include "AudioProcessing.h"
 
 #define CMEDIA_VENDOR_ID ("0d8c")
 // The largest number of log lines that will be returned in a single response
@@ -153,6 +154,40 @@ void WebUi::consume(const Message& msg) {
         o["net-tx-meter"] = payload->tx1Db;
         _levels.set(o);
     }
+}
+
+bool WebUi::_changeConfig(std::function<void(json& cfg)> change, bool startOver) {
+    std::lock_guard<std::mutex> lock(_configFileMutex);
+    json cfg = json::object();
+    {
+        ifstream in(_configFileName);
+        if (in.is_open())
+            cfg = json::parse(in, nullptr, false);
+        if (!cfg.is_object()) {
+            if (!startOver) {
+                _log.error("%s can't be read, so it isn't changed", _configFileName.c_str());
+                return false;
+            }
+            cfg = json::object();
+        }
+    }
+    change(cfg);
+    cfg["lastUpdateMs"] = _clock.timeUs() / 1000;
+    cfg["version"] = _version;
+    ofstream cf(_configFileName);
+    cf << cfg.dump(4, ' ', false, nlohmann::json::error_handler_t::replace) << endl;
+    return cf.good();
+}
+
+/** @param given { "rx", "tx", "radio" }: what is there goes over what is in the file */
+static void changeAudio(json& cfg, const json& given) {
+    if (!given.is_object())
+        return;
+    json audio = cfg.contains("audio") && cfg["audio"].is_object() ? cfg["audio"] : json::object();
+    for (const char* s : { "rx", "tx", "radio" })
+        if (given.contains(s) && given[s].is_object())
+            audio[s] = AudioProcessing::complete(s, given[s]);
+    cfg["audio"] = audio;
 }
 
 // https://github.com/joedf/base64.c/blob/master/base64.h
@@ -499,6 +534,9 @@ void WebUi::uiThread(WebUi* ui, MessageConsumer* bus, CircularBuffer2Locked* log
             c["appPasswordSet"] = c["appPassword"].is_string() && !c["appPassword"].get<std::string>().empty();
             c["appPassword"] = "";
         }
+        // (these are in /audio)
+        c.erase("audio");
+        c.erase("audioPresets");
         res.set_content(c.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace), "application/json");
     });
     svr.Post("/config-save", [ui](const httplib::Request &, httplib::Response &res, 
@@ -511,31 +549,104 @@ void WebUi::uiThread(WebUi* ui, MessageConsumer* bus, CircularBuffer2Locked* log
         json jBody = json::parse(body);
         // The page's settings go over what is in the file; the settings that
         // aren't on the page (set by hand) stay
-        json merged = json::object();
-        {
-            ifstream in(ui->_configFileName);
-            try {
-                if (in.is_open())
-                    merged = json::parse(in);
-            } catch (const std::exception&) {
+        ui->_changeConfig([&jBody, ui](json& merged) {
+            for (auto it = jBody.begin(); it != jBody.end(); ++it) {
+                if (it.key() == "audioPresets")
+                    continue;
+                if (it.key() == "audio") {
+                    if (ui->_audio)
+                        changeAudio(merged, it.value());
+                    continue;
+                }
+                // (an empty password from the page is the one that is there, which
+                // the page isn't given; nor is whether there is one kept)
+                if (it.key() == "appPasswordSet")
+                    continue;
+                if (it.key() == "appPassword" && it.value().is_string() && 
+                    it.value().get<std::string>().empty() && merged.contains("appPassword"))
+                    continue;
+                merged[it.key()] = it.value();
             }
-            if (!merged.is_object())
-                merged = json::object();
+        }, true);
+    });
+
+    // ------ Audio processing (part of the configuration page) ----------------
+
+    // { "available", "table": what there is (see AudioProcessing::describe()), "settings": 
+    //   { "rx", "tx", "radio" }, "presets": { "name": { settings } } (the user's own) }
+    svr.Get("/audio", [ui](const httplib::Request &, httplib::Response &res) {
+        json o;
+        o["available"] = ui->_audio != nullptr;
+        if (ui->_audio) {
+            const json cfg = ui->_config.getCopy();
+            const json audio = cfg.is_object() && cfg.contains("audio") && cfg["audio"].is_object() ? 
+                cfg["audio"] : json::object();
+            o["table"] = ui->_audio->describe();
+            for (const char* s : { "rx", "tx", "radio" })
+                o["settings"][s] = AudioProcessing::complete(s, audio.value(s, json::object()));
+            o["presets"] = cfg.is_object() && cfg.contains("audioPresets") && cfg["audioPresets"].is_object() ?
+                cfg["audioPresets"] : json::object();
         }
-        for (auto it = jBody.begin(); it != jBody.end(); ++it) {
-            // (an empty password from the page is the one that is there, which
-            // the page isn't given; nor is whether there is one kept)
-            if (it.key() == "appPasswordSet")
-                continue;
-            if (it.key() == "appPassword" && it.value().is_string() && 
-                it.value().get<std::string>().empty() && merged.contains("appPassword"))
-                continue;
-            merged[it.key()] = it.value();
+        res.set_content(o.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace), "application/json");
+    });
+    svr.Get("/audio-meters", [ui](const httplib::Request &, httplib::Response &res) {
+        res.set_content(ui->_audio ? ui->_audio->meters().dump() : "{}", "application/json");
+    });
+    // { "rx", "tx", "radio" } -> { "ok" }. It is used within a second, without a break in the audio.
+    svr.Post("/audio-save", [ui](const httplib::Request& req, httplib::Response &res) {
+        json o = { { "ok", false } };
+        const json given = json::parse(req.body, nullptr, false);
+        if (ui->_audio && given.is_object())
+            o["ok"] = ui->_changeConfig([&given](json& cfg) { changeAudio(cfg, given); });
+        res.set_content(o.dump(), "application/json");
+    });
+    // { "action": "save", "presets": { "name": { settings }, ... } } or { "action": "delete", "name" }
+    // -> { "ok", "message", "presets": all of them now }
+    svr.Post("/audio-presets", [ui](const httplib::Request& req, httplib::Response &res) {
+        json o = { { "ok", false }, { "message", "That request isn't understood." } };
+        const json given = json::parse(req.body, nullptr, false);
+        if (ui->_audio && given.is_object() && given.contains("action") && given["action"].is_string()) {
+            const string action = given["action"].get<string>();
+            json add = json::object();
+            string wrong;
+            if (action == "save" && given.contains("presets") && given["presets"].is_object())
+                for (auto it = given["presets"].begin(); it != given["presets"].end(); ++it) {
+                    string name = it.key();
+                    trim(name);
+                    if (name.empty() || name.size() > 60 || !it.value().is_object()) {
+                        wrong = "A preset needs a name of up to 60 characters.";
+                        continue;
+                    }
+                    add[name] = AudioProcessing::complete("rx", it.value());
+                    add[name].erase("enabled");
+                }
+            else if (action != "delete" || !given.contains("name") || !given["name"].is_string())
+                wrong = "That request isn't understood.";
+            if (!wrong.empty())
+                o["message"] = wrong;
+            else {
+                json now;
+                bool full = false;
+                const bool ok = ui->_changeConfig([&](json& cfg) {
+                    if (!cfg.contains("audioPresets") || !cfg["audioPresets"].is_object())
+                        cfg["audioPresets"] = json::object();
+                    json all = cfg["audioPresets"];
+                    if (action == "delete")
+                        all.erase(given["name"].get<string>());
+                    else
+                        all.update(add);
+                    full = all.size() > 100;
+                    if (!full)
+                        cfg["audioPresets"] = all;
+                    now = cfg["audioPresets"];
+                });
+                o["ok"] = ok && !full;
+                o["message"] = full ? "There can't be more than 100 presets." : 
+                    ok ? "" : "The configuration file can't be changed.";
+                o["presets"] = now;
+            }
         }
-        merged["lastUpdateMs"] = ui->_clock.timeUs() / 1000;
-        merged["version"] = ui->_version;
-        ofstream cf(ui->_configFileName);
-        cf << merged.dump(4, ' ', false, nlohmann::json::error_handler_t::replace) << endl;
+        res.set_content(o.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace), "application/json");
     });
 
     // This is the end-point that supplies choices for the dynamic select/option

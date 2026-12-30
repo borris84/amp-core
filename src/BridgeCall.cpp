@@ -1503,6 +1503,19 @@ void BridgeCall::setConferenceOutput(const int16_t* pcm48k, unsigned blockSize, 
     if (_rxMuted || _noiseDropping)
         mixCount = 0;
 
+    // The audio processing of the radio: only what comes from the others
+    int16_t processed[BLOCK_SIZE_48K];
+    if (mixCount > 0 && _mode == Mode::NORMAL && _bridge && _bridge->_radioAudio && 
+        _bridge->_radioAudio->isTxOn() && _isRadio()) {
+        uint64_t& lastMs = _bridge->_radioAudioMs;
+        if (lastMs == 0 || nowMs > lastMs + 3 * BLOCK_PERIOD_MS)
+            _bridge->_radioAudio->txStart(lastMs == 0 ? 60000 : (uint32_t)std::min<uint64_t>(nowMs - lastMs, 60000));
+        lastMs = nowMs;
+        memcpy(processed, pcm48k, sizeof(processed));
+        _bridge->_radioAudio->txProcess(processed, BLOCK_SIZE_48K);
+        pcm48k = processed;
+    }
+
     // If we are in conference mode then mix in the conference output
     if (over) {
         if (mixCount > 0)

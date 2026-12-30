@@ -19,6 +19,7 @@
 
 #include <atomic>
 #include <functional>
+#include <mutex>
 #include <string>
 #include <vector>
 #include <utility>
@@ -43,6 +44,8 @@ class TraceLog;
 class CircularBuffer2Locked;
 
     namespace amp {
+
+class AudioProcessing;
 
 /**
  * A web server for a simple UI.  
@@ -74,6 +77,9 @@ public:
     void setSpeech(std::function<json()> engines,
         std::function<std::string(const json& settings, const std::string& text, std::string& err)> preview) {
         _speechEngines = engines; _speechPreview = preview; }
+
+    /** The audio processing, where there is any (before the page is started). */
+    void setAudio(const AudioProcessing* a) { _audio = a; }
 
     /**
      * The number this program calls from: the node number, or in app login mode
@@ -110,6 +116,14 @@ public:
 private:
 
     bool _checkAuthorization(const std::string& auth) const;
+    /** 
+     * Changes the configuration file. 
+     * @param change Gets what is in it
+     * @param startOver If what is there can't be read: change() gets an empty one. 
+     * Otherwise the file is left as it is.
+     * @returns False if it wasn't changed 
+     */
+    bool _changeConfig(std::function<void(json& cfg)> change, bool startOver = false);
 
     Log& _log;
     Clock& _clock;
@@ -125,6 +139,10 @@ private:
     std::function<json()> _speechEngines;
     std::function<std::string(const json&, const std::string&, std::string&)> _speechPreview;
     
+    const AudioProcessing* _audio = nullptr;
+    // Requests come on several threads
+    std::mutex _configFileMutex;
+
     std::atomic<bool> _ptt;
 
     copyableatomic<json> _config;

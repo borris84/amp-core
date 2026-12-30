@@ -127,6 +127,12 @@ public:
         enum class Names { NODE, CALL, BOTH } names = Names::NODE;
     };
     void setRadioSpeech(const RadioSpeech& s) { _radioSpeech = s; }
+
+    /** 
+     * The audio processing of the radio, or null: what it hears from the other calls goes 
+     * through it, before speech and tones are added. 
+     */
+    void setRadioAudio(RadioAudio* a) { _radioAudio = a; }
     /** What a node is called in speech. @param kind What goes in front of a number, ex: "Node " */
     std::string sayNode(const std::string& node, const char* kind) const;
     /**
@@ -674,6 +680,9 @@ private:
     float _echoLinkLimiterDb = -5.0f;
     bool _linkAnnouncements = true;
     RadioSpeech _radioSpeech;
+    RadioAudio* _radioAudio = nullptr;
+    // The last time that it had something to do
+    uint64_t _radioAudioMs = 0;
     // (only used in a tick)
     std::vector<const BridgeCall*> _talkers;
     // When someone was transmitting last (the main channel, with the radio's own receiver)

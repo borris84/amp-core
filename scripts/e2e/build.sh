@@ -77,6 +77,8 @@ c++ -std=c++23 -O2 -Wall -Wpedantic -o $W/bin/amp-rx $C/tools/amp-rx.cpp || { ec
     $C/Message.cpp $C/Line.cpp $C/IAX2Util.cpp $C/Resampler.cpp $TRANS $TOOLS $K/StateMachine.cpp $K/DTMFDetector2.cpp \
     itu-g711-codec/src/codec.cpp $CMSIS; cd $W/hub; }
 gcc -O2 -w -c -o $W/rnnoise.o $C/rnnoise/rnnoise-all.c || { echo "rnnoise build failed"; exit 1; }
+xxd -n _amp_core_www_audio_presets_json -i /core/www/audio-presets.json > $W/audio-presets.c && gcc -c -o $W/audio-presets.o $W/audio-presets.c || { echo "audio presets build failed"; exit 1; }
+cc_test audio-processing-test $C/tests/audio-processing-test.cpp $C/AudioProcessing.cpp $W/audio-presets.o
 cc_test noise-reducer-test $C/tests/noise-reducer-test.cpp $C/NoiseReducer.cpp $W/rnnoise.o
 cc_test gsm-test $C/tests/gsm-test.cpp $C/Transcoder_GSM.cpp
 cc_test loudness-test $C/tests/loudness-test.cpp $C/Loudness.cpp
@@ -95,6 +97,10 @@ cc_test dtmf-mute-test $C/tests/dtmf-mute-test.cpp -I$C/tests $C/BridgeIn.cpp $C
 cc_test noise-detector-test $C/tests/noise-detector-test.cpp -I$C/tests $C/BridgeIn.cpp $C/KerchunkFilter.cpp $C/Message.cpp \
     $C/Resampler.cpp $C/IAX2Util.cpp itu-g711-codec/src/Plc.cpp itu-g711-codec/src/codec.cpp $TRANS $TOOLS $CMSIS
 # (a whole Bridge: everything in amp-server but its main())
+[ -d /server ] && { cd $W/server; c++ -std=c++23 -O2 -Wall $INC -Isound-map/include -o $W/bin/config-poller-test $C/tests/config-poller-test.cpp \
+    $(find $W/server-build/CMakeFiles/amp-server.dir -name '*.o' ! -path '*amp-server.dir/src/main.cpp.o') \
+    $(sed 's/.* -o amp-server//' $W/server-build/CMakeFiles/amp-server.dir/link.txt) > $W/config-poller-test-build.log 2>&1 \
+    || { echo "config-poller-test build failed"; grep error $W/config-poller-test-build.log | head; exit 1; }; cd - > /dev/null; }
 [ -d /server ] && { cd $W/server; c++ -std=c++23 -O2 -Wall $INC -o $W/bin/dtmf-command-test $C/tests/dtmf-command-test.cpp \
     $(find $W/server-build/CMakeFiles/amp-server.dir -name '*.o' ! -path '*amp-server.dir/src/main.cpp.o') \
     $(sed 's/.* -o amp-server//' $W/server-build/CMakeFiles/amp-server.dir/link.txt) > $W/dtmf-command-test-build.log 2>&1 \

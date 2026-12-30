@@ -160,6 +160,12 @@ public:
     /** Something that all of the captured audio goes through (ex: noise reduction), or null. */
     void setCaptureFilter(std::unique_ptr<amp::AudioFilter> f) { _captureFilter = std::move(f); }
 
+    /** 
+     * The audio processing (see AudioProcessing), or null. The level meters get the received
+     * audio from before it.
+     */
+    void setAudio(amp::RadioAudio* a) { _audio = a; }
+
     /**
      * No sample of the received audio that is sent on is over this (dBFS). It is the last 
      * thing that is done to the audio, with a look-ahead (and so a delay) of 1 ms. The level 
@@ -257,7 +263,13 @@ protected:
      * on the bus.
      */
     void _distributeCapturedAudio(const int16_t* frame, unsigned frameLen,
-        uint32_t actualCaptureMs, uint32_t idealCaptureMs);
+        uint32_t actualCaptureMs, uint32_t idealCaptureMs, bool limited = false);
+
+    /** The audio processing, the capture filter and the limiter. @param out Gets the result */
+    void _processReceived(const int16_t* frame, int16_t* out);
+
+    /** Everything that is played goes through here */
+    PlayStatus _play(int16_t* pcm48k);
 
     void _sendTalkerId();
 
@@ -429,6 +441,7 @@ private:
     std::queue<PCM16Frame> _captureDelayLine;
     std::unique_ptr<amp::AudioFilter> _captureFilter;
     std::unique_ptr<amp::BrickWallLimiter> _captureLimiter;
+    amp::RadioAudio* _audio = nullptr;
     // This controls the minimum size of the capture delay line
     unsigned _captureDelayLineThreshold = 0;
 

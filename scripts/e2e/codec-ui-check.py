@@ -102,6 +102,73 @@ class Page:
         return await self.js("document.getElementById('codec-priority-status').textContent")
 
 
+async def audio_checks(p):
+    """The audio processing section"""
+    print("  -- audio processing")
+    check(await p.wait_js("audio !== null && !document.getElementById('audio-section').hidden"), "the section is there")
+    check(await p.js("[...document.querySelectorAll('#audio-parts details')].every(d => !d.open)"), "everything is closed")
+    tops = "[...document.querySelectorAll('#audio-parts > details > summary')].map(s => s.textContent).join(' | ')"
+    check(await p.js(tops) == "Receive: what this node hears: off | Transmit: what you hear from this node: off | Radio: emphasis and PL filter: off | Your presets",
+          "the parts, and that they are off: " + await p.js(tops))
+    # Open everything: what a screen reader and a keyboard get
+    await p.js("document.querySelectorAll('#audio-parts details').forEach(d => { d.open = true; })")
+    ctl = "[...document.querySelectorAll('#audio-parts input, #audio-parts select')]"
+    n = await p.js(ctl + ".length")
+    check(n > 200 and await p.js(ctl + ".every(e => e.labels.length === 1 && e.labels[0].textContent.trim() && !e.name && !e.disabled)"),
+          f"all {n} controls have a label, and none is in the page's own form")
+    check(await p.js("[...document.querySelectorAll('#audio-parts [aria-describedby]')].every(e => document.getElementById(e.getAttribute('aria-describedby')))"), "the help that they name is there")
+    mine = [x for x in await p.js(AUDIT) if "audio" in x.lower() or "id \"" in x]
+    check(not mine, "accessibility: " + ("no problems" if not mine else "; ".join(mine[:5])))
+    check(await p.js("document.getElementById('audio_rx_compressor_ratio').offsetParent === null && document.getElementById('audio_rx_compressor_mid_ratio').offsetParent !== null"),
+          "three bands: the settings for one are hidden")
+    await p.shot("audio-1-open")
+    put = "(id, v) => { const e = document.getElementById(id); if (e.type == 'checkbox') e.checked = v; else e.value = v; e.dispatchEvent(new Event('change', { bubbles: true })); }"
+    await p.js(f"window.put = {put}")
+    await p.js("put('audio_rx_compressor_bands', '1')")
+    check(await p.js("document.getElementById('audio_rx_compressor_ratio').offsetParent !== null && document.getElementById('audio_rx_compressor_mid_ratio').offsetParent === null"),
+          "one band: the other way around")
+    # A preset, and a number over its limit
+    status = "new Promise(r => setTimeout(() => r(document.getElementById('audio-status').textContent), 400))"
+    await p.js("audioLoadPreset(AUDIO_CHAINS[0])")
+    check(await p.js(status) == "Choose a preset first.", "no preset chosen: said so")
+    await p.js("put('audio_rx_preset', 'b1'); audioLoadPreset(AUDIO_CHAINS[0])")
+    st = await p.js(status)
+    check(st.startswith("Even Level is loaded for receive."), "a preset: " + st)
+    check(await p.js("document.getElementById('audio_rx_agc_enabled').checked && !document.getElementById('audio_rx_enabled').checked"), "it is in the controls, and doesn't turn anything on")
+    await p.js("put('audio_rx_output_gain_db', '999')")
+    check(await p.js("+document.getElementById('audio_rx_output_gain_db').value < 100"), "a number over the limit becomes the limit")
+    await p.js("put('audio_rx_output_gain_db', '0'); put('audio_rx_enabled', true); put('audio_rx_agc_target_lufs', '-18'); put('audio_tx_enabled', true)")
+    await p.js("put('audio_radio_deemphasis_enabled', true); put('audio_radio_pl_filter', '2'); put('audio_radio_pl_tone_hz', '127.3')")
+    # The order, by keyboard: the focus stays
+    await p.press("Move Equalizer later")
+    check(await p.js(status) == "Equalizer is now 2 of 6" and await p.js("document.activeElement.getAttribute('aria-label')") == "Move Equalizer later",
+          "a stage moves later, announced, and the focus stays")
+    # Enter in a number applies this section, and nothing else on the page
+    await p.js("document.getElementById('audio_rx_agc_target_lufs').focus()")
+    for t in ("keyDown", "keyUp"):
+        await p.call("Input.dispatchKeyEvent", type=t, key="Enter", code="Enter", windowsVirtualKeyCode=13, nativeVirtualKeyCode=13,
+                     **({"text": "\r"} if t == "keyDown" else {}))
+    await asyncio.sleep(1)
+    check(await p.js(status) == "Audio settings applied.", "Enter applies them")
+    got = await p.js("fetch('/audio').then(r => r.json()).then(j => [j.settings.rx.enabled, j.settings.rx.agc_target_lufs, j.settings.rx.stage_order.split(',')[0], j.settings.radio.pl_tone_hz].join(' '))")
+    check(got == "true -18 expander 127.3", "the server has them: " + got)
+    check(await p.js("fetch('/config-load').then(r => r.json()).then(j => 'audio' in j)") is False, "they aren't in the page's own settings")
+    # Presets of one's own
+    await p.js("document.getElementById('audio_rx_preset_name').value = 'Mine <1>'; audioSavePreset(AUDIO_CHAINS[0])")
+    check(await p.js(status) == "Preset Mine <1> is saved.", "saved as a preset")
+    check(await p.js("[...document.getElementById('audio_tx_preset').options].some(o => o.text == 'Mine <1>')"), "it can be chosen for transmit too")
+    await p.js("(async () => { const f = new File([JSON.stringify({ presets: [{ name: 'From a file', settings: { agc_enabled: true, agc_target_lufs: 99 } }] })], 'x.json'); await audioImport({ files: [f], value: '' }); })()")
+    check(await p.js("audio.presets['From a file'].agc_target_lufs") == -3, "one from a file, with its limits kept")
+    await p.js("audioImport({ files: [new File(['no'], 'x.json')], value: '' })")
+    check(await p.js(status) == "That isn't a file of audio presets.", "a file that isn't one")
+    await p.js("window.confirm = () => true; document.getElementById('audio_own_presets').value = 'From a file'; audioDelete(document.getElementById('audio_own_presets'))")
+    await asyncio.sleep(0.4)
+    check(await p.js("Object.keys(audio.presets).join()") == "Mine <1>", "and deleted")
+    m = "document.getElementById('audio_tx_meters').textContent"
+    check(await p.wait_js(m + ".includes('No audio yet')", 4), "measurements: " + await p.js(m))
+    await p.js("document.querySelectorAll('#audio-parts details').forEach(d => { d.open = false; })")
+
+
 async def main():
     chrome = subprocess.Popen(["chromium", "--headless=new", "--no-sandbox", "--disable-gpu",
                                "--remote-debugging-port=9223", "--window-size=1200,1000", "about:blank"],
@@ -227,6 +294,8 @@ async def main():
                 mine = [x for x in await p.js(AUDIT) if "courtesy" in x.lower() or "rxd" in x.lower() or "rxs" in x.lower() or "echolink" in x.lower() or "speech" in x.lower()]
                 check(not mine, "accessibility of those: " + ("no problems" if not mine else "; ".join(mine)))
 
+                await audio_checks(p)
+
                 # Save: the server gets the list
                 await p.js("document.querySelector('input[type=submit][value=Save]').click()")
                 await asyncio.sleep(1.5)
@@ -252,6 +321,11 @@ async def main():
                 await asyncio.sleep(1.5)
                 check(await p.js("fetch('/config-load').then(r => r.json()).then(j => j.courtesyEnable)") == "0",
                       "turned off again: saved as off")
+
+                check(await p.wait_js("audio !== null"), "the audio processing is there again")
+                check(await p.js("[audio.settings.rx.enabled, audio.settings.rx.agc_target_lufs, audio.settings.rx.stage_order.split(',')[0], audio.settings.tx.enabled, audio.settings.radio.pl_filter].join(' ')") == "true -18 expander true 2",
+                      "and as it was saved")
+                check(await p.js("document.querySelector('#audio_radio > summary').textContent") == "Radio: emphasis and PL filter: de-emphasis, PL notch 127.3 Hz", "the radio part says what is on")
 
                 check(not p.errors, "no JavaScript errors" + ("" if not p.errors else ": " + "; ".join(p.errors[:5])))
                 rd.cancel()

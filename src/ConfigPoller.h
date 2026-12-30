@@ -47,6 +47,13 @@ public:
         std::function<void(const json& cfg)> configChangeCb,
         std::function<void(const json& cfg)> startupCb = nullptr);
 
+    /**
+     * The audio processing ("audio" and "audioPresets" in the document). This is called for
+     * every change, and when nothing but these changed it is the only one that is called: the
+     * sound device isn't opened again while somebody tries settings.
+     */
+    void setAudioCb(std::function<void(const json& cfg)> cb) { _audioCb = cb; }
+
     // ----- Runnable2 --------------------------------------------------------
 
     void oneSecTick();
@@ -59,6 +66,9 @@ private:
     std::string _fn;
     std::function<void(const json& cfg)> _cb;
     std::function<void(const json& cfg)> _startupCb;
+    std::function<void(const json& cfg)> _audioCb;
+    // The document as it was last, in two parts
+    json _lastRest, _lastAudio;
     // Initialize at the epoch
     std::filesystem::file_time_type _lastUpdate;
     bool _startup = true;

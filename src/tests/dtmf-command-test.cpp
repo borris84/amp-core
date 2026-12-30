@@ -15,6 +15,7 @@
 #include "Bridge.h"
 #include "BridgeCall.h"
 #include "Message.h"
+#include "AudioFilter.h"
 #include "LinksFile.h"
 #include "NodeDatabase.h"
 #include "amp/Ampersand.h"
@@ -606,6 +607,42 @@ int main(int, const char**) {
     run(50, true);
     CHECK(near(speechLow, 6000) && near(talkLow, 6000));
     settle();
+
+    // Its audio processing: twice as loud, and it counts
+    struct Louder : public RadioAudio {
+        bool isRxOn() const override { return on; }
+        void rxStart(uint32_t) override { starts++; }
+        void rxBefore(float*, unsigned) override { }
+        void rxAfter(float* p, unsigned n) override { for (unsigned i = 0; i < n; i++) p[i] *= 2; }
+        bool rxForDtmf(int16_t*, unsigned) override { return false; }
+        bool isTxOn() const override { return on; }
+        void txStart(uint32_t) override { starts++; }
+        void txProcess(int16_t* p, unsigned n) override { blocks++; for (unsigned i = 0; i < n; i++) p[i] *= 2; }
+        void outStart() override { outs++; }
+        void outProcess(int16_t* p, unsigned n) override { for (unsigned i = 0; i < n; i++) p[i] /= 2; }
+        bool on = true;
+        int starts = 0, blocks = 0, outs = 0;
+    } louder;
+    // Only what comes from the others goes through it, not the speech
+    bridge.setRadioSpeech({ .on = true, .duckDb = 0 });
+    bridge.setRadioAudio(&louder);
+    run(40, true);
+    CHECK(near(talkLow, 12000) && near(talkHigh, 12000));
+    speak(60);
+    run(50, true);
+    CHECK(near(talkLow, 12000) && near(speechLow, 6000) && near(speechHigh, 6000));
+    CHECK(louder.starts == 1);
+    settle();
+    louder.blocks = 0;
+    speak(40);
+    run(30, false);
+    CHECK(near(speechLow, 6000) && louder.blocks == 0);
+    settle();
+    louder.on = false;
+    run(40, true);
+    CHECK(near(talkLow, 6000) && louder.blocks == 0);
+    settle();
+    bridge.setRadioAudio(nullptr);
 
     // What the radio's audio ended with, for its courtesy tone
     {

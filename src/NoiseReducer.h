@@ -35,6 +35,7 @@ public:
 
     void reset() override;
     void process(int16_t* pcm48k, unsigned blockSize) override;
+    void process(float* x, unsigned blockSize) override;
 
 private:
     // (RNNoise's DenoiseState)

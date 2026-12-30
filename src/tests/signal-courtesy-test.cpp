@@ -672,6 +672,45 @@ static void captureLimiterTest(Log& log) {
     CHECK(same);
 }
 
+/** The audio processing: what is received goes through it, and so does all that is played. */
+static void audioProcessingTest(Log& log) {
+    // Its audio processing: twice as loud, and it counts
+    struct Louder : public amp::RadioAudio {
+        bool isRxOn() const override { return on; }
+        void rxStart(uint32_t) override { starts++; }
+        void rxBefore(float*, unsigned) override { }
+        void rxAfter(float* p, unsigned n) override { for (unsigned i = 0; i < n; i++) p[i] *= 2; }
+        bool rxForDtmf(int16_t*, unsigned) override { return false; }
+        bool isTxOn() const override { return on; }
+        void txStart(uint32_t) override { starts++; }
+        void txProcess(int16_t* p, unsigned n) override { blocks++; for (unsigned i = 0; i < n; i++) p[i] *= 2; }
+        void outStart() override { outs++; }
+        void outProcess(int16_t* p, unsigned n) override { for (unsigned i = 0; i < n; i++) p[i] /= 2; }
+        bool on = true;
+        int starts = 0, blocks = 0, outs = 0;
+    } louder;
+    Heard heard;
+    FakeClock clock;
+    FakeRadio radio(log, clock, heard);
+    radio.setCaptureLimiter(-2.0f);
+    radio.setAudio(&louder);
+    auto send = [&](int16_t value) {
+        heard.values.clear();
+        radio.consume(MessageEmpty::signal(Message::SignalType::COS_ON));
+        for (int i = 0; i < 10; i++) { clock.us += 20000; radio.hear(value); radio.audioRateTick(clock.time()); }
+        radio.consume(MessageEmpty::signal(Message::SignalType::COS_OFF));
+        for (int i = 0; i < 50; i++) { clock.us += 20000; radio.hear(0); radio.audioRateTick(clock.time()); }
+    };
+    // (the limiter is after it, and nothing goes around)
+    send(1000); CHECK(heard.count(2000) >= 9 && louder.starts == 1);
+    send(20000); CHECK(heard.count(20000) == 0 && heard.count(-25536) == 0 && louder.starts == 2);
+    for (int v : heard.values) CHECK(v >= 0 && v <= 26028);
+    louder.on = false;
+    send(1000); CHECK(heard.count(1000) >= 9);
+    radio.setAudio(nullptr);
+    send(1000); CHECK(heard.count(1000) >= 9);
+}
+
 int main(int, const char**) {
     Log log([](const char*, const char*, const char*) { });
     signalInTest(log);
@@ -683,6 +722,7 @@ int main(int, const char**) {
     dtmfMuteTest(log);
     captureFilterTest(log);
     captureLimiterTest(log);
+    audioProcessingTest(log);
     cout << (failures ? "FAILED" : "signal and courtesy tests passed") << endl;
     return failures ? 1 : 0;
 }

@@ -228,7 +228,7 @@ void LineRadio::consume(const Message& msg) {
         //_addPlTone(pcm48k_2, BLOCK_SIZE_48K);
 
         // Call down to do the actual play on the hardware
-        PlayStatus ps = _playPCM48k(pcm48k_2, BLOCK_SIZE_48K);
+        PlayStatus ps = _play(pcm48k_2);
         if (ps == PlayStatus::STATUS_ERROR)
             _log.error("USB audio interface error");
         else if (ps == PlayStatus::STATUS_FULL)
@@ -338,10 +338,17 @@ void LineRadio::_playGenerated(int16_t* pcm48k_2) {
     _addPlTone(pcm48k_2, BLOCK_SIZE_48K);
 
     // Call down to do the actual play on the hardware
-    if (_playPCM48k(pcm48k_2, BLOCK_SIZE_48K) != PlayStatus::STATUS_OK)
+    if (_play(pcm48k_2) != PlayStatus::STATUS_OK)
         _log.error("Tone play error");
 
     _lastPlayedFrameMs = _clock.time();
+}
+
+LineRadio::PlayStatus LineRadio::_play(int16_t* pcm48k) {
+    // Pre-emphasis is for all that the radio sends, with speech and tones
+    if (_audio)
+        _audio->outProcess(pcm48k, BLOCK_SIZE_48K);
+    return _playPCM48k(pcm48k, BLOCK_SIZE_48K);
 }
 
 void LineRadio::oneSecTick() {
@@ -470,8 +477,15 @@ void LineRadio::_processCapturedAudio(const int16_t* pcm48k_1, unsigned frameLen
     const bool audioCaptureEnabled = (_cosActive && _ctcssActive);
 
     // DTMF always runs on non-delayed data in case we need to mute
-    if (audioCaptureEnabled)
-        _detectDTMF(pcm48k_1, BLOCK_SIZE_48K);
+    if (audioCaptureEnabled) {
+        int16_t flat[BLOCK_SIZE_48K];
+        if (_audio && _audio->isRxOn()) {
+            memcpy(flat, pcm48k_1, sizeof(flat));
+            _detectDTMF(_audio->rxForDtmf(flat, BLOCK_SIZE_48K) ? flat : pcm48k_1, BLOCK_SIZE_48K);
+        } 
+        else
+            _detectDTMF(pcm48k_1, BLOCK_SIZE_48K);
+    }
        
     // Let the delay build up 
     while (_captureDelayLine.size() < _captureDelayLineThreshold) 
@@ -514,6 +528,8 @@ void LineRadio::_processCapturedAudio(const int16_t* pcm48k_1, unsigned frameLen
                 _captureFilter->reset();
             if (_captureLimiter)
                 _captureLimiter->reset();
+            if (_audio)
+                _audio->rxStart(_lastCapturedFrameMs ? nowMs - _lastCapturedFrameMs : 60000);
         }
         _lastCapturedFrameMs = _clock.time();
 
@@ -524,6 +540,11 @@ void LineRadio::_processCapturedAudio(const int16_t* pcm48k_1, unsigned frameLen
         // (the levels above, and DTMF, are of the audio as it was received)
         if (_dtmfMuted) {
         }
+        else if (_audio && _audio->isRxOn()) {
+            int16_t processed[BLOCK_SIZE_48K];
+            _processReceived(activeFrame.data(), processed);
+            _distributeCapturedAudio(processed, BLOCK_SIZE_48K, nowMs, idealNowMs, true);
+        }
         else if (_captureFilter) {
             int16_t filtered[BLOCK_SIZE_48K];
             memcpy(filtered, activeFrame.data(), sizeof(filtered));
@@ -533,6 +554,22 @@ void LineRadio::_processCapturedAudio(const int16_t* pcm48k_1, unsigned frameLen
         else 
             _distributeCapturedAudio(activeFrame.data(), BLOCK_SIZE_48K, nowMs, idealNowMs);
     }
+}
+
+void LineRadio::_processReceived(const int16_t* frame, int16_t* out) {
+    // (float all the way to the limiter: a gain on the way may go over full scale)
+    float x[BLOCK_SIZE_48K];
+    std::copy(frame, frame + BLOCK_SIZE_48K, x);
+    _audio->rxBefore(x, BLOCK_SIZE_48K);
+    if (_captureFilter)
+        _captureFilter->process(x, BLOCK_SIZE_48K);
+    _audio->rxAfter(x, BLOCK_SIZE_48K);
+    if (_captureLimiter) {
+        float* ch[1] = { x };
+        _captureLimiter->process(ch, BLOCK_SIZE_48K);
+    }
+    for (unsigned i = 0; i < BLOCK_SIZE_48K; i++)
+        out[i] = (int16_t)std::lround(std::clamp(x[i], -32767.0f, 32767.0f));
 }
 
 /**
@@ -645,7 +682,7 @@ void LineRadio::_detectDTMF(const int16_t* block, unsigned blockLen) {
 }
 
 void LineRadio::_distributeCapturedAudio(const int16_t* block, unsigned blockLen,
-    uint32_t actualCaptureMs, uint32_t idealCaptureMs) {
+    uint32_t actualCaptureMs, uint32_t idealCaptureMs, bool isLimited) {
 
     assert(blockLen == BLOCK_SIZE_48K);
 
@@ -664,7 +701,7 @@ void LineRadio::_distributeCapturedAudio(const int16_t* block, unsigned blockLen
         _injectTonePhi = std::fmod(_injectTonePhi, 2.0f * 3.1415926f);
         transcoder.encode(toneBlock, blockLen, outBuffer, BLOCK_SIZE_48K * 2);
     } else {
-        if (_captureLimiter) {
+        if (_captureLimiter && !isLimited) {
             memcpy(limited, block, sizeof(limited));
             _captureLimiter->process(limited, BLOCK_SIZE_48K);
             block = limited;
@@ -711,6 +748,8 @@ void LineRadio::_captureEnd() {
 void LineRadio::_playSpurtStart() {
 
     _plToneOn();
+    if (_audio)
+        _audio->outStart();
 
     // Generate a PTT ON signal
     _sendSignal(Message::SignalType::PTT_ON, 0, 0, _signalDestLineId, 
