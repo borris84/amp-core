@@ -1245,6 +1245,14 @@ void Bridge::oneSecTick() {
         else if (!err.empty())
             _log.error("Noise reduction file not used, the nodes stay as they were: %s", err.c_str());
     }
+    if (_emphasis) {
+        std::string err;
+        if (_emphasis->reloadIfChanged(err))
+            _log.info("Emphasis read again from its file (%u node(s))", 
+                (unsigned)_emphasis->all().size());
+        else if (!err.empty())
+            _log.error("Emphasis file not used, the nodes stay as they were: %s", err.c_str());
+    }
 
     if (_stats) {
         time_t now = time(nullptr);

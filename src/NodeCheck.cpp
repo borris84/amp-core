@@ -86,7 +86,7 @@ static const set<string> KNOWN = {
     "ECHOLINK_DIR_PORT", "ECHOLINK_INFO", "ECHOLINK_LIMITER", "ECHOLINK_LIMITER_DBFS", "ECHOLINK_LISTS_FILE",
     "ECHOLINK_LIST_SEC", "ECHOLINK_LOCATION", "ECHOLINK_MAX", "ECHOLINK_NAME", "ECHOLINK_NODE",
     "ECHOLINK_PASSWORD", "ECHOLINK_PORT", "ECHOLINK_SERVERS", "ELEVENLABS_API_KEY", "ELEVENLABS_MODEL",
-    "ELEVENLABS_SPEED", "ELEVENLABS_URL", "ELEVENLABS_VOICE_ID", "ESPEAK", "FETCH_FIRST_RETRY_SEC", "GREETING",
+    "ELEVENLABS_SPEED", "ELEVENLABS_URL", "ELEVENLABS_VOICE_ID", "EMPHASIS_FILE", "ESPEAK", "FETCH_FIRST_RETRY_SEC", "GREETING",
     "IAX_ALLOWLIST", "IAX_APPAUTH", "IAX_AUTHMODE", "IAX_PORT", "IAX_PROTO", "IAX_USERS", "JITTER_MAX_MS",
     "JITTER_MIN_MS", "KANTI", "LINKS_FILE", "LINK_ANNOUNCEMENTS", "LINK_TELEMETRY", "LISTS_FILE", "LOOP_CHECK",
     "LOOP_GRACE_SEC", "LOOP_KEEP", "LOOP_STATS", "MAX_CALLS", "NODE_POLICY", "NOISE_CHECK", "NOISE_CLIP_SEC",
@@ -280,6 +280,7 @@ void NodeCheck::checkJsonFiles(const map<string, string>& env, Section& out) {
         { "PRIVATE_NODES_FILE", "The private nodes", false },
         { "SQUELCH_TRIM_FILE", "The squelch trims", false },
         { "DENOISE_FILE", "The noise reduction of nodes", false },
+        { "EMPHASIS_FILE", "The emphasis correction of nodes", false },
         { "STREAM_POSITIONS_FILE", "The stereo positions", false } };
     for (const auto& [key, value] : env) {
         bool stream;

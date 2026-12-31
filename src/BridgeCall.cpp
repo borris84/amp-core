@@ -482,6 +482,7 @@ void BridgeCall::setup(unsigned lineId, unsigned callId, uint32_t startMs, CODEC
     _languageTag.clear();
     _bridgeIn.setTrimMs(0);
     _bridgeIn.setFilter(nullptr);
+    _bridgeIn.setEmphasis(EmphasisKind::NONE);
     // (a node with a squelch trim has it from its first transmission)
     _applySquelchTrim();
     _callStartMs = _clock->timeMs();
@@ -909,11 +910,14 @@ void BridgeCall::_applySquelchTrim() {
     if (_mode == Mode::ECHO) {
         _bridgeIn.setTrimMs(0);
         _bridgeIn.setFilter(nullptr);
+        _bridgeIn.setEmphasis(EmphasisKind::NONE);
         return;
     }
     if (_bridge)
         _bridgeIn.setFilter(_bridge->_denoise && _bridge->_denoise->get(_remoteNodeNumber) ? 
             &_bridge->_denoiseFactory : nullptr);
+    if (_bridge && _bridge->_emphasis)
+        _bridgeIn.setEmphasis((EmphasisKind)_bridge->_emphasis->get(_remoteNodeNumber));
     if (_bridge && _bridge->_squelchTrim)
         _bridgeIn.setTrimMs(_bridge->_squelchTrim->get(_remoteNodeNumber));
 }
@@ -1741,6 +1745,7 @@ void BridgeCall::_enterEchoMode() {
     // still does.
     _bridgeIn.setTrimMs(0);
     _bridgeIn.setFilter(nullptr);
+    _bridgeIn.setEmphasis(EmphasisKind::NONE);
     _bridgeIn.setJitterBufferInitialMargin(_jbMarginMs == 0 ? 0 : _bridge->_parrotEchoJitterMs);
     if (!_sayParrotBlock("echo"))
         _echoPromptDone = true;

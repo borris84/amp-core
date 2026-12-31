@@ -24,6 +24,7 @@
 #include <vector>
 
 #include "AudioProcessing.h"
+#include "EmphasisFilter.h"
 
 using namespace std;
 using namespace kc1fsz::amp;
@@ -342,7 +343,60 @@ static void loadTest() {
     CHECK(sec < 3);
 }
 
+/** The hub's correction of a node (EmphasisFilter) is the same as the radio's emphasis here */
+static void hubEmphasis() {
+    for (const bool pre : { false, true }) {
+        AudioProcessing a(true);
+        a.apply({ { "audio", { { "radio", { { pre ? "preemphasis_enabled" : "deemphasis_enabled", true } } } } } });
+        a.rxStart(60000);
+        a.outStart();
+        EmphasisFilter f(pre ? EmphasisKind::PREEMPH : EmphasisKind::DEEMPH);
+        vector<int16_t> x(960 * 50), y;
+        srand(1);
+        for (size_t i = 0; i < x.size(); i++) 
+            x[i] = (int16_t)(1500 * sin(2 * M_PI * 700 * i / 48000) + rand() % 1000 - 500);
+        y = x;
+        int worst = 0;
+        for (size_t i = 0; i < x.size(); i += 960) {
+            if (pre)
+                a.outProcess(&x[i], 960);
+            else {
+                float r[960];
+                copy(&x[i], &x[i] + 960, r);
+                a.rxBefore(r, 960);
+                for (unsigned k = 0; k < 960; k++) x[i + k] = (int16_t)lround(r[k]);
+            }
+            f.process(&y[i], 960);
+        }
+        // (de-emphasis has a limiter only in the hub: 1 ms later)
+        const size_t late = pre ? 0 : EmphasisFilter::LATENCY_SAMPLES;
+        for (size_t i = 0; i + late < x.size(); i++) worst = max(worst, abs(x[i] - y[i + late]));
+        cout << (pre ? "pre" : "de") << "-emphasis for the hub: " << worst << " off at most" << endl;
+        CHECK(worst <= 1);
+
+        // Full scale at the end that gets louder: it is held down, not cut off
+        f.reset();
+        const double hz = pre ? 3000 : 200;
+        double sum = 0, at = 0, off = 0;
+        for (unsigned i = 0; i < 100; i++) {
+            int16_t b[960];
+            for (unsigned k = 0; k < 960; k++) b[k] = (int16_t)(32000 * sin(2 * M_PI * hz * (i * 960 + k) / 48000));
+            f.process(b, 960);
+            if (i >= 50)
+                for (unsigned k = 0; k < 960; k++) {
+                    const double w = 2 * M_PI * hz * ((i % 50) * 960 + k) / 48000;
+                    sum += (double)b[k] * b[k]; at += b[k] * sin(w); off += b[k] * cos(w);
+                }
+        }
+        const double n = 48000, tonePower = 2 * (at * at + off * off) / n / n, rest = sum / n - tonePower;
+        const double thd = 10 * log10(rest / tonePower);
+        cout << "    full scale at " << hz << " Hz: distortion " << thd << " dB" << endl;
+        CHECK(thd < -30);
+    }
+}
+
 int main(int, const char**) {
+    hubEmphasis();
     settingsTest();
     referenceTest();
     radioTest();

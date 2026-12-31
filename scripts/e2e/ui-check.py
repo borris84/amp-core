@@ -209,11 +209,17 @@ async def main():
                                  " && document.activeElement.value === ''"
                                  " && document.querySelector('[data-key=\"trim-node\"]').value === '55'"),
                       "the focus and what was typed in the other form stay")
+                await p.js("""(() => { document.querySelector('[data-key="emphasis-kind"]').value = 'preemph';
+                    const i = document.querySelector('[data-key="emphasis-node"]'); i.value = '1002'; i.focus(); i.form.requestSubmit(); })()""")
+                check(await p.wait_js("(document.querySelector('[data-key=\"emphasis-1002\"]')?.closest('tr').textContent || '').includes('pre-emphasis')"),
+                      "a node gets pre-emphasis")
                 await p.js("document.querySelector('[data-key=\"private-show\"]').click()")
                 check(await p.wait_js("(document.querySelector('[data-key=\"private-out\"]') || {}).textContent?.includes('1777')"),
                       "the private nodes are shown to an admin")
                 await p.shot("8-settings")
                 await audit(p, "settings")
+                await p.js("document.querySelector('[data-key=\"emphasis-1002\"]').click()")
+                check(await p.wait_js("!document.querySelector('[data-key=\"emphasis-1002\"]')"), "and it is turned off again")
                 await p.js("document.querySelector('[data-key=\"denoise-1002\"]').click()")
                 check(await p.wait_js("!document.querySelector('[data-key=\"denoise-1002\"]')"), "and taken off again")
                 # A hub that is read only, and one that is older than this page
@@ -222,7 +228,7 @@ async def main():
                 check(await p.wait_js("document.querySelector('#settings-note').textContent.includes('read only')"
                                       " && !document.querySelector('#settings form')"), "a read-only hub says so, with nothing to change")
                 await p.js("{ const h = state.hubs.find(h => h.node === '999998'); h.settings = null; h.features = null; h.allowChanges = true;"
-                           " for (const k of ['denoise', 'trims', 'links', 'positions']) delete h.status[k]; drawHubs(); drawSettings(); }")
+                           " for (const k of ['emphasis', 'denoise', 'trims', 'links', 'positions']) delete h.status[k]; drawHubs(); drawSettings(); }")
                 check(await p.js("document.querySelector('#settings-note').textContent.includes('older amp-hub')"
                                  " && document.querySelector('#settings').children.length === 0"), "an older hub says so")
                 await audit(p, "settings of an older hub")
@@ -230,6 +236,13 @@ async def main():
                 check(await p.wait_js("[...document.querySelectorAll('.tag.plain')].some(t => t.textContent === 'noise reduction')"
                                       " && !!document.querySelector('button[aria-label^=\"Denoise off for 1001\"]')"),
                       "a call with noise reduction says so, with a button")
+                EMPH = "document.querySelector('select[aria-label^=\"Emphasis correction for 1001\"]')"
+                check(await p.wait_js(EMPH + "?.value === 'deemph' && [...document.querySelectorAll('.tag.plain')].some(t => t.textContent === 'de-emphasis')"),
+                      "a call with de-emphasis says so, with a menu")
+                await p.js("{ const s = " + EMPH + "; s.focus(); s.value = 'off'; s.dispatchEvent(new Event('change')); }")
+                check(await p.wait_js("![...document.querySelectorAll('.tag.plain')].some(t => t.textContent === 'de-emphasis')"
+                                      " && " + EMPH + ".value === 'off' && document.activeElement.dataset.key === 'emphasis'"),
+                      "the menu turns it off, and keeps the focus")
                 await audit(p, "hubs with noise reduction")
                 await p.js("document.querySelector('nav button[data-view=log]').click()")
                 check(await p.wait_js("document.querySelectorAll('#log tr').length > 1"), "the log view lists changes")

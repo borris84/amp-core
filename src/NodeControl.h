@@ -66,6 +66,7 @@ public:
     void setSquelchTrim(SquelchTrim* trims) { _trims = trims; _commands.setSquelchTrim(trims, false); }
 
     /** The same for the noise reduction commands. */
+    void setEmphasis(EmphasisNodes* nodes) { _emphasis = nodes; _commands.setEmphasis(nodes, false); }
     void setDenoise(DenoiseNodes* nodes) { _denoise = nodes; _commands.setDenoise(nodes, false); }
 
     /** Turns on the playback commands. Call before start(). */
@@ -103,6 +104,7 @@ private:
     Log& _log;
     NodeCommands _commands;
     SquelchTrim* _trims = nullptr;
+    EmphasisNodes* _emphasis = nullptr;
     DenoiseNodes* _denoise = nullptr;
     PlaybackQueue* _playback = nullptr;
     NodeActions* _actions = nullptr;

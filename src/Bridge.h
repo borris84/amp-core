@@ -367,6 +367,9 @@ public:
      * The callers whose audio goes through noise reduction, looked at in the same way.
      * @param make Makes what does it (see NoiseReducer).
      */
+    /** The nodes whose emphasis is corrected (before the noise reduction) */
+    void setEmphasis(EmphasisNodes* nodes) { _emphasis = nodes; }
+
     void setDenoise(DenoiseNodes* nodes, BridgeIn::FilterFactory make) { 
         _denoise = nodes; 
         _denoiseFactory = make; 
@@ -721,6 +724,7 @@ private:
     std::string _parrotStatsApiUrl;
     SquelchTrim* _squelchTrim = nullptr;
     DenoiseNodes* _denoise = nullptr;
+    EmphasisNodes* _emphasis = nullptr;
     BridgeIn::FilterFactory _denoiseFactory;
     bool _dtmfMute = false;
     PlaybackQueue* _playback = nullptr;

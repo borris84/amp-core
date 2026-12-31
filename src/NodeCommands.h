@@ -48,6 +48,9 @@ namespace kc1fsz {
  *   squelch trim <node>         The trim of a node
  *   squelch trim <node> <ms>    Sets the trim of a node (off, or 0, takes it away)
  *   squelch trim reload         Reads the file of trims again
+ *   emphasis                    The nodes whose emphasis is corrected
+ *   emphasis <node> [deemph|preemph|off]  Shows it for a node, or sets it
+ *   emphasis reload             Reads the file of them again
  *   denoise                     The nodes that have noise reduction
  *   denoise <node> [on|off]     Shows it for a node, or turns it on or off
  *   denoise reload              Reads the file of them again
@@ -108,6 +111,11 @@ public:
     }
 
     /** Turns on the noise reduction commands, in the same way. */
+    void setEmphasis(EmphasisNodes* nodes, bool allowChanges) { 
+        _emphasis = nodes; 
+        _allowEmphasisChanges = allowChanges; 
+    }
+
     void setDenoise(DenoiseNodes* nodes, bool allowChanges) { 
         _denoise = nodes; 
         _allowDenoiseChanges = allowChanges; 
@@ -184,6 +192,7 @@ private:
 
     std::string _node() const;
     std::string _squelchTrim(const std::vector<std::string>& w) const;
+    std::string _emphasisCommand(const std::vector<std::string>& w) const;
     std::string _denoiseCommand(const std::vector<std::string>& w) const;
 
     std::string _playbackCommand(const std::vector<std::string>& args) const;
@@ -206,6 +215,8 @@ private:
     mutable std::mutex _executeMutex;
 
     SquelchTrim* _trims = nullptr;
+    EmphasisNodes* _emphasis = nullptr;
+    bool _allowEmphasisChanges = false;
     DenoiseNodes* _denoise = nullptr;
     bool _allowDenoiseChanges = false;
     PlaybackQueue* _playback = nullptr;

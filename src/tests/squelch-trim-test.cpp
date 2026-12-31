@@ -248,7 +248,7 @@ int main(int, const char**) {
         CHECK(slurp(dpath).find("\"1999\": true") != string::npos);
         CHECK(cmds.execute("denoise 1999 off").find("reduction off") != string::npos);
         CHECK(cmds.execute("denoise 1999") == "Node 1999: noise reduction off\n");
-        CHECK(cmds.execute("denoise W1AW") == "Node W1AW: noise reduction on\n");
+        CHECK(cmds.execute("rpt denoise W1AW") == "Node W1AW: noise reduction on\n");
         CHECK(cmds.execute("denoise W1AW maybe").find("Usage: denoise") == 0);
         CHECK(cmds.execute("denoise a/b on").find("isn't a node number") != string::npos);
         { ofstream f(dpath); f << R"({"denoise": {"1": true, "2": false, "3": true}})"; }
@@ -260,6 +260,38 @@ int main(int, const char**) {
         cmds.setDenoise(&d, false);
         CHECK(cmds.execute("denoise 3 off").find("can't be changed through a socket") != string::npos);
         CHECK(d.get("3"));
+    }
+
+    // The nodes whose emphasis is corrected: a word for each
+    {
+        const string epath = dir + "/emphasis.json";
+        StatsCounters st;
+        NodeCommands cmds("1000", st, time(nullptr));
+        CHECK(cmds.execute("emphasis").find("isn't available") != string::npos);
+        CHECK(cmds.execute("help").find("emphasis") == string::npos);
+        EmphasisNodes d;
+        string err;
+        CHECK(d.load(epath, err));
+        cmds.setEmphasis(&d, true);
+        CHECK(cmds.execute("emphasis") == "No node has its emphasis corrected.\n");
+        CHECK(cmds.execute("emphasis 1999 deemph") == "Node 1999: de-emphasis (from their next transmission)\n");
+        CHECK(cmds.execute("rpt emphasis W1AW pre") == "Node W1AW: pre-emphasis (from their next transmission)\n");
+        CHECK(cmds.execute("emphasis").find("   1999            de-emphasis\n   W1AW            pre-emphasis\n    -- 2 nodes") != string::npos);
+        CHECK(slurp(epath).find("\"1999\": \"deemph\"") != string::npos && slurp(epath).find("\"W1AW\": \"preemph\"") != string::npos);
+        CHECK(cmds.execute("emphasis 1999 off").find("no emphasis correction") != string::npos);
+        CHECK(cmds.execute("emphasis 1999 on").find("Usage: emphasis") == 0);
+        CHECK(!d.set("1999", 3, err));
+        { ofstream f(epath); f << R"({"emphasis": {"1": "preemph", "2": "off", "3": "deemph"}})"; }
+        CHECK(cmds.execute("emphasis reload") == "Read again from " + epath + ": 2 nodes.\n");
+        CHECK(d.get("1") == 2 && d.get("2") == 0 && d.get("3") == 1);
+        for (const char* bad : { R"({"emphasis": {"1": true}})", R"({"emphasis": {"1": "loud"}})", R"({"denoise": {}})" }) {
+            { ofstream f(epath); f << bad; }
+            CHECK(cmds.execute("emphasis reload").find("Not loaded: ") == 0);
+            CHECK(d.get("1") == 2);
+        }
+        cmds.setEmphasis(&d, false);
+        CHECK(cmds.execute("emphasis 3 off").find("can't be changed through a socket") != string::npos);
+        CHECK(d.get("3") == 1);
     }
 
     if (system(("rm -rf " + dir).c_str()) != 0) { }

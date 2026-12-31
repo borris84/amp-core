@@ -82,6 +82,11 @@ string NodeCommands::_execute(const vector<string>& w, const string& line) const
             h += "squelch trim [<node> [<ms>|off]]  Show, or set, how much of the end of a node's\n"
                  "                                transmissions is cut off\n"
                  "squelch trim reload             Read the file of trims again\n";
+        if (_emphasis)
+            h += "emphasis [<node> [deemph|preemph|off]]  Show, or set, the nodes whose emphasis is\n"
+                 "                                corrected: deemph for one that sounds thin and\n"
+                 "                                sharp, preemph for one that sounds muffled\n"
+                 "emphasis reload                 Read the file of them again\n";
         if (_denoise)
             h += "denoise [<node> [on|off]]       Show, or set, the nodes that have noise reduction\n"
                  "denoise reload                  Read the file of them again\n";
@@ -121,6 +126,9 @@ string NodeCommands::_execute(const vector<string>& w, const string& line) const
 
     if (w.size() >= 2 && w[0] == "squelch" && w[1] == "trim")
         return _squelchTrim(w);
+
+    if (w[0] == "emphasis")
+        return _emphasisCommand(w);
 
     if (w[0] == "denoise")
         return _denoiseCommand(w);
@@ -199,8 +207,8 @@ string NodeCommands::_execute(const vector<string>& w, const string& line) const
         return r;
 
     // The hub's own commands with rpt in front
-    if (w.size() >= 2 && w[0] == "rpt" && (w[1] == "squelch" || w[1] == "calls" || w[1] == "channels" || 
-        w[1] == "call" || w[1] == "links"))
+    if (w.size() >= 2 && w[0] == "rpt" && (w[1] == "squelch" || w[1] == "emphasis" || w[1] == "denoise" || 
+        w[1] == "calls" || w[1] == "channels" || w[1] == "call" || w[1] == "links"))
         return _execute(vector<string>(w.begin() + 1, w.end()), line);
 
     return "No such command '" + line + "' (type 'help' for the commands available).\n";
@@ -644,6 +652,54 @@ string NodeCommands::_squelchTrim(const vector<string>& w) const {
         return err + ".\n";
     string r = "Node " + node + ": " + (ms ? to_string(ms) + " ms" : string("no trim")) + 
         " (from their next transmission)\n";
+    if (!err.empty())
+        r += "Warning: " + err + ".\n";
+    return r;
+}
+
+string NodeCommands::_emphasisCommand(const vector<string>& w) const {
+    if (!_emphasis)
+        return "The emphasis correction isn't available.\n";
+    const auto count = [this]() { 
+        const size_t n = _emphasis->all().size();
+        return to_string(n) + " node" + (n == 1 ? "" : "s"); 
+    };
+    const auto name = [](unsigned kind) { 
+        return string(kind == 1 ? "de-emphasis" : kind == 2 ? "pre-emphasis" : "no emphasis correction"); };
+    if (w.size() == 1) {
+        const auto all = _emphasis->all();
+        if (all.empty())
+            return "No node has its emphasis corrected.\n";
+        string r = "Emphasis correction:\n";
+        for (const auto& t : all) {
+            char b[64];
+            snprintf(b, sizeof(b), "   %-15s %s\n", t.first.c_str(), name(t.second).c_str());
+            r += b;
+        }
+        return r + "    -- " + count() + "\n";
+    }
+    if (w.size() == 2 && w[1] == "reload") {
+        string err;
+        if (!_emphasis->reload(err))
+            return "Not loaded: " + err + ". The nodes that have it stay.\n";
+        return "Read again from " + _emphasis->getPath() + ": " + count() + ".\n";
+    }
+    const string& node = w[1];
+    if (!SquelchTrim::validNode(node))
+        return "\"" + node + "\" isn't a node number or call sign.\n";
+    if (w.size() == 2)
+        return "Node " + node + ": " + name(_emphasis->get(node)) + "\n";
+    const string& to = w[2];
+    const int kind = to == "deemph" || to == "de" ? 1 : to == "preemph" || to == "pre" ? 2 : to == "off" ? 0 : -1;
+    if (w.size() > 3 || kind < 0)
+        return "Usage: emphasis [<node> [deemph|preemph|off]]\n";
+    if (!_changesAllowed(_allowEmphasisChanges))
+        return "The emphasis correction can't be changed through a socket that anyone can write to "
+            "(see AMP_CONTROL_SOCKET_MODE).\n";
+    string err;
+    if (!_emphasis->set(node, (unsigned)kind, err))
+        return err + ".\n";
+    string r = "Node " + node + ": " + name((unsigned)kind) + " (from their next transmission)\n";
     if (!err.empty())
         r += "Warning: " + err + ".\n";
     return r;

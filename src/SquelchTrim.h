@@ -20,6 +20,7 @@
 #include <map>
 #include <mutex>
 #include <string>
+#include <vector>
 
 namespace kc1fsz {
     namespace amp {
@@ -97,10 +98,17 @@ protected:
      */
     SquelchTrim(const char* key, bool flags) : _key(key), _flags(flags) { }
 
+    /**
+     * The same, where each node has one of these words in the file (1 here is the first one, 
+     * and "off" in the file is the same as not being there).
+     */
+    SquelchTrim(const char* key, const std::vector<std::string>& words) : _key(key), _words(words) { }
+
 private:
 
     const std::string _key = "trims";
     const bool _flags = false;
+    const std::vector<std::string> _words;
 
     bool _save(std::string& err);
     bool _loadLocked(std::string& err);
@@ -119,6 +127,15 @@ private:
 class DenoiseNodes : public SquelchTrim {
 public:
     DenoiseNodes() : SquelchTrim("denoise", true) { }
+};
+
+/**
+ * The nodes whose emphasis is corrected: {"emphasis": {"1999": "deemph", "2000": "preemph"}}.
+ * The values are those of EmphasisKind.
+ */
+class EmphasisNodes : public SquelchTrim {
+public:
+    EmphasisNodes() : SquelchTrim("emphasis", std::vector<std::string>{ "deemph", "preemph" }) { }
 };
 
     }

@@ -26,6 +26,7 @@
 #include "amp/Ampersand.h"
 #include "amp/Resampler.h"
 #include "AudioFilter.h"
+#include "EmphasisFilter.h"
 #include "amp/SequencingBufferStd.h"
 
 #include "IAX2Util.h"
@@ -92,6 +93,13 @@ public:
      * @param make Makes one, or null for none. 
      */
     void setFilter(const FilterFactory* make) { _filterWanted = make; }
+
+    /**
+     * Corrects the emphasis of this caller, from the start of the next transmission. It comes 
+     * before the DTMF and noise checks and the filter above: they get what everybody hears. 
+     * (The archive and setPlainTap() have the audio without it.)
+     */
+    void setEmphasis(EmphasisKind kind) { _emphasisWanted = kind; }
 
     /**
      * Mutes a caller that sends DTMF, from the first digit to the end of its transmission
@@ -389,6 +397,8 @@ private:
     void _pickFilter();
     const FilterFactory* _filterWanted = nullptr;
     std::unique_ptr<amp::AudioFilter> _filter;
+    EmphasisKind _emphasisWanted = EmphasisKind::NONE;
+    std::unique_ptr<EmphasisFilter> _emphasis;
 
     // The squelch trim: a delay line that is emptied (not played) when the 
     // transmission ends

@@ -15,6 +15,7 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
+#include <algorithm>
 #include <stdio.h>
 #include <sys/stat.h>
 #include <string.h>
@@ -62,6 +63,10 @@ bool SquelchTrim::set(const string& node, unsigned ms, string& err) {
     }
     if (_flags && ms > 1)
         ms = 1;
+    if (!_words.empty() && ms > _words.size()) {
+        err = "there is no such choice";
+        return false;
+    }
     if (ms > MAX_MS) {
         err = "the trim can be up to " + to_string(MAX_MS) + " ms";
         return false;
@@ -139,7 +144,7 @@ bool SquelchTrim::_loadLocked(string& err) {
     try {
         json doc = json::parse(f);
         if (!doc.is_object() || !doc.contains(_key) || !doc[_key].is_object()) {
-            err = _path + " should be {\"" + _key + "\": {\"node\": " + (_flags ? "true" : "ms") + "}}";
+            err = _path + " should be {\"" + _key + "\": {\"node\": " + (_flags ? "true" : _words.empty() ? "ms" : "\"" + _words[0] + "\"") + "}}";
             return false;
         }
         for (auto it = doc[_key].begin(); it != doc[_key].end(); ++it) {
@@ -150,6 +155,20 @@ bool SquelchTrim::_loadLocked(string& err) {
                 }
                 if (it.value().get<bool>())
                     trims[it.key()] = 1;
+                continue;
+            }
+            if (!_words.empty()) {
+                const string word = it.value().is_string() ? it.value().get<string>() : "";
+                const auto w = find(_words.begin(), _words.end(), word);
+                if (!validNode(it.key()) || (w == _words.end() && word != "off")) {
+                    err = _path + ": \"" + it.key() + "\" isn't right (";
+                    for (const auto& x : _words)
+                        err += "\"" + x + "\", ";
+                    err += "or \"off\")";
+                    return false;
+                }
+                if (w != _words.end())
+                    trims[it.key()] = (unsigned)(w - _words.begin()) + 1;
                 continue;
             }
             if (!validNode(it.key()) || !it.value().is_number_integer() || it.value().get<int>() < 0 || 
@@ -178,6 +197,8 @@ bool SquelchTrim::_save(string& err) {
     for (const auto& t : _trims) {
         if (_flags)
             doc[_key][t.first] = true;
+        else if (!_words.empty())
+            doc[_key][t.first] = _words.at(t.second - 1);
         else
             doc[_key][t.first] = t.second;
     }

@@ -331,7 +331,7 @@ void BridgeIn::_newTransmission() {
     _pickFilter();
 }
 
-/** The filter starts over, or comes or goes if that has changed. */
+/** The filters start over, or come or go if that has changed. */
 void BridgeIn::_pickFilter() {
     if (!_filterWanted)
         _filter.reset();
@@ -339,6 +339,13 @@ void BridgeIn::_pickFilter() {
         _filter = (*_filterWanted)();
     else
         _filter->reset();
+
+    if (_emphasisWanted == EmphasisKind::NONE)
+        _emphasis.reset();
+    else if (!_emphasis || _emphasis->getKind() != _emphasisWanted)
+        _emphasis = std::make_unique<EmphasisFilter>(_emphasisWanted);
+    else
+        _emphasis->reset();
 }
 
 /**
@@ -531,6 +538,9 @@ void BridgeIn::_handleJitBufOut(const Message& frame) {
 
         if (_plainTap)
             _plainTap(pcm48k);
+
+        if (_emphasis)
+            _emphasis->process(pcm48k, BLOCK_SIZE_48K);
 
         // (before the noise reduction, which could change the tones)
         if (_dtmfMute || _noisePeriodMs) {
