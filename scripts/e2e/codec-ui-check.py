@@ -296,6 +296,10 @@ async def main():
 
                 await audio_checks(p)
 
+                got = await p.js("[...document.querySelector('#config_duplexmode').options].map(o => o.text).join(', ')")
+                check(got == "Disabled, Enabled, Enabled (Hardware)", "sidetone choices: " + str(got))
+                await p.js("document.querySelector('#config_duplexmode').value = '2'")
+
                 # Save: the server gets the list
                 await p.js("document.querySelector('input[type=submit][value=Save]').click()")
                 await asyncio.sleep(1.5)
@@ -304,6 +308,9 @@ async def main():
 
                 got = await p.js("fetch('/config-load').then(r => r.json()).then(j => [j.courtesyEnable, j.courtesyToneLocal, j.courtesyToneRemote, j.courtesyToneMonitor, j.echolinkEnable, j.echolinkCall, j.rxDenoise, j.rxStartTrim].join(' '))")
                 check(got == "1 (440,0,100,2048) (660,0,100,2048) (330,0,100,2048) OFF N0CALL-L 1 15", "saved with it: " + got)
+
+                got = await p.js("fetch('/config-load').then(r => r.json()).then(j => [j.duplexmode, j.echogain, j.hwsidetonegain].join(' '))")
+                check(got == "2 0 0", "the hardware sidetone, and its own gain: " + got)
 
                 got = await p.js("fetch('/config-load').then(r => r.json()).then(j => [j.speechEnable, j.speechEngine, j.speechAccent, j.speechVoice, j.speechInit].join(' '))")
                 check(got == "1 tgsb en-gb Beth [:dv ap 90]", "and the speech settings: " + got)

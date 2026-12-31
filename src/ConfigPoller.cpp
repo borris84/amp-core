@@ -339,6 +339,8 @@ void ConfigPoller::_populateDefaults(json& j) {
     if (!j.contains("echogain")) {
         j["echogain"] = "0";
     }
+    // (duplexmode 2: the sound card plays the microphone itself, at this level in dB)
+    setDefault(j, "hwsidetonegain", "0");
 }
 
     }

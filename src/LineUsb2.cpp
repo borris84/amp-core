@@ -230,4 +230,44 @@ int visitMixerRangeDb(const char* deviceName, const char* paramName,
 	);
 }
 
+// ===== The Microphone Played By The Sound Card Itself ===========================
+
+int MicPlayback::open(const char* deviceName, int levelDb) {
+	close();
+	if (snd_ctl_open(&_ctl, deviceName, SND_CTL_NONBLOCK) != 0) {
+		_ctl = nullptr;
+		return -1;
+	}
+	// (it is still muted when the level changes)
+	if (!set(false)) {
+		snd_ctl_close(_ctl);
+		_ctl = nullptr;
+		return -1;
+	}
+	int value = 0;
+	if (convertMixerDbToValue(deviceName, "Mic Playback Volume", levelDb, &value) != 0 ||
+		setMixer1(deviceName, "Mic Playback Volume", value) != 0)
+		return -2;
+	return 0;
+}
+
+void MicPlayback::close() {
+	if (!_ctl)
+		return;
+	set(false);
+	snd_ctl_close(_ctl);
+	_ctl = nullptr;
+}
+
+bool MicPlayback::set(bool on) {
+	snd_ctl_elem_value_t* v;
+	snd_ctl_elem_value_alloca(&v);
+	snd_ctl_elem_value_set_interface(v, SND_CTL_ELEM_IFACE_MIXER);
+	snd_ctl_elem_value_set_name(v, "Mic Playback Switch");
+	// (a switch for each channel, if there are two)
+	snd_ctl_elem_value_set_boolean(v, 0, on);
+	snd_ctl_elem_value_set_boolean(v, 1, on);
+	return snd_ctl_elem_write(_ctl, v) >= 0;
+}
+
 }

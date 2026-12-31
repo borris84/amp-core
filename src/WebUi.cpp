@@ -662,7 +662,8 @@ void WebUi::uiThread(WebUi* ui, MessageConsumer* bus, CircularBuffer2Locked* log
 
         if (menuName == "aslTxMixASet" || 
             menuName == "aslTxMixBSet" || 
-            menuName == "aslRxMixerSet")
+            menuName == "aslRxMixerSet" || 
+            menuName == "hwsidetonegain")
             a = enumMixSet(menuName, arg, ui->_log);
         else if (menuName == "aslAudioDevice")
             a = enumAudioDevice();
@@ -948,9 +949,13 @@ json enumMixSet(const string& menuName, const string& arg, Log& log) {
                 if (rc2 != 0) 
                     log.error("Failed to enumerate mixer %s", name);
             }
-            else if (menuName == "aslRxMixerSet") {
-                int rc2 = visitMixerRangeDb(name, "Mic Capture Volume",
-                    [&a](int db) {
+            else if (menuName == "aslRxMixerSet" || menuName == "hwsidetonegain") {
+                const bool sidetone = menuName == "hwsidetonegain";
+                int rc2 = visitMixerRangeDb(name, sidetone ? "Mic Playback Volume" : "Mic Capture Volume",
+                    [&a, sidetone](int db) {
+                        // (the lowest one is "mute")
+                        if (sidetone && db < -100)
+                            return;
                         json o;
                         char t[32];
                         snprintf(t, sizeof(t), "%d", db);

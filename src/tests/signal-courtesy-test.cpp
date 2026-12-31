@@ -273,6 +273,8 @@ public:
         for (size_t i = fromMs * 48; i < std::min<size_t>(toMs * 48, pcmOut.size()); i++) p = std::max(p, abs((int)pcmOut[i]));
         return p;
     }
+    void _receiveSwitch(bool on) override { switched += on ? '1' : '0'; }
+    string switched;
     vector<int16_t> pcmOut;
     unsigned crossings = 0, samples = 0;
     bool lastUp = false;
@@ -414,6 +416,30 @@ static void courtesyTest(Log& log) {
     links = listeners = 0; fresh(); cos(true); run(500); cos(false); run(1500);
     CHECK(near(2000));
     radio.setListenerCounter(nullptr);
+
+    // The sound card plays it itself: COS keys the transmitter at once and holds it, without 
+    // any audio from here. One tone, for our own transmission.
+    radio.setHardwareSidetone(true); radio.switched.clear();
+    for (unsigned n : { 0, 1 }) {
+        links = listeners = n;
+        fresh(); cos(true); CHECK(bus.take() == "P"); run(3000);
+        CHECK(radio.ms() == 0 && bus.take() == ""); cos(false); run(1500);
+        CHECK(near(n ? 500 : 2000)); CHECK(bus.take() == "p");
+    }
+    CHECK(radio.switched == "1010");
+    // Somebody else stops talking during it: still keyed, and no tone before the end
+    fresh(); cos(true); play(500); ended(true, true); run(1000);
+    CHECK(radio.ms() == 0); CHECK(bus.take() == "P"); cos(false); run(1500);
+    CHECK(near(500)); CHECK(bus.take() == "p");
+    // Without courtesy tones there is only the hang time; and keyed again in it
+    radio.setCourtesyEnabled(false);
+    fresh(); cos(true); run(1000); cos(false); run(100); CHECK(bus.take() == "P"); 
+    cos(true); run(1000); CHECK(bus.take() == ""); cos(false); run(1500);
+    CHECK(radio.ms() == 0); CHECK(bus.take() == "p");
+    radio.setCourtesyEnabled(true);
+    // Turned off while keyed: let go
+    fresh(); cos(true); run(500); radio.setHardwareSidetone(false); run(1500);
+    CHECK(bus.take() == "Pp"); cos(false);
 
     // Something played with nothing linked (an announcement): no tone
     links = 0; fresh(); play(1000); run(1500);

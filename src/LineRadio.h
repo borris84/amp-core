@@ -157,6 +157,13 @@ public:
      */
     void setDtmfMute(bool on) { _dtmfMute = on; }
 
+    /**
+     * The sound card itself plays what it receives while COS is active (see _receiveSwitch()).
+     * None of that comes through here, so COS is what keeps the transmitter keyed. The hang 
+     * time and the courtesy tones are as with the sidetone that is mixed by the program.
+     */
+    void setHardwareSidetone(bool on) { _hwSidetone = on; }
+
     /** Something that all of the captured audio goes through (ex: noise reduction), or null. */
     void setCaptureFilter(std::unique_ptr<amp::AudioFilter> f) { _captureFilter = std::move(f); }
 
@@ -278,6 +285,9 @@ protected:
 
     void _setCosStatus(bool cos);
 
+    /** COS has changed. Called first, before anything else is done about it. */
+    virtual void _receiveSwitch(bool on) { }
+
     void _signalOpen(bool echo, float echoGainDb);
     void _signalClose();
 
@@ -306,6 +316,7 @@ protected:
     amp::DtmfDecoder _dtmfDecoder;
 
     bool _cosActive = false;
+    bool _hwSidetone = false;
     bool _ctcssActive = true;
 
     unsigned _tsFrameCount = 0;
@@ -373,6 +384,9 @@ private:
     void _addPlTone(int16_t* pcm48k, unsigned blockSize);
 
     void _runPlayStateMachine();
+
+    /** Keyed by our own transmission, which the sound card plays */
+    bool _heldByCos() const { return _hwSidetone && _cosActive; }
 
     bool _isLinked() const { return !_linkCounter || _linkCounter() > 0; }
     /** The tone for the end of this station's own transmission. */

@@ -245,8 +245,10 @@ void LineRadio::consume(const Message& msg) {
         if (!payload.voice)
             _playEndedNoVoice = true;
         else if (payload.unkeyed) {
-            if (_playState == PlayState::STATE_PLAYING)
-                _courtesyAfterPlay(true);
+            if (_playState == PlayState::STATE_PLAYING) {
+                if (!_heldByCos())
+                    _courtesyAfterPlay(true);
+            }
             // (the unkey came after the end of the audio)
             else if (_playState == PlayState::STATE_COURTESY_WAIT && _courtesyTone == COURTESY_REMOTE)
                 _courtesyNow();
@@ -773,6 +775,7 @@ void LineRadio::_setCosStatus(bool cosActive) {
     // Look for transitions
     if (cosActive && !_cosActive) {
 
+        _receiveSwitch(true);
         _log.info("COS active");
         _cosActive = true;    
         _dtmfMuted = false;
@@ -794,8 +797,18 @@ void LineRadio::_setCosStatus(bool cosActive) {
         if (_playState == PlayState::STATE_OWN_TONE)
             _playState.setState(PlayState::STATE_HANG_END);
 
+        if (_hwSidetone && _playState != PlayState::STATE_TONE_PLAYING) {
+            if (_playState == PlayState::STATE_IDLE)
+                _playSpurtStart();
+            _playState.setState(PlayState::STATE_PLAYING);
+            _lastPlayedFrameMs = _clock.time();
+        }
+
     } else if (!cosActive && _cosActive) {
 
+        _receiveSwitch(false);
+        if (_heldByCos() && _playState == PlayState::STATE_PLAYING)
+            _lastPlayedFrameMs = _clock.time();
         _log.info("COS inactive");
         _cosActive = false;
         
@@ -997,7 +1010,7 @@ void LineRadio::_runPlayStateMachine() {
     }
     else if (_playState == PlayState::STATE_PLAYING) {
         // Detect transitions from audio to silence
-        if (_clock.isPast(_lastPlayedFrameMs + _playSilenceIntervalMs))
+        if (!_heldByCos() && _clock.isPast(_lastPlayedFrameMs + _playSilenceIntervalMs))
             _courtesyAfterPlay();
     }
     else if (_playState == PlayState::STATE_COURTESY_START) {

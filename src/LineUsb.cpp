@@ -161,7 +161,7 @@ LineUsb::LineUsb(Log& log, Clock& clock, MessageConsumer& captureConsumer,
 }
 
 int LineUsb::open(int cardNumber, int playLevelL, int playLevelR, int captureLevel, 
-    bool echo, float echoGainDb) {
+    bool echo, float echoGainDb, bool hwSidetone, int hwSidetoneDb) {
 
     // Capture all of the parameters of the open so that we can open and re-open 
     // if necessary.
@@ -171,6 +171,8 @@ int LineUsb::open(int cardNumber, int playLevelL, int playLevelR, int captureLev
     _openCaptureLevel = captureLevel;
     _openEcho = echo;
     _openEchoGainDb = echoGainDb;
+    _openHwSidetone = hwSidetone;
+    _openHwSidetoneDb = hwSidetoneDb;
     _openRequested = true;
 
     return _open();
@@ -363,6 +365,26 @@ int LineUsb::_open() {
         return -10;
     }
 
+    // The sidetone that the sound card makes itself. When it's off its switch isn't touched 
+    // (but what we had on is muted: _close() did that).
+    bool hwSidetone = false;
+    if (_openHwSidetone) {
+        const int rc9 = _micPlayback.open(alsaDeviceName2, _openHwSidetoneDb);
+        if (rc9 == -1)
+            _log.error("This sound card can't play its microphone itself: no hardware sidetone");
+        else {
+            hwSidetone = true;
+            if (rc9 == 0)
+                _log.info("Hardware sidetone at %d dB", _openHwSidetoneDb);
+            else
+                _log.error("Failed to set the hardware sidetone to %d dB", _openHwSidetoneDb);
+            // (it may be opened again in the middle of a transmission)
+            if (_cosActive)
+                _micPlayback.set(true);
+        }
+    }
+    setHardwareSidetone(hwSidetone);
+
     // Since we're doing non-blocking I/O, pull out the pollfds that will 
     // be monitored to see when hardware activity is pending.
     int rc;
@@ -408,6 +430,7 @@ int LineUsb::_open() {
 void LineUsb::_close() {
 
     _signalClose();
+    _micPlayback.close();
 
     _isOpen = false;
     _playFdCount = 0;
@@ -461,6 +484,11 @@ bool LineUsb::run2() {
         _fatalError = true;
 
     return false;
+}
+
+void LineUsb::_receiveSwitch(bool on) {
+    if (_micPlayback.isOpen() && !_micPlayback.set(on))
+        _log.error("Failed to turn the hardware sidetone %s", on ? "on" : "off");
 }
 
 void LineUsb::oneSecTick() {

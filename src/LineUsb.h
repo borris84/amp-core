@@ -38,6 +38,27 @@ class Log;
 class MessageConsumer;
 class Clock;
 
+/**
+ * The switch of a sound card that puts its microphone input straight on its output ("Mic 
+ * Playback"). It is kept open, so that using it is quick.
+ */
+class MicPlayback {
+public:
+    ~MicPlayback() { close(); }
+    /** 
+     * Sets the level, and mutes it.
+     * @returns 0, -1: the sound card has no such switch, -2: it has no such level.
+     */
+    int open(const char* deviceName, int levelDb);
+    /** Mutes it */
+    void close();
+    bool isOpen() const { return _ctl != nullptr; }
+    /** @returns false if the sound card didn't take it. Can be used from a signal handler. */
+    bool set(bool on);
+private:
+    struct _snd_ctl* _ctl = nullptr;
+};
+
 class LineUsb : public LineRadio {
 public:
 
@@ -53,11 +74,17 @@ public:
      * in dB.
      * @param captureLevel Used to set the "Mic Capture Volume" control, in dB.
      * @param echoGainDb In dB.
+     * @param hwSidetone The sound card plays the microphone itself while COS is active
+     * (instead of echo).
+     * @param hwSidetoneDb Used to set the "Mic Playback Volume" control, in dB.
      */
     int open(int cardNumber, int playLevelL, int playLevelR, int captureLevel, 
-        bool echo = false, float echoGainDb = 0.0);
+        bool echo = false, float echoGainDb = 0.0, bool hwSidetone = false, int hwSidetoneDb = 0);
 
     void close();
+
+    /** For when the program is stopped: nothing else would mute it. */
+    void muteSidetone() { if (_micPlayback.isOpen()) _micPlayback.set(false); }
         
     unsigned getUnderrunCount() const { return _underrunCount; }
 
@@ -89,6 +116,8 @@ protected:
      */
     virtual void _playSpurtEnd();
 
+    void _receiveSwitch(bool on) override;
+
     /**
      * This function is called to do the actual playing of the 48K PCM.
      */
@@ -110,6 +139,10 @@ private:
     int _openCaptureLevel = 0;
     bool _openEcho = false;
     float _openEchoGainDb = 0;
+    bool _openHwSidetone = false;
+    int _openHwSidetoneDb = 0;
+
+    MicPlayback _micPlayback;
 
     bool _openRequested = false;
     bool _isOpen = false;
