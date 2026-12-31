@@ -44,6 +44,7 @@ namespace kc1fsz {
  *                               time outs, commands, connected nodes
  *   squelch trim                The squelch trim (milliseconds cut off the end of 
  *                               the transmissions) of every node that has one
+ *   rpt show registrations      The registration of each node (json at the end: as JSON)
  *   squelch trim <node>         The trim of a node
  *   squelch trim <node> <ms>    Sets the trim of a node (off, or 0, takes it away)
  *   squelch trim reload         Reads the file of trims again

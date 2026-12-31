@@ -78,6 +78,12 @@ public:
         std::function<std::string(const json& settings, const std::string& text, std::string& err)> preview) {
         _speechEngines = engines; _speechPreview = preview; }
 
+    /** 
+     * The node check, where there is one (see NodeCheck::toJson(); before the page is started).
+     * It takes some seconds.
+     */
+    void setNodeCheck(std::function<json()> f) { _nodeCheck = f; }
+
     /** The audio processing, where there is any (before the page is started). */
     void setAudio(const AudioProcessing* a) { _audio = a; }
 
@@ -137,6 +143,8 @@ private:
     std::string _uiPwd;
     NodeActions* _actions = nullptr;
     std::function<json()> _speechEngines;
+    std::function<json()> _nodeCheck;
+    std::mutex _nodeCheckMutex;
     std::function<std::string(const json&, const std::string&, std::string&)> _speechPreview;
     
     const AudioProcessing* _audio = nullptr;

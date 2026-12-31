@@ -23,6 +23,7 @@
 #include <nlohmann/json.hpp>
 
 #include "NodeCommands.h"
+#include "RegistrationStatus.h"
 #include "LinkList.h"
 
 using json = nlohmann::json;
@@ -75,7 +76,8 @@ string NodeCommands::_execute(const vector<string>& w, const string& line) const
 
     if (w[0] == "help" || (w.size() == 2 && w[0] == "rpt" && w[1] == "help")) {
         string h = "rpt show variables <nodename>   Display the RPT_* variables for a node\n"
-                   "rpt stats <nodename>            Display statistics for a node\n";
+                   "rpt stats <nodename>            Display statistics for a node\n"
+                   "rpt show registrations          How the registration of the nodes is doing\n";
         if (_trims)
             h += "squelch trim [<node> [<ms>|off]]  Show, or set, how much of the end of a node's\n"
                  "                                transmissions is cut off\n"
@@ -112,6 +114,10 @@ string NodeCommands::_execute(const vector<string>& w, const string& line) const
             return out;
         }
     }
+
+    if (w.size() >= 3 && w[0] == "rpt" && w[1] == "show" && w[2] == "registrations")
+        return w.size() == 4 && w[3] == "json" ? RegistrationStatus::toJson().dump(-1, ' ', false, 
+            nlohmann::json::error_handler_t::replace) + "\n" : RegistrationStatus::toText();
 
     if (w.size() >= 2 && w[0] == "squelch" && w[1] == "trim")
         return _squelchTrim(w);

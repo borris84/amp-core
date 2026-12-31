@@ -23,6 +23,7 @@
 #include "kc1fsz-tools/raiiholder.h"
 
 #include "RegisterTask.h"
+#include "RegistrationStatus.h"
 
 #ifdef _WIN32
 // The xxd-generated resource which was downloaded from the Curl website
@@ -54,6 +55,9 @@ RegisterTask::RegisterTask(Log& log, Clock& clock)
 void RegisterTask::configure(const char* regServerUrl, 
     const char* nodeNumber, const char* password, unsigned iaxPort) {
 
+    // (a node that isn't ours any more isn't shown)
+    if (!_nodeNumber.empty())
+        amp::RegistrationStatus::remove(_nodeNumber);
     _regServerUrl = regServerUrl;
     _nodeNumber = nodeNumber;
     _password = password;    
@@ -115,26 +119,56 @@ void RegisterTask::_doRegister() {
  	curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 15L);
 	curl_easy_setopt(curl, CURLOPT_TIMEOUT, 15L);
     
-    _resultArea[0] = 0;
-    _resultAreaLen = 0;
+    _resultArea.clear();
+
+    amp::RegistrationStatus::Entry status;
+    if (const auto all = amp::RegistrationStatus::all(); all.contains(_nodeNumber))
+        status = all.at(_nodeNumber);
+    status.server = _regServerUrl;
+    status.lastTry = ::time(nullptr);
+    status.ok = false;
+    status.error.clear();
 
     CURLcode res = curl_easy_perform(curl);
     if (res != CURLE_OK) {
         _log.error("ASL node registration failed (1) for %s %d", 
             _nodeNumber.c_str(), res);
+        status.error = string("no connection to the registration server: ") + curl_easy_strerror(res);
     }
     else {
         long http_code = 0;
         curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &http_code);
-        char* r0 = strstr(_resultArea, "successfully registered");
-        if (http_code == 200 && r0 != 0) {
+        const bool ok = _resultArea.find("successfully registered") != string::npos;
+        const auto answer = nlohmann::json::parse(_resultArea, nullptr, false);
+        if (http_code == 200 && ok) {
             _lastGoodRegistrationMs = _clock.timeMs();
+            status.ok = true;
+            status.lastGood = status.lastTry;
+            status.perceived.clear();
+            if (answer.is_object()) {
+                // (where the server sees us)
+                if (answer.contains("ipaddr") && answer["ipaddr"].is_string())
+                    status.perceived = answer["ipaddr"].get<string>();
+                if (!status.perceived.empty() && answer.contains("port") && answer["port"].is_number_integer() &&
+                    status.perceived.find(':') == string::npos)
+                    status.perceived += ":" + to_string(answer["port"].get<int>());
+                if (answer.contains("refresh") && answer["refresh"].is_number_integer())
+                    status.refreshSec = answer["refresh"].get<int>();
+            }
         } else {
             _log.error("ASL node registration failed for %s", _nodeNumber.c_str());
             _log.error("  HTTP code: %d", http_code);
-            _log.error("  Response body: %s", _resultArea);
+            _log.error("  Response body: %s", _resultArea.substr(0, 200).c_str());
+            string said = _resultArea;
+            if (answer.is_object() && answer.contains("data"))
+                said = answer["data"].is_array() && answer["data"].size() == 1 && answer["data"][0].is_string() ? 
+                    answer["data"][0].get<string>() : answer["data"].dump(-1, ' ', false, 
+                        nlohmann::json::error_handler_t::replace);
+            status.error = "the registration server refused it (HTTP " + to_string(http_code) + "): " + 
+                said.substr(0, 200);
         }
     }
+    amp::RegistrationStatus::set(_nodeNumber, status);
 }
 
 void RegisterTask::tenSecTick() {
@@ -152,10 +186,8 @@ size_t RegisterTask::_writeCallback(void* contents, size_t size,
 
 void RegisterTask::_writeCallback2(const char* contents, size_t size) {
     // Accumulate as much as we have room for
-    for (unsigned i = 0; i < size && _resultAreaLen < RESULT_AREA_SIZE - 1; i++) {
-        _resultArea[_resultAreaLen++] = contents[i];
-    }
-    _resultArea[_resultAreaLen++] = 0;
+    if (_resultArea.size() < RESULT_AREA_SIZE)
+        _resultArea.append(contents, min(size, (size_t)RESULT_AREA_SIZE - _resultArea.size()));
 }
 
 }

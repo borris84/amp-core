@@ -505,6 +505,16 @@ void WebUi::uiThread(WebUi* ui, MessageConsumer* bus, CircularBuffer2Locked* log
         res.set_content("{\"os\":\"linux\"}", "application/json");
 #endif
     });
+    // Looks for problems with the settings and the registration. (Not a GET: it asks other servers.)
+    svr.Post("/node-check", [ui](const httplib::Request &, httplib::Response &res) {
+        // (one at a time)
+        std::unique_lock<std::mutex> lock(ui->_nodeCheckMutex, std::try_to_lock);
+        if (!ui->_nodeCheck || !lock.owns_lock()) {
+            res.status = ui->_nodeCheck ? 409 : 404;
+            return;
+        }
+        res.set_content(ui->_nodeCheck().dump(-1, ' ', false, nlohmann::json::error_handler_t::replace), "application/json");
+    });
     // The speech engines, and hearing one in the browser: { settings of the page, "text" }
     // -> a WAV file, or 400 and what is wrong
     svr.Get("/speech-engines", [ui](const httplib::Request &, httplib::Response &res) {

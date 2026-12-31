@@ -296,6 +296,14 @@ async def main():
 
                 await audio_checks(p)
 
+                # The node check: a list of findings (this server's node number is the example)
+                await p.js("document.querySelector('#check-button').click()")
+                await p.wait_js("document.querySelector('#check-status').textContent.startsWith('Done')", 30)
+                got = await p.js("document.querySelector('#check-status').textContent + ' ' + document.querySelector('#check-results').textContent")
+                check("The node number is still the example" in got and "To do: " in got, "node check: " + got[:60])
+                got = await p.js("[...document.querySelectorAll('#check-results h3')].map(h => h.textContent.split(' ')[0]).join(', ')")
+                check(got == "Settings, This", "its headings: " + str(got))
+
                 got = await p.js("[...document.querySelector('#config_duplexmode').options].map(o => o.text).join(', ')")
                 check(got == "Disabled, Enabled, Enabled (Hardware)", "sidetone choices: " + str(got))
                 await p.js("document.querySelector('#config_duplexmode').value = '2'")

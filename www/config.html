@@ -204,6 +204,17 @@
                     <label for="config_favorites">Favorites:</label>
                     <textarea name="favorites" rows="4" id="config_favorites"></textarea>
                 </div>
+                <div class="form2 linux-only-section">
+                    <h2 class="section-heading">Node Check</h2>
+                    <p class="section-note" id="check-note">Looks for problems: in the saved settings, with the 
+                    registration, with the address that others see, and whether other nodes can call this one. It 
+                    changes nothing, and takes some seconds.</p>
+                    <div class="audio-wide">
+                        <button type="button" id="check-button" class="green-button" aria-describedby="check-note">Check This Node</button>
+                        <span id="check-status" role="status"></span>
+                        <div id="check-results"></div>
+                    </div>
+                </div>
                 <div class="form2">
 
                     <div>Radio 0:</div><div></div>
@@ -979,6 +990,54 @@ async function loadSelectOptions(selectEl, selectName, arg) {
 //setFormFromData(form, { "node": "xxx", "aslAudioDevice": "0", "aslCosDevice": "0" });
 
 // Loads data into the configuration screen
+// ====== NODE CHECK ===========================================================
+async function nodeCheck() {
+    const status = document.getElementById('check-status');
+    const results = document.getElementById('check-results');
+    const button = document.getElementById('check-button');
+    // (not disabled, which would lose the focus)
+    if (button.getAttribute('aria-disabled') == 'true')
+        return;
+    button.setAttribute('aria-disabled', 'true');
+    results.replaceChildren();
+    status.textContent = 'Checking. This takes some seconds.';
+    try {
+        const response = await fetch('node-check', { method: 'POST' });
+        if (!response.ok)
+            throw new Error(response.status == 409 ? 'a check is already running' : 'HTTP ' + response.status);
+        const report = await response.json();
+        const LEVELS = { error: 'Error', warning: 'Warning', ok: 'OK', info: 'Info' };
+        for (const section of report.sections) {
+            if (section.findings.length == 0)
+                continue;
+            const h = document.createElement('h3');
+            h.textContent = section.title;
+            const list = document.createElement('ul');
+            for (const f of section.findings) {
+                const li = document.createElement('li');
+                const level = document.createElement(f.level == 'error' || f.level == 'warning' ? 'strong' : 'span');
+                level.textContent = LEVELS[f.level] + ': ';
+                li.append(level, f.message + '.');
+                if (f.advice && f.level != 'ok') {
+                    const p = document.createElement('div');
+                    p.textContent = 'To do: ' + f.advice;
+                    li.append(p);
+                }
+                list.append(li);
+            }
+            results.append(h, list);
+        }
+        const many = (n, what) => n + ' ' + what + (n == 1 ? '' : 's');
+        const c = report.counts;
+        status.textContent = c.error || c.warning ? 
+            'Done: ' + many(c.error, 'error') + ', ' + many(c.warning, 'warning') + '. The list is below.' : 
+            'Done: no problems found. The list is below.';
+    } catch (error) {
+        status.textContent = 'The check failed: ' + error.message;
+    }
+    button.removeAttribute('aria-disabled');
+}
+
 // ====== CODEC PRIORITY =======================================================
 // The list is kept in the hidden codecPriority field: the names of the CODECs 
 // that are on, first the most wanted (ex: "opus,slin16,slin8,g726,ulaw").
@@ -1730,6 +1789,7 @@ document.addEventListener('DOMContentLoaded', async() => {
     }
 
     document.getElementById('config_loginMode').addEventListener('change', loginModeShow);
+    document.getElementById('check-button').addEventListener('click', nodeCheck);
 
     const form = document.getElementById('config-form');
     // Important that these steps are serialized since the setup call 

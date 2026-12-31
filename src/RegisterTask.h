@@ -60,9 +60,8 @@ private:
     unsigned _iaxPort;
 
     // Here is were we accumulate the received data
-    static const unsigned RESULT_AREA_SIZE = 128;
-    unsigned _resultAreaLen = 0;
-    char _resultArea[RESULT_AREA_SIZE];
+    static const unsigned RESULT_AREA_SIZE = 4096;
+    std::string _resultArea;
 
     uint32_t _regIntervalMs;
     uint64_t _lastGoodRegistrationMs = 0;
