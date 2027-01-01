@@ -89,6 +89,14 @@ ok "with a new token (one a call)" test "$(requests)" = "$((N + 1))"
 post status-pressed '{"action": "dropall"}' > /dev/null
 wait_for 10 no hub_has N0CALL
 
+echo "==== What ASL3 wants in an app call: the extension s, and the node as the caller's number"
+python3 /e2e/app-new-check.py 4573 999997 & CHECK_PID=$!
+sleep 1
+post status-pressed "{\"action\": \"call\", \"node\": \"iax:allstar-public@127.0.0.1:4573/999997,NONE\"}"
+ok "the NEW is right" wait $CHECK_PID
+post status-pressed '{"action": "dropall"}' > /dev/null
+sleep 2
+
 echo "==== Permanent links from the page (app login)"
 curl -s $WEB/links | tee $LOG/links.json; echo
 ok "available, none yet" python3 -c "import json,sys; d=json.load(open('$LOG/links.json')); sys.exit(not (d['available'] and d['links']==[]))"
