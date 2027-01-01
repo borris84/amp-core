@@ -2977,6 +2977,11 @@ void LineIAX2::_progressCaller(Call& call) {
         if (call.trunkChannel)
             frame.addIE_str(1, (std::string(calledNumber.c_str()) + "+ch" + 
                 std::to_string(call.trunkChannel)).c_str());
+        // ASL3's [allstar-public] dialplan has only the extension "s", and takes the
+        // node from the CALLING_NUMBER below. It refuses a call that asks for the node
+        // here ("No such context/extension").
+        else if (call.appLogin)
+            frame.addIE_str(1, "s", 1);
         else
             frame.addIE_str(1, calledNumber);
         // CODECs are mapped to letters using Asterisk's codec preference 
