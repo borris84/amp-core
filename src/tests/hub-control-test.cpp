@@ -41,6 +41,7 @@
 #include "AmiServer.h"
 #include "NodeDirectory.h"
 #include "NodeLists.h"
+#include "NoiseBook.h"
 
 using namespace std;
 using namespace kc1fsz;
@@ -500,6 +501,48 @@ int main(int, const char**) {
         write(path, R"({"users": [{"username": "a", "secret": "b", "permit": ["nope"]}]})");
         assert(!ami.loadUsers(path, err));
         cout << "Rejected: " << err << endl;
+    }
+
+    // ----- NoiseBook: who sent noise, and who is blocked for it
+    {
+        const uint64_t MIN = 60 * 1000, T = 1000 * MIN;
+        NoiseBook b;
+        b.setForgetMs(60 * MIN);
+        assert(has(b.command({}, true, T), "No node has sent noise lately"));
+        assert(b.heard("W1aw", T).strikes == 1);
+        // (whatever the case, and up to an hour after the last one)
+        b.setBehind("W1AW", 5);
+        b.setBehind("W1AW", 3);
+        assert(b.heard("W1AW", T + 60 * MIN).strikes == 2);
+        assert(b.heard("w1aw", T + 120 * MIN).behind == 5);
+        assert(b.heard("2000", T + 120 * MIN).strikes == 1);
+        NoiseBook::Entry e = b.heard("W1AW", T + 181 * MIN);
+        assert(e.strikes == 1 && e.behind == 0);
+        // A block ends by itself, and the noise is still counted after a short one
+        const uint64_t N = T + 181 * MIN;
+        assert(b.blockedMs("W1AW", N) == 0);
+        b.block("W1AW", N + 10 * MIN);
+        assert(b.blockedMs("w1aw", N) == 10 * MIN && b.blockedMs("2000", N) == 0);
+        assert(b.command({}, false, N + MIN) == "W1AW: noise 1 time, the last 1 minute ago, blocked for 9 minutes more\n");
+        assert(b.blockedMs("W1AW", N + 10 * MIN) == 0);
+        assert(b.heard("W1AW", N + 11 * MIN).strikes == 2);
+        // A block that is longer than the noise is remembered
+        b.block("W1AW", N + 200 * MIN);
+        assert(b.all(N + 100 * MIN).size() == 1 && b.blockedMs("W1AW", N + 100 * MIN) == 100 * MIN);
+        assert(b.heard("W1AW", N + 201 * MIN).strikes == 1);
+        // Unblocking
+        b.block("W1AW", N + 300 * MIN);
+        assert(has(b.command({ "unblock", "w1aw" }, false, N), "can't be changed"));
+        assert(b.blockedMs("W1AW", N + 201 * MIN) > 0);
+        assert(has(b.command({ "unblock", "w1aw" }, true, N), "it may connect"));
+        assert(b.blockedMs("W1AW", N + 201 * MIN) == 0);
+        assert(has(b.command({ "unblock", "w1aw" }, true, N), "isn't blocked"));
+        assert(has(b.command({ "what" }, true, N), "Usage"));
+        b.heard("1", N); b.heard("2", N);
+        assert(has(b.command({ "unblock", "all" }, true, N), "for 2 node(s)"));
+        assert(b.all(N).empty());
+        assert(NoiseBook::minutes(0) == "0 minutes" && NoiseBook::minutes(1) == "1 minute" && 
+            NoiseBook::minutes(61 * 1000) == "2 minutes");
     }
 
     cout << "All hub control tests passed" << endl;

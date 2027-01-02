@@ -387,7 +387,6 @@ void BridgeCall::reset() {
     _bcMutedTold = false;
     _rxTimeoutMs = 0;
     _noiseStrikes = 0;
-    _noiseMs = 0;
     _noiseUnkeyed = _noiseTelling = _noiseDropping = _noiseTold = false;
     _noiseBehind = _noiseWarned = 0;
     _noiseTellingMs = 0;

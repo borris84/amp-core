@@ -53,6 +53,7 @@
 #include "NodeDatabase.h"
 #include "CallerLanguages.h"
 #include "HubActions.h"
+#include "NoiseBook.h"
 
 using json = nlohmann::json;
 
@@ -394,6 +395,9 @@ public:
      * more time, as somebody behind it makes the noise: from transmission hubWarnFrom on it 
      * is told so each time and stays, and is still heard meanwhile. The one that makes it 
      * hubStrikes is the last.
+     *
+     * The transmissions are counted by name (see NoiseBook), so one that is dropped and calls
+     * again is dropped after the next one, until its noise is forgotten.
      */
     struct NoiseCheck {
         bool on = false;
@@ -418,7 +422,14 @@ public:
         // As `warning`, and $count is how many there are behind it, $left how many times more 
         // until it is dropped. The first is for those that stay, the second for the last.
         std::string hubWarning, hubDropWarning;
+        // One that was dropped may not connect for this long (0: it may at once). In the 
+        // warnings $block is how long that is ("60 minutes").
+        uint64_t blockMs = 0;
+        // Hubs too (not only single nodes)
+        bool blockHubs = false;
     };
+    /** Who has sent noise, and who is blocked for it */
+    NoiseBook& getNoiseBook() { return _noiseBook; }
     void setNoiseCheck(const NoiseCheck& check, const NodeDatabase* nodeDb, 
         const std::vector<std::string>& localNodes);
     /** 
@@ -802,8 +813,11 @@ private:
     void _noiseHeard(BridgeCall& call, bool buzz);
     // Is it a hub to the noise check? (Once it was, it is until its noise is forgotten.)
     bool _noiseIsHub(BridgeCall& call) const;
+    // Is it blocked when it is dropped?
+    bool _noiseBlocks(BridgeCall& call) const;
     bool _isOwnNode(const std::string& node) const;
     NoiseCheck _noise;
+    NoiseBook _noiseBook;
     void _loopCheckTick();
     // Tells the radio about the nodes that come and go behind the links
     void _farNodesTick();

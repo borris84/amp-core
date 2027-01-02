@@ -186,12 +186,15 @@ static const char* DEFAULT_NOISE_HUB_DROP_WARNING = "Attention, node $node $call
 void Bridge::setNoiseCheck(const NoiseCheck& check, const NodeDatabase* nodeDb,
     const vector<string>& localNodes) {
     _noise = check;
+    _noiseBook.setForgetMs(check.forgetMs);
+    static const char* WHEN = " You can connect again in $block.";
     if (_noise.warning.empty())
-        _noise.warning = DEFAULT_NOISE_WARNING;
+        _noise.warning = string(DEFAULT_NOISE_WARNING) + (_noise.blockMs ? WHEN : "");
     if (_noise.hubWarning.empty())
         _noise.hubWarning = DEFAULT_NOISE_HUB_WARNING;
     if (_noise.hubDropWarning.empty())
-        _noise.hubDropWarning = DEFAULT_NOISE_HUB_DROP_WARNING;
+        _noise.hubDropWarning = string(DEFAULT_NOISE_HUB_DROP_WARNING) + 
+            (_noise.blockMs && _noise.blockHubs ? WHEN : "");
     _nodeDb = nodeDb;
     _localNodes = localNodes;
 }
@@ -224,18 +227,23 @@ bool Bridge::_noiseIsHub(BridgeCall& c) const {
     return _noise.hubNodes > 0 && c._noiseBehind >= _noise.hubNodes;
 }
 
+bool Bridge::_noiseBlocks(BridgeCall& c) const {
+    return _noise.blockMs > 0 && (_noise.blockHubs || !_noiseIsHub(c));
+}
+
 // A transmission was muted for noise (once for each)
 void Bridge::_noiseHeard(BridgeCall& c, bool buzz) {
-    const uint64_t now = _clock.timeMs();
-    if (c._noiseStrikes && now - c._noiseMs > _noise.forgetMs)
-        c._noiseStrikes = 0;
-    if (c._noiseStrikes == 0)
-        c._noiseBehind = c._noiseWarned = 0;
-    c._noiseStrikes++;
-    c._noiseMs = now;
+    const string node = c.getRemoteNodeNumber();
+    // (those of its earlier calls count too)
+    const NoiseBook::Entry known = _noiseBook.heard(node, _clock.timeMs());
+    c._noiseStrikes = known.strikes;
+    c._noiseBehind = known.behind;
+    if (known.strikes == 1)
+        c._noiseWarned = 0;
     const bool hub = _noiseIsHub(c);
+    _noiseBook.setBehind(node, c._noiseBehind);
     _log.info("Noise: %s sends nothing but %s, muted until it stops transmitting (%u of %u%s)",
-        c.getRemoteNodeNumber().c_str(), buzz ? "mains buzz" : "noise", c._noiseStrikes, 
+        node.c_str(), buzz ? "mains buzz" : "noise", c._noiseStrikes, 
         hub ? _noise.hubStrikes : _noise.strikes, 
         hub ? (", a hub with " + to_string(c._noiseBehind) + " behind it").c_str() : "");
 }
@@ -255,6 +263,11 @@ void Bridge::_noiseCheckTick() {
             if ((over && c._noiseTold) || now - c._noiseTellingMs > NOISE_TELLING_MAX_MS) {
                 if (c._noiseDropping) {
                     _log.info("Noise: %s has been told, dropped", node.c_str());
+                    if (_noiseBlocks(c)) {
+                        _noiseBook.block(node, now + _noise.blockMs);
+                        _log.info("Noise: %s may not connect for %s", node.c_str(), 
+                            NoiseBook::minutes(_noise.blockMs).c_str());
+                    }
                     _dropCallOf(c);
                     c._noiseStrikes = 0;
                 }
@@ -290,6 +303,9 @@ void Bridge::_noiseCheckTick() {
                     pair<string, unsigned>("$left", limit > c._noiseStrikes ? limit - c._noiseStrikes : 0) })
                 for (size_t at = 0; (at = say.find(v.first, at)) != string::npos; )
                     say.replace(at, v.first.size(), to_string(v.second));
+        const string block = NoiseBook::minutes(_noiseBlocks(c) ? _noise.blockMs : 0);
+        for (size_t at = 0; (at = say.find("$block", at)) != string::npos; at += block.size())
+            say.replace(at, 6, block);
         c._noiseSteps = noiseWarningSteps(say, node, call, _nodeNumber);
         c._noiseTelling = true;
         c._noiseDropping = drop;

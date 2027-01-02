@@ -84,6 +84,13 @@ public:
     ~LineEchoLink();
 
     int open(const Config& config);
+
+    /** 
+     * Asked about a station that calls, by its node number, after the lists 
+     * (false and why: it isn't let in).
+     */
+    using Admission = std::function<bool(const std::string& node, std::string& why)>;
+    void setAdmission(Admission a) { _admission = std::move(a); }
     void close();
 
     // Runnable2
@@ -169,6 +176,7 @@ private:
     const unsigned _destLineId;
     EchoLinkDirectory& _dir;
     NodeLists* _lists;
+    Admission _admission;
     Config _config;
     int _audioFd = -1;
     int _ctrlFd = -1;

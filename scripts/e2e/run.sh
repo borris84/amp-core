@@ -41,7 +41,7 @@ while [ $# -gt 0 ]; do
 done
 SUITES=("$@")
 if [ ${#SUITES[@]} -eq 0 ]; then
-    SUITES=(unit nettest check parrot-tail languages translations codecs auth app-greeting caltone echo poke textack parrotlist hub-archive dtmfmute noise connectlog aprs listen opus-fec stream stats control tones summary summary-sounds summary-silence summary-levels archive channels trim emphasis denoise silence jitter messages playback links linklist loops trunks multinode hubcodec utf8 lists rxtimeout bridging broadcast private privatehost speech load iaxusers echolink echolink-levels usrp vnak)
+    SUITES=(unit nettest check parrot-tail languages translations codecs auth app-greeting caltone echo poke textack parrotlist hub-archive dtmfmute noise noiseblock connectlog aprs listen opus-fec stream stats control tones summary summary-sounds summary-silence summary-levels archive channels trim emphasis denoise silence jitter messages playback links linklist loops trunks multinode hubcodec utf8 lists rxtimeout bridging broadcast private privatehost speech load iaxusers echolink echolink-levels usrp vnak)
     [ -n "$SERVER_DIR" ] && SUITES+=(server server-echolink server-ami server-links)
     [ -n "$CENTRAL_DIR" ] && SUITES+=(central)
 fi
@@ -57,7 +57,7 @@ docker run --rm ${PLATFORM[@]+"${PLATFORM[@]}"} "${MOUNTS[@]}" $IMAGE bash /e2e/
 [ $BUILD_ONLY -eq 1 ] && exit 0
 
 # Longest first, so that the last one to start isn't a long one
-ORDER="summary summary-sounds summary-silence summary-levels textack load iaxusers listen tones archive codecs stats trunks central multinode hubcodec utf8 lists rxtimeout dtmfmute noise aprs bridging broadcast private privatehost speech echolink echolink-levels usrp server-echolink server-ami opus-fec stream trim emphasis denoise silence jitter messages channels links linklist loops control auth server playback app-greeting caltone echo parrot-tail translations languages nettest check parrotlist connectlog vnak poke unit"
+ORDER="summary summary-sounds summary-silence summary-levels textack load iaxusers listen tones archive codecs stats trunks central multinode hubcodec utf8 lists rxtimeout dtmfmute noise noiseblock aprs bridging broadcast private privatehost speech echolink echolink-levels usrp server-echolink server-ami opus-fec stream trim emphasis denoise silence jitter messages channels links linklist loops control auth server playback app-greeting caltone echo parrot-tail translations languages nettest check parrotlist connectlog vnak poke unit"
 rank() { local i=0; for o in $ORDER; do [ "$o" = "$1" ] && { echo $i; return; }; i=$((i + 1)); done; echo 99; }
 SORTED=()
 for s in $(for s in "${SUITES[@]}"; do echo "$(rank $s) $s"; done | sort -n | awk '{print $2}'); do SORTED+=("$s"); done

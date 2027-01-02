@@ -379,7 +379,7 @@ void LineEchoLink::_onSdes(const uint8_t* buf, unsigned len, const sockaddr_in& 
     const string node = nodeNumber(d.id);
     {
         string why;
-        if (!_admits(node, call, why)) {
+        if (!_admits(node, call, why) || (_admission && !_admission(node, why))) {
             _log.info("EchoLink: %s (%s) refused: %s", call.c_str(), node.c_str(), why.c_str());
             _sendBye(from.sin_addr);
             return;

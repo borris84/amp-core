@@ -763,10 +763,9 @@ private:
     // that it is being dropped
     uint64_t _loopSinceMs = 0;
     uint64_t _loopToldMs = 0;
-    // Noise check: the transmissions that were muted for noise, when the last one was, and
-    // what is left to say to it (an empty one: play the noise)
+    // Noise check: the transmissions that were muted for noise, those of earlier calls too (0:
+    // none in this call), and what is left to say to it (an empty one: play the noise)
     unsigned _noiseStrikes = 0;
-    uint64_t _noiseMs = 0;
     bool _noiseUnkeyed = false;
     bool _noiseTelling = false;
     // It is dropped after that. (If not it is only a warning, and it can be heard and hears 
